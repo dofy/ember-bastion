@@ -985,7 +985,7 @@ test('#15+#19 integration: asymmetric safe areas and side swaps align entrance(v
   }
 })
 
-test('ringMenuLayout keeps all action buttons and price tags inside safe area and clear of HUD obstacles across all 6 stages and tight viewports', () => {
+test('ringMenuLayout keeps action buttons and prices inside the safe area and clear of HUD across all 9 stages (65 sites)', () => {
   const configs: readonly { name: string; w: number; h: number; dpr: number; insets?: SafeInsets }[] = [
     { name: '568x320-L47-B34', w: 568, h: 320, dpr: 2, insets: { left: 47, right: 47, bottom: 34 } },
     { name: '568x320-L47-B21', w: 568, h: 320, dpr: 2, insets: { left: 47, right: 47, bottom: 21 } },
@@ -1063,7 +1063,7 @@ test('ringMenuLayout keeps all action buttons and price tags inside safe area an
   }
 })
 
-test('updateBannerLayout keeps waiting banner clear of all tower pads, hero, landmarks, and HUD across all 6 stages and compact viewports', () => {
+test('updateBannerLayout keeps the waiting banner clear of pads, hero, landmarks, HUD and scout across all 9 stages (65 sites)', () => {
   const configs: readonly { name: string; w: number; h: number; dpr: number; insets?: SafeInsets }[] = [
     { name: '568x320-L24-B12', w: 568, h: 320, dpr: 2, insets: { left: 24, right: 24, bottom: 12 } },
     { name: '568x320-L47-B34', w: 568, h: 320, dpr: 2, insets: { left: 47, right: 47, bottom: 34 } },
@@ -1080,6 +1080,7 @@ test('updateBannerLayout keeps waiting banner clear of all tower pads, hero, lan
       const avoid = markerAvoidance(view, stage.field)
       const incoming = waveMarkerLayout(view, stage.field.sites, avoid)
       const banner = updateBannerLayout(view, stage.field.sites, { ...avoid, incoming })
+      ok(banner, `${c.name} ${stageId}: banner must be restored without scout`)
       ok(
         banner.bounds.left >= view.safe.left - 0.1 &&
           banner.bounds.right <= view.safe.right + 0.1 &&
@@ -1105,6 +1106,38 @@ test('updateBannerLayout keeps waiting banner clear of all tower pads, hero, lan
           `${c.name} ${stageId} ${site.id}: banner overlaps 44x44 pad`,
         )
       }
+      for (const variant of ['ready', 'early'] as const) {
+        const scout = scoutPanelLayout(view, stage.field.sites, { ...avoid, incoming, variant }).bounds
+        const placed = updateBannerLayout(view, stage.field.sites, {
+          ...avoid, incoming, scout, size: { mode: 'compact-stack', width: 124, height: 76 },
+        })
+        const label = `${c.name} ${stageId} ${variant}`
+        if (c.w >= 844) ok(placed, `${label}: room for both overlays`)
+        if (!placed) continue
+        equal(rectsOverlap(placed.bounds, scout), false, `${label}: banner covers scout`)
+        for (const obstacle of [header, utility, powers, incoming.badge, incoming.pillBox]) {
+          equal(rectsOverlap(placed.bounds, obstacle), false, `${label}: banner covers HUD`)
+        }
+        for (const p of [
+          ...stage.field.sites.map(view.screen),
+          ...(avoid.avoidWorld ?? []).map(view.screen),
+          ...(avoid.avoidScreen ?? []),
+        ]) {
+          const hit = { left: p.x - 22, top: p.y - 22, right: p.x + 22, bottom: p.y + 22 }
+          equal(rectsOverlap(placed.bounds, hit), false, `${label}: banner covers a field target`)
+        }
+      }
     }
   }
+})
+
+test('updateBannerLayout defers instead of overlapping when the scout leaves no safe space', () => {
+  const view = viewport(568, 320, 2, { left: 47, right: 47, bottom: 34 })
+  const field = stages['stage-01']!.field
+  const avoid = markerAvoidance(view, field)
+  const incoming = waveMarkerLayout(view, field.sites, avoid)
+  const scout = scoutPanelLayout(view, field.sites, { ...avoid, incoming }).bounds
+  const size = { width: 124, height: 76 }
+  equal(updateBannerLayout(view, field.sites, { ...avoid, incoming, size, scout }), null)
+  ok(updateBannerLayout(view, field.sites, { ...avoid, incoming, size }))
 })

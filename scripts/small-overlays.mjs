@@ -7,7 +7,7 @@ import { chromium } from 'playwright-core'
 import { preview } from 'vite'
 import { viewport } from '../src/world.ts'
 import { stages } from '../src/campaign/rules.ts'
-import { launchWave } from './wave-helpers.mjs'
+import { launchWave, peekScout } from './wave-helpers.mjs'
 
 const folder = process.argv[2] ?? 'output/small-overlays'
 const file = process.argv[3]
@@ -40,31 +40,38 @@ function controlsScript() {
   }
 }
 
-function mockSwScript() {
-  window.__swMock = { skipWaitingCalls: 0 }
-  const waitingWorker = {
-    state: 'installed',
+function mockSwScript(delayed) {
+  window.__swMock = { registerCalls: 0, skipWaitingCalls: 0 }
+  const waitingWorker = Object.assign(new EventTarget(), {
+    state: delayed ? 'installing' : 'installed',
     scriptURL: `${location.origin || 'http://127.0.0.1'}/sw.js`,
     postMessage(msg) {
       if (msg?.type === 'SKIP_WAITING') window.__swMock.skipWaitingCalls += 1
     },
-    addEventListener() {},
-    removeEventListener() {},
-  }
+  })
   const reg = {
-    waiting: waitingWorker,
-    installing: null,
+    waiting: delayed ? null : waitingWorker,
+    installing: delayed ? waitingWorker : null,
     active: { state: 'activated', postMessage() {} },
     scope: '/',
     update: async () => {},
     addEventListener() {},
     removeEventListener() {},
   }
+  window.__swMock.finishInstall = () => {
+    reg.installing = null
+    reg.waiting = waitingWorker
+    waitingWorker.state = 'installed'
+    waitingWorker.dispatchEvent(new Event('statechange'))
+  }
   Object.defineProperty(navigator, 'serviceWorker', {
     configurable: true,
     value: {
       controller: { state: 'activated', postMessage() {} },
-      register: async () => reg,
+      register: async () => {
+        window.__swMock.registerCalls++
+        return reg
+      },
       getRegistration: async () => reg,
       addEventListener() {},
       removeEventListener() {},
@@ -91,7 +98,7 @@ async function openContext(browser, url, width, height, insets, options = {}) {
   const cdp = await context.newCDPSession(page)
   await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets })
   await page.addInitScript(controlsScript)
-  if (options.mockSw) await page.addInitScript(mockSwScript)
+  if (options.mockSw) await page.addInitScript(mockSwScript, options.mockSw === 'late')
   if (options.unlockAll) {
     await page.addInitScript(() => {
       localStorage.setItem(
@@ -127,6 +134,148 @@ async function enterStage(page, width, height, stageId) {
   const field = await page.locator('main > canvas').boundingBox()
   assert(field, `${width}x${height} canvas missing`)
   return { tick, tap, field }
+}
+
+function waveControls() {
+  const rect = (id) => document.getElementById(id).getBoundingClientRect()
+  const clear = (id) => {
+    const r = rect(id)
+    const xs = [r.left + 2, r.left + r.width / 2, r.right - 2]
+    const ys = [r.top + 2, r.top + r.height / 2, r.bottom - 2]
+    return (
+      r.width >= 44 && r.height >= 44 &&
+      xs.every((x) => ys.every((y) => document.elementFromPoint(x, y)?.closest('button')?.id === id))
+    )
+  }
+  const scout = rect('scout')
+  const banner = rect('pwa-update-banner')
+  return {
+    scout, banner,
+    wave: document.getElementById('wave').textContent,
+    prompt: document.getElementById('summon').textContent,
+    focus: document.activeElement.id,
+    gold: Number(document.getElementById('gold').textContent),
+    skipWaiting: window.__swMock.skipWaitingCalls,
+    register: window.__swMock.registerCalls,
+    summonClear: clear('summon'),
+    bannerClear: clear('pwa-update-later') && clear('pwa-update-apply'),
+    gap: scout.width && banner.width
+      ? Math.max(scout.left - banner.right, banner.left - scout.right, scout.top - banner.bottom, banner.top - scout.bottom)
+      : null,
+  }
+}
+
+async function verifyScoutUpdates(browser, url, report) {
+  const views = [
+    [568, 320, { left: 24, right: 24, bottom: 12 }],
+    [320, 568, { top: 20, bottom: 16 }],
+    [641, 280, { left: 47, right: 47, bottom: 21 }],
+    [568, 320, { left: 47, right: 47, bottom: 34 }],
+    [844, 390, { left: 47, right: 47, bottom: 21 }],
+    [390, 844, { top: 47, bottom: 34 }],
+    [1280, 720, {}],
+    [768, 1024, {}],
+  ]
+  for (const [width, height, insets] of views) {
+    for (const order of file ? ['offline'] : ['waiting', 'late']) {
+      const label = `scout-${width}x${height}-b${insets.bottom ?? 0}-${order}`
+      const { context, page, cdp, errors } = await openContext(browser, url, width, height, insets, { mockSw: order })
+      const { tick, tap } = await enterStage(page, width, height, 'stage-01')
+      const records = {}
+      const check = async (name, wave, open, expectBanner = !file && (!open || width !== 568)) => {
+        const m = await page.evaluate(waveControls)
+        records[name] = m
+        const tag = `${label} ${name}`
+        assert.equal(m.wave, `${wave} / 6`, tag)
+        assert.equal(m.register, file ? 0 : 1, tag)
+        assert.equal(m.skipWaiting, 0, `${tag}: wave control applied an update`)
+        assert.equal(!!m.scout.width, open, tag)
+        if (open) assert(m.summonClear, `${tag}: summon hit area blocked`)
+        assert.equal(!!m.banner.width, expectBanner, `${tag}: update visibility`)
+        if (m.banner.width) {
+          assert(m.bannerClear, `${tag}: update controls unreachable`)
+          if (open) assert(m.gap >= 6, `${tag}: scout/banner gap ${m.gap}`)
+        }
+        return m
+      }
+      const rotate = async (w, h, safe) => {
+        await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: safe })
+        await page.setViewportSize({ width: w, height: h })
+        await tick(3)
+      }
+      const initial = await page.evaluate(waveControls)
+      assert.equal(!!initial.banner.width, order === 'waiting', label)
+      await peekScout(page, tap, label)
+      if (order === 'late') await page.evaluate(() => window.__swMock.finishInstall())
+      const ready = await check('ready', 0, true)
+      assert.equal(ready.prompt, '迎战首波')
+      if (!file && width === 568 && insets.bottom === 12) {
+        await page.keyboard.press('Escape')
+        await check('dismissed', 0, false)
+        const b = await page.locator('#incoming').boundingBox()
+        const hover = () => page.mouse.move(b.x + b.width / 2, b.y + b.height / 2)
+        await hover()
+        await check('hover', 0, true)
+        await page.mouse.move(2, 2)
+        await page.waitForFunction(() => document.getElementById('scout').hidden, null, { polling: 20, timeout: 1500 })
+        await check('leave', 0, false)
+        await hover()
+        assert.equal(await page.locator('#incoming').getAttribute('data-armed'), null)
+        if (order === 'waiting') {
+          await tap('#incoming')
+          assert.equal(await page.locator('#incoming').getAttribute('data-armed'), 'true')
+        }
+        await check('hoverToTouch', 0, true)
+      }
+      if (order === 'late' && width === 768) {
+        for (let i = 0; i < 20 && !(await page.locator('#pwa-update-apply:focus').count()); i++) {
+          await page.keyboard.press('Tab')
+        }
+        assert.equal((await check('tabToUpdate', 0, true)).focus, 'pwa-update-apply')
+        await rotate(568, 320, { left: 47, right: 47, bottom: 34 })
+        const small = await check('rotated', 0, true, false)
+        assert.equal(small.focus, 'incoming', `${label}: hidden update retained focus`)
+        await page.keyboard.press('Tab')
+        assert.equal((await check('tab', 0, true, false)).focus, 'summon')
+        await rotate(width, height, insets)
+        assert.equal((await check('restored', 0, true)).focus, 'summon')
+        await page.keyboard.press('Escape')
+        assert.equal((await check('escape', 0, false)).focus, 'incoming')
+        await peekScout(page, tap, label)
+      }
+      await tap('#summon')
+      await check('launched', 1, false)
+      await page.evaluate(() => {
+        for (let i = 0; i < 240 && document.getElementById('incoming').hidden; i++) window.tick(1)
+      })
+      await peekScout(page, tap, label)
+      const early = await check('early', 1, true)
+      assert.match(early.prompt, /召唤 \+\d+$/)
+      await tick(10)
+      const changed = await check('countdown', 1, true)
+      assert.notEqual(changed.prompt, early.prompt, `${label}: countdown did not change`)
+      const reward = Number(changed.prompt.split('+')[1])
+      assert(reward > 0, label)
+      const dismissWhileOpen = order === 'late' && width === 844
+      if (dismissWhileOpen) await tap('#pwa-update-later')
+      if (order === 'late' && width === 1280) {
+        const b = await page.locator('#summon').boundingBox()
+        await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2)
+      } else await tap('#summon')
+      const second = await check('advanced', 2, false, !file && !dismissWhileOpen)
+      assert.equal(second.gold, changed.gold + reward, `${label}: early reward`)
+      if (!file && !dismissWhileOpen) {
+        const apply = width === 568 && insets.bottom === 34
+        if (apply) await tap('#pwa-update-apply')
+        await tap('#pwa-update-later')
+        assert(await page.locator('#pwa-update-banner').isHidden(), label)
+        assert.equal(await page.evaluate(() => window.__swMock.skipWaitingCalls), apply ? 1 : 0, label)
+      }
+      report[label] = records
+      assert.deepEqual(errors, [])
+      await context.close()
+    }
+  }
 }
 
 async function verifyItem1(browser, url, report) {
@@ -614,6 +763,7 @@ const server = file ? null : await preview({ preview: { host: '127.0.0.1', port:
 const report = {}
 try {
   const url = file ? pathToFileURL(file).href : server.resolvedUrls.local[0]
+  await verifyScoutUpdates(browser, url, report)
   await verifyItem1(browser, url, report)
   await verifyItem2(browser, url, report)
   await verifyItem3(browser, url, report)

@@ -771,6 +771,7 @@ export type BannerLayoutMode = 'row' | 'compact-row' | 'compact-stack'
 
 export type UpdateBannerOptions = WaveMarkerOptions & {
   incoming?: WaveMarkerLayout
+  scout?: Rect
   size?: { width: number; height: number; mode?: BannerLayoutMode }
 }
 
@@ -792,13 +793,14 @@ export function updateBannerLayout(
   view: View,
   pads: readonly Site[] = sites,
   options?: UpdateBannerOptions,
-): UpdateBannerLayout {
+): UpdateBannerLayout | null {
   const { header, utility, powers } = defaultHudObstacles(view)
   const mark = options?.incoming ?? waveMarkerLayout(view, pads, options)
   const compactEdge = view.width <= 850 || view.height <= 480
   const padTop = compactEdge ? 9 : 14
 
   const forbidden: Rect[] = [header, utility, powers, mark.badge, mark.pillBox]
+  if (options?.scout) forbidden.push(inflateRect(options.scout, 6))
   for (const pad of pads) {
     const p = view.screen(pad)
     forbidden.push({ left: p.x - 22.5, top: p.y - 22.5, right: p.x + 22.5, bottom: p.y + 22.5 })
@@ -819,7 +821,7 @@ export function updateBannerLayout(
     ? [
         {
           mode: options.size.mode ?? (options.size.height > 62 ? 'compact-stack' : 'compact-row'),
-          width: Math.min(maxAvailW, Math.ceil(options.size.width)),
+          width: options.scout ? Math.ceil(options.size.width) : Math.min(maxAvailW, Math.ceil(options.size.width)),
           height: Math.ceil(options.size.height),
         },
       ]
@@ -886,6 +888,22 @@ export function updateBannerLayout(
     const cx = Math.max(minX, Math.min(maxRight - v.width, safeMidX - v.width / 2))
     const direct = tryPlace(cx, prefBelowY, v)
     if (direct) return direct
+  }
+
+  if (options?.scout) {
+    // Any free rectangle can slide up and left until it meets an obstacle or the safe edge.
+    // Never use the least-overlap fallback while the player is choosing a wave.
+    const xs = [view.safe.left + 6, ...forbidden.map((r) => r.right), view.safe.left]
+    const ys = [view.safe.top, ...forbidden.map((r) => r.bottom)].sort((a, b) => a - b)
+    for (const v of variants) {
+      for (const y of [...ys.map((edge) => edge + 4), ...ys]) {
+        for (const x of [safeMidX - v.width / 2, ...xs]) {
+          const hit = tryPlace(Math.ceil(x), Math.ceil(y), v)
+          if (hit) return hit
+        }
+      }
+    }
+    return null
   }
 
   for (const v of variants) {

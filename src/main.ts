@@ -34,8 +34,9 @@ import {
   updateBannerLayout,
   viewport,
   waveMarkerLayout,
-  type Rect,
+  type BannerLayoutMode,
   type ResolvedSafeInsets,
+  type UpdateBannerLayout,
   type View,
   type WaveMarkerLayout,
 } from './world.ts'
@@ -147,12 +148,13 @@ function positionScout() {
     })
     apply(placed)
   }
+  positionUpdateBanner()
 }
 
 function syncScoutDom() {
   const open = waveScout.open
-  const becameOpen = open && scout.hidden
-  if (scout.hidden !== !open) scout.hidden = !open
+  const wasOpen = !scout.hidden
+  if (wasOpen !== open) scout.hidden = !open
   const expanded = String(open)
   if (incoming.getAttribute('aria-expanded') !== expanded) {
     incoming.setAttribute('aria-expanded', expanded)
@@ -167,7 +169,12 @@ function syncScoutDom() {
   } else if ('armed' in incoming.dataset) {
     delete incoming.dataset.armed
   }
-  if (becameOpen) positionScout()
+  if (wasOpen === open) return
+  if (open) positionScout()
+  else {
+    if (document.activeElement === summon && !incoming.hidden) incoming.focus({ preventScroll: true })
+    positionUpdateBanner()
+  }
 }
 
 function closeScout(): boolean {
@@ -186,8 +193,8 @@ function positionIncoming() {
   if (incoming.style.left !== left) incoming.style.left = left
   if (incoming.style.top !== top) incoming.style.top = top
   if (incoming.dataset.pill !== mark.pill) incoming.dataset.pill = mark.pill
-  if (!scout.hidden) positionScout()
-  positionUpdateBanner()
+  if (scout.hidden) positionUpdateBanner()
+  else positionScout()
 }
 const audio = createAudioEngine()
 const audioControl = mountAudioControl(audio, { container: main })
@@ -196,6 +203,8 @@ const scenes = new Scenes()
 function positionUpdateBanner() {
   const banner = pwa.updateBanner
   if (banner.hidden) return
+  // Only the SW owns `hidden`; a layout deferral must not dismiss the pending update.
+  banner.style.display = ''
   const textEl = banner.querySelector<HTMLElement>('.pwa-update-text')
   const fullText = banner.dataset.fullText ?? textEl?.textContent ?? ''
   if (!view || scenes.baseScreen !== 'battle') {
@@ -206,40 +215,55 @@ function positionUpdateBanner() {
     if (textEl && fullText) textEl.textContent = fullText
     return
   }
-  const extraObstacles: Rect[] = []
-  if (!scout.hidden) {
-    const r = scout.getBoundingClientRect()
-    if (r.width > 0 && r.height > 0) extraObstacles.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom })
-  }
-  const avoidance = markerAvoidance(view, game.field)
   const opts = {
-    ...avoidance,
-    obstacles: [...(avoidance.obstacles ?? []), ...extraObstacles],
+    ...markerAvoidance(view, game.field),
     ...(lastIncomingLayout ? { incoming: lastIncomingLayout } : {}),
   }
-  const apply = (p: ReturnType<typeof updateBannerLayout>) => {
-    if (banner.dataset.layout !== p.mode) banner.dataset.layout = p.mode
+  const setMode = (mode: BannerLayoutMode) => {
+    if (banner.dataset.layout !== mode) banner.dataset.layout = mode
+    const compactText = banner.dataset.mode === 'battle' ? '新版本就绪' : '发现新版本'
+    if (textEl) updateText(textEl, mode === 'row' ? fullText : compactText)
+  }
+  const apply = (p: UpdateBannerLayout) => {
+    setMode(p.mode)
     banner.style.left = p.left + 'px'
     banner.style.top = p.top + 'px'
     banner.style.maxWidth = p.width + 'px'
-    if (textEl) {
-      if (p.mode === 'compact-stack' || p.mode === 'compact-row') {
-        textEl.textContent = banner.dataset.mode === 'battle' ? '新版本就绪' : '发现新版本'
-      } else if (fullText) {
-        textEl.textContent = fullText
-      }
-    }
   }
-  let placed = updateBannerLayout(view, game.field.sites, opts)
-  apply(placed)
-  const actualW = banner.offsetWidth
-  const actualH = banner.offsetHeight
-  if (actualW > placed.width + 0.5 || actualH > placed.height + 0.5) {
-    placed = updateBannerLayout(view, game.field.sites, {
-      ...opts,
-      size: { width: actualW, height: actualH, mode: placed.mode },
-    })
+  const scoutBox = scout.hidden ? null : scout.getBoundingClientRect()
+  if (scoutBox?.width) {
+    banner.style.width = 'max-content'
+    banner.style.maxWidth = 'none'
+    let placed: UpdateBannerLayout | null = null
+    for (const mode of ['row', 'compact-row', 'compact-stack'] as const) {
+      setMode(mode)
+      const { width, height } = banner.getBoundingClientRect()
+      placed = updateBannerLayout(view, game.field.sites, {
+        ...opts,
+        scout: scoutBox,
+        size: { width, height, mode },
+      })
+      if (placed) break
+    }
+    banner.style.width = ''
+    if (placed) apply(placed)
+    else {
+      if (banner.contains(document.activeElement)) incoming.focus({ preventScroll: true })
+      banner.style.display = 'none'
+    }
+  } else {
+    const placed = updateBannerLayout(view, game.field.sites, opts)
+    if (!placed) return
     apply(placed)
+    const width = banner.offsetWidth
+    const height = banner.offsetHeight
+    if (width > placed.width + 0.5 || height > placed.height + 0.5) {
+      const measured = updateBannerLayout(view, game.field.sites, {
+        ...opts,
+        size: { width, height, mode: placed.mode },
+      })
+      if (measured) apply(measured)
+    }
   }
   if (menu.active >= 0) menu.position(view, game)
 }
@@ -1622,7 +1646,8 @@ const input = bindInput({
   },
   onModeChange: (nextMode) => {
     if (nextMode === 'touch' || nextMode === 'keys' || nextMode === 'gamepad') highlight(-1)
-    if (waveScout.open && !waveScout.armed && nextMode !== 'mouse') closeScout()
+    // A touch may land on the hovered summon button. Let its click resolve before moving the banner.
+    if (waveScout.open && !waveScout.armed && (nextMode === 'keys' || nextMode === 'gamepad')) closeScout()
     if ((nextMode === 'keys' || nextMode === 'gamepad') && scenes.screen === 'title' && !getOpenModal()) {
       const active = document.activeElement
       if (!(active instanceof HTMLElement && getModalFocusables(main).includes(active))) {
