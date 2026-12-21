@@ -27,9 +27,10 @@ import {
   type ReturnTarget,
 } from './intro/index.ts'
 import { Clock, step } from './clock.ts'
-import { point, siteAt, viewport, waveMarker, type View } from './world.ts'
+import { point, siteAt, viewport, waveMarkerLayout, type ResolvedSafeInsets, type View } from './world.ts'
 import { landscape, motion } from './art/scene.ts'
-import { Discoveries, landmarkAt, landmarks, type Landmark } from './campaign/discoveries.ts'
+import { Discoveries, landmarkAt, landmarks, markerAvoidance, type Landmark } from './campaign/discoveries.ts'
+import { WaveScoutState, type WavePointerType } from './wave-scout.ts'
 import { scenery } from './art/secrets.ts'
 import { combat } from './art/battle.ts'
 import { Battle } from './battle/game.ts'
@@ -52,12 +53,80 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 const clock = new Clock()
 const menu = new Menu()
 const main = document.querySelector('main')!
+const safeProbeTL = document.createElement('div')
+safeProbeTL.id = 'safe-probe-tl'
+safeProbeTL.setAttribute('aria-hidden', 'true')
+const safeProbeBR = document.createElement('div')
+safeProbeBR.id = 'safe-probe-br'
+safeProbeBR.setAttribute('aria-hidden', 'true')
+document.body.append(safeProbeTL, safeProbeBR)
+
+function readSafeInsets(): ResolvedSafeInsets {
+  const tl = getComputedStyle(safeProbeTL)
+  const br = getComputedStyle(safeProbeBR)
+  return {
+    top: parseFloat(tl.height) || 0,
+    right: parseFloat(br.width) || 0,
+    bottom: parseFloat(br.height) || 0,
+    left: parseFloat(tl.width) || 0,
+  }
+}
 const byId = (id: string) => document.getElementById(id)!
 const dialog = document.querySelector('dialog')!
 const briefingPanel = byId('briefing')
 const summon = byId('summon')
 const incoming = byId('incoming')
+const incomingPill = byId('incoming-pill')
+const scout = byId('scout')
+const scoutInfo = byId('scout-info')
 const ring = byId('ring')
+const waveScout = new WaveScoutState()
+let scoutHoverTimer = 0
+let lastIncomingPointerType: WavePointerType = ''
+let nextEnemyList = ''
+
+function clearScoutHoverTimer() {
+  if (scoutHoverTimer) {
+    clearTimeout(scoutHoverTimer)
+    scoutHoverTimer = 0
+  }
+}
+
+function syncScoutDom() {
+  const open = waveScout.open
+  if (scout.hidden !== !open) scout.hidden = !open
+  const expanded = String(open)
+  if (incoming.getAttribute('aria-expanded') !== expanded) {
+    incoming.setAttribute('aria-expanded', expanded)
+  }
+  if (open) {
+    if (scout.dataset.open !== 'true') scout.dataset.open = 'true'
+  } else if ('open' in scout.dataset) {
+    delete scout.dataset.open
+  }
+  if (waveScout.armed) {
+    if (incoming.dataset.armed !== 'true') incoming.dataset.armed = 'true'
+  } else if ('armed' in incoming.dataset) {
+    delete incoming.dataset.armed
+  }
+}
+
+function closeScout(): boolean {
+  clearScoutHoverTimer()
+  const changed = waveScout.dismiss()
+  syncScoutDom()
+  return changed
+}
+
+function positionIncoming() {
+  if (!view) return
+  const mark = waveMarkerLayout(view, game.field.sites, markerAvoidance(view, game.field))
+  const left = mark.x + 'px'
+  const top = mark.y + 'px'
+  if (incoming.style.left !== left) incoming.style.left = left
+  if (incoming.style.top !== top) incoming.style.top = top
+  if (incoming.dataset.pill !== mark.pill) incoming.dataset.pill = mark.pill
+}
 const audio = createAudioEngine()
 const audioControl = mountAudioControl(audio, { container: main })
 const scenes = new Scenes()
@@ -72,6 +141,7 @@ const pwa = mountPwaControls({
   isBattleActive: () => scenes.baseScreen === 'battle' && game.wave > 0 && !game.ended,
   onPlayUiSound: (sfx) => audio.play(sfx),
   onBeforeTipOpen: () => {
+    closeScout()
     menu.close()
     audioControl.close()
     scenes.open('fullscreen')
@@ -119,6 +189,7 @@ function showMap(returnTo?: ReturnTarget) {
   const origin: ReturnTarget =
     returnTo ?? (scenes.baseScreen === 'title' ? 'title' : game.ended ? 'result' : 'pause')
   if (origin === 'title') {
+    closeScout()
     menu.close()
     audioControl.close()
     briefing.hide()
@@ -268,6 +339,7 @@ const titleScreen = mountTitleScreen({
 const sceneGate = createSceneGate({
   scenes,
   onEnterSplash: () => {
+    closeScout()
     menu.close()
     audioControl.close()
     atlas.hide()
@@ -281,6 +353,7 @@ const sceneGate = createSceneGate({
     else introSplash.hide()
   },
   onEnterIntro: () => {
+    closeScout()
     menu.close()
     audioControl.close()
     atlas.hide()
@@ -296,6 +369,7 @@ const sceneGate = createSceneGate({
     introCinematic.hide()
   },
   onEnterTitle: () => {
+    closeScout()
     menu.close()
     audioControl.close()
     atlas.hide()
@@ -332,6 +406,7 @@ const sceneGate = createSceneGate({
         (game.mission.mode === 'campaign' ? difficulties[game.mission.difficulty] : modes[game.mission.mode])
     }
     resize()
+    positionIncoming()
     if (view) render()
   },
   onMusicScene: (scene) => audio.setMusicScene(scene),
@@ -349,6 +424,7 @@ function resizeActiveScene() {
   if (introSplash.isVisible()) introSplash.resize()
   if (introCinematic.isActive()) introCinematic.resize()
   if (titleScreen.isVisible()) titleScreen.resize()
+  if (scenes.top === 'map') atlas.reclamp()
 }
 
 type RingAction = TowerKind | Upgrade | 'sell' | 'rally'
@@ -387,7 +463,7 @@ function sendOrder(order: BattleOrder) {
     return
   }
   if (!scenes.fighting || dialog.open) return
-  incoming.setAttribute('aria-expanded', 'false')
+  closeScout()
   if (order.type === 'target.confirm') {
     if (!menu.aimAt(game, order.point)) audio.playSfx({ type: 'ui.deny' })
   } else if (order.type === 'tower.upgrade') {
@@ -422,20 +498,30 @@ function hud() {
   updateText(byId('gold'), String(game.gold))
   updateText(byId('wave'), game.wave + ' / ' + game.mission.waves.length)
   const hidden = !game.canLaunch
-  if (summon.hidden !== hidden) summon.hidden = incoming.hidden = hidden
+  if (incoming.hidden !== hidden) incoming.hidden = hidden
+  if (hidden) closeScout()
+  const waveState = game.wave === 0 ? 'ready' : 'early'
+  if (incoming.dataset.wave !== waveState) incoming.dataset.wave = waveState
   if (game.wave !== shownWave) {
     shownWave = game.wave
     const next = game.mission.waves[game.wave]
-    const list = next && [...new Set(next.units)].map((k) => foes[k].name).join('、')
-    if (list) {
-      updateText(byId('scout'), '第 ' + (game.wave + 1) + ' 波 · ' + list)
-      incoming.setAttribute('aria-label', '查看敌军 · ' + list)
+    nextEnemyList = next ? [...new Set(next.units)].map((k) => foes[k].name).join('、') : ''
+    if (nextEnemyList) {
+      incoming.setAttribute(
+        'aria-label',
+        (game.wave === 0 ? '查看首波敌军 · ' : '查看下波敌军 · ') + nextEnemyList,
+      )
     }
-    incoming.setAttribute('aria-expanded', 'false')
+    closeScout()
   }
   if (game.canLaunch) {
-    const prompt =
-      game.wave === 0 ? '迎战首波' : '提前召唤 +' + game.bonus + ' · ' + Math.ceil(game.untilWave) + '秒'
+    updateText(incomingPill, game.wave === 0 ? '迎战 ▶' : '+' + game.bonus)
+    const info =
+      game.wave === 0
+        ? '第 1 波 · ' + nextEnemyList
+        : '第 ' + (game.wave + 1) + ' 波 · ' + nextEnemyList + ' · ' + Math.ceil(game.untilWave) + '秒'
+    updateText(scoutInfo, info)
+    const prompt = game.wave === 0 ? '迎战首波' : '提前召唤 +' + game.bonus
     updateText(summon, prompt)
     const percent = game.wave === 0 ? 100 : Math.ceil((game.untilWave * 100) / 12)
     if (lastTime !== percent) {
@@ -473,9 +559,7 @@ function paintField() {
   cache.height = view.pixelsY
   transform(terrain)
   landscape(terrain, view, game.field)
-  const mark = waveMarker(view, game.field.sites)
-  incoming.style.left = mark.x + 'px'
-  incoming.style.top = mark.y + 'px'
+  positionIncoming()
   spots = landmarks(view, game.field.theme)
   whisper.hidden = true
 }
@@ -483,17 +567,24 @@ function paintField() {
 function resize() {
   const { width, height } = canvas.getBoundingClientRect()
   if (width < 1 || height < 1) return
-  const next = viewport(width, height, devicePixelRatio)
+  const next = viewport(width, height, devicePixelRatio, readSafeInsets())
   if (
     view &&
     view.width === width &&
     view.height === height &&
     next.pixelsX === view.pixelsX &&
-    next.pixelsY === view.pixelsY
+    next.pixelsY === view.pixelsY &&
+    next.insets.top === view.insets.top &&
+    next.insets.right === view.insets.right &&
+    next.insets.bottom === view.insets.bottom &&
+    next.insets.left === view.insets.left
   )
     return
   view = next
   game.setView(view)
+  const compactSafe = view.portrait && view.safe.height < 705
+  if (compactSafe) main.dataset.safeCompact = 'true'
+  else delete main.dataset.safeCompact
   hover = -1
   canvas.style.cursor = 'default'
   canvas.width = view.pixelsX
@@ -544,6 +635,7 @@ ring.addEventListener('click', (e) => {
 
 function showDialog() {
   if (dialog.open || pwa.isTipOpen() || !scenes.fighting) return
+  closeScout()
   menu.close()
   audioControl.close()
   scenes.open(game.ended ? 'result' : 'pause')
@@ -616,6 +708,7 @@ let briefingReturnFocus: HTMLElement | null = null
 
 function openBriefing(orders: Orders = game.mission, returnTo?: ReturnTarget) {
   if (pwa.isTipOpen()) return
+  closeScout()
   const target: ReturnTarget =
     returnTo ??
     (scenes.top === 'map'
@@ -682,11 +775,13 @@ byId('speed').onclick = byId('pause-speed').onclick = () => sendOrder({ type: 's
 byId('retry').onclick = () => restart(game.mission)
 
 function restart(orders: Orders) {
+  closeScout()
   const previous = game.field
   game = createBattle(orders)
   discoveries = new Discoveries()
   whisper.hidden = true
   if (previous !== game.field) paintField()
+  positionIncoming()
   const { name, mode, difficulty } = game.mission
   byId('level').setAttribute('aria-label', name + '出战简报')
   canvas.setAttribute('aria-label', name + '战场')
@@ -704,18 +799,60 @@ function restart(orders: Orders) {
 
 function launch() {
   if (!scenes.fighting || dialog.open || pwa.isTipOpen()) return
+  closeScout()
   if (game.launch()) {
     menu.close()
     pwa.notifyBattleStateChange()
   }
   hud()
 }
-summon.onclick = launch
-incoming.onclick = () => {
-  audio.playSfx({ type: 'ui.click' })
-  menu.close()
-  incoming.setAttribute('aria-expanded', String(incoming.getAttribute('aria-expanded') !== 'true'))
+summon.onclick = () => {
+  clearScoutHoverTimer()
+  waveScout.clickSummon()
+  syncScoutDom()
+  launch()
 }
+incoming.addEventListener('pointerdown', (event) => {
+  lastIncomingPointerType = (event.pointerType as WavePointerType) || ''
+})
+incoming.onclick = () => {
+  if (!scenes.fighting || dialog.open || pwa.isTipOpen() || !game.canLaunch) return
+  clearScoutHoverTimer()
+  const outcome = waveScout.clickIncoming(lastIncomingPointerType, input.getMode())
+  lastIncomingPointerType = ''
+  if (outcome === 'open') {
+    menu.close()
+    syncScoutDom()
+    audio.playSfx({ type: 'ui.click' })
+    render()
+  } else if (outcome === 'launch') {
+    syncScoutDom()
+    launch()
+  }
+}
+const onScoutPointerEnter = (event: PointerEvent) => {
+  if (!scenes.fighting || dialog.open || pwa.isTipOpen() || !game.canLaunch) return
+  clearScoutHoverTimer()
+  if (waveScout.hoverEnter((event.pointerType as WavePointerType) || '')) {
+    syncScoutDom()
+  }
+}
+const onScoutPointerLeave = (event: PointerEvent) => {
+  const pt = (event.pointerType as WavePointerType) || ''
+  if (pt === 'touch') return
+  clearScoutHoverTimer()
+  scoutHoverTimer = window.setTimeout(() => {
+    scoutHoverTimer = 0
+    if (waveScout.hoverLeave(pt)) syncScoutDom()
+  }, 120)
+}
+incoming.addEventListener('pointerenter', onScoutPointerEnter)
+incoming.addEventListener('pointerleave', onScoutPointerLeave)
+scout.addEventListener('pointerenter', onScoutPointerEnter)
+scout.addEventListener('pointerleave', onScoutPointerLeave)
+audioControl.root.addEventListener('pointerdown', () => {
+  closeScout()
+})
 
 function highlight(index: number) {
   if (index === hover) return
@@ -863,7 +1000,7 @@ function handleBattleAction(action: InputAction, mode: InputMode) {
   switch (action.type) {
     case 'pointer.select': {
       if (pwa.isTipOpen()) return true
-      incoming.setAttribute('aria-expanded', 'false')
+      closeScout()
       const p = point(action.x, action.y)
       if (menu.aim) {
         sendOrder({ type: 'target.confirm', point: view.world(p) })
@@ -890,12 +1027,16 @@ function handleBattleAction(action: InputAction, mode: InputMode) {
             whisper.hidden = false
             whisper.textContent = found.line
             const x = Math.max(
-              6,
-              Math.min(spot.screen.x - whisper.offsetWidth / 2, view.width - whisper.offsetWidth - 6),
+              view.safe.left + 6,
+              Math.min(spot.screen.x - whisper.offsetWidth / 2, view.safe.right - whisper.offsetWidth - 6),
             )
-            const y = spot.screen.y < 130 ? spot.screen.y + 29 : spot.screen.y - whisper.offsetHeight - 32
+            const y =
+              spot.screen.y < view.safe.top + 130
+                ? spot.screen.y + 29
+                : spot.screen.y - whisper.offsetHeight - 32
             whisper.style.left = x + 'px'
-            whisper.style.top = Math.max(6, Math.min(view.height - whisper.offsetHeight - 6, y)) + 'px'
+            whisper.style.top =
+              Math.max(view.safe.top + 6, Math.min(view.safe.bottom - whisper.offsetHeight - 6, y)) + 'px'
             whisper.style.opacity = ''
             audio.playSfx({ type: 'ui.click' })
           }
@@ -949,6 +1090,7 @@ function handleBattleAction(action: InputAction, mode: InputMode) {
       }
       const focused = input.getFocus().siteIndex
       const target = focused >= 0 ? focused : 0
+      closeScout()
       if (thawSite(target)) return true
       input.setFocus({ siteIndex: target, ringIndex: 0 })
       menu.select(game, view, target)
@@ -958,8 +1100,7 @@ function handleBattleAction(action: InputAction, mode: InputMode) {
     }
 
     case 'cancel': {
-      if (incoming.getAttribute('aria-expanded') === 'true') {
-        incoming.setAttribute('aria-expanded', 'false')
+      if (closeScout()) {
         audio.playSfx({ type: 'ui.cancel' })
         render()
         return true
@@ -1254,6 +1395,7 @@ const input = bindInput({
   },
   onModeChange: (nextMode) => {
     if (nextMode === 'touch' || nextMode === 'keys' || nextMode === 'gamepad') highlight(-1)
+    if (waveScout.open && !waveScout.armed && nextMode !== 'mouse') closeScout()
     if ((nextMode === 'keys' || nextMode === 'gamepad') && scenes.screen === 'title' && !getOpenModal()) {
       const active = document.activeElement
       if (!(active instanceof HTMLElement && titleScreen.root.contains(active))) {
@@ -1309,7 +1451,10 @@ function watchDensity() {
 }
 
 document.addEventListener('visibilitychange', syncClock)
-new ResizeObserver(resizeActiveScene).observe(main)
+const stageObserver = new ResizeObserver(resizeActiveScene)
+stageObserver.observe(main)
+stageObserver.observe(safeProbeTL)
+stageObserver.observe(safeProbeBR)
 watchDensity()
 resize()
 sceneGate.setScene(resolveInitialScene(hasSeenIntro()))

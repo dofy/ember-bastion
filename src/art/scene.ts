@@ -1,6 +1,6 @@
 import { point, spawn, waveMarker, type View, type Point } from '../world.ts'
 import type { Field } from '../campaign/fields.ts'
-import { landmarks, millFoot } from '../campaign/discoveries.ts'
+import { landmarks, markerAvoidance, millFoot } from '../campaign/discoveries.ts'
 import { stoneSpan, grainField, tor } from './greenvale.ts'
 import { winter, frostGrove, iceSpan, snow, snowfield } from './frost.ts'
 import { Brush, random, type Context } from './brush.ts'
@@ -20,7 +20,7 @@ function grove(b: Brush, view: View, field: Field) {
   const entry = view.project(spawn)
   const water = stream.map(view.project)
   const foundations = sites.map(view.project)
-  const approach = view.project(view.world(waveMarker(view, field.sites)))
+  const approach = view.project(view.world(waveMarker(view, sites, markerAvoidance(view, field))))
   const crossing = field.bridge && view.project(field.bridge)
   const door = view.project(gate)
   const barn = millFoot(view)
@@ -109,7 +109,7 @@ function grove(b: Brush, view: View, field: Field) {
     return x * x + y * y + 0.11 * Math.sin(0.024 * p.x + 0.006 * p.y) + 0.1 * Math.sin(0.03 * p.y)
   }
   for (let y = Math.floor(top / 46) * 46; y < edgeY + 205; y += 46) {
-    for (let x = Math.floor(left / 52) * 52; x < edgeX + 75; x += 52) {
+    for (let x = Math.floor((left - 60) / 52) * 52; x < edgeX + 75; x += 52) {
       const r = random(Math.imul(x, 3571) ^ Math.imul(y, 13679))
       const p = point(x + r(-24, 24), y + r(-20, 20))
       const ground = view.portrait ? point(1280 - p.y, p.x) : p
@@ -147,8 +147,8 @@ export function landscape(c: Context, view: View, field: Field) {
     c.translate(0, 1280)
     c.rotate(-Math.PI / 2)
   }
-  const reach = Math.max(view.width, view.height) / view.scale
-  if (winter(field)) snowfield(b, field, reach)
+  const reach = Math.max(view.width, view.height) / view.scale + 320
+  if (winter(field)) snowfield(b, field, reach, view.visible.left)
   else {
     meadow(b, reach, reach)
     if (theme !== 'windmill') {
@@ -176,7 +176,7 @@ export function landscape(c: Context, view: View, field: Field) {
       fieldAt(1183, 494, 87, 96)
       fieldAt(638, 339, 50, 43)
     }
-    trail(b, field.route, reach)
+    trail(b, field.route, reach, false, view.visible.left)
     if (crossing) creek(b, field.stream)
   }
   c.restore()

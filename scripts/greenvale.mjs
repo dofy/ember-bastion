@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { stages } from '../src/campaign/rules.ts'
 import { landmarks } from '../src/campaign/discoveries.ts'
 import { purchases } from '../test/greenvale-plans.ts'
+import { launchWave, peekScout } from './wave-helpers.mjs'
 
 const flag = (stage) => '#chart [data-stage="' + stage + '"]'
 const read = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('ember-bastion:campaign:v2')))
@@ -95,15 +96,14 @@ export async function chapter({
           await action(name)
           assert.equal(await gold(), before - cost, id + ' ' + name)
         }
-        if (await visible('#summon')) {
+        if (await visible('#incoming')) {
           if (stage === 'stage-03' && mode === 'campaign' && (await text('#wave')) === '7 / 8') {
-            await touch('#incoming')
+            await peekScout(page, touch, label)
             await checkButtons()
             await capture('grulk-scout')
-            await touch('#incoming')
             boss = t
           }
-          await touch('#summon')
+          await launchWave(page, touch, { label })
         }
         await frames(10)
         if (t === 9 || (t === 42 && mode === 'campaign')) await capture(id + '-battle-' + t)

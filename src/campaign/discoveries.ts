@@ -1,4 +1,4 @@
-import { point, type Point, type View } from '../world.ts'
+import { point, type Point, type View, type WaveMarkerOptions } from '../world.ts'
 import type { Field } from './fields.ts'
 import type { Battle } from '../battle/game.ts'
 
@@ -27,7 +27,9 @@ export function beacon(key: Key) {
 }
 export type Landmark = { key: Key; feet: Point; screen: Point }
 export const millFoot = (v: View) =>
-  v.portrait ? point(102, 952) : point(v.scale < 0.48 ? 363 : 332, Math.max(166, (70 - v.top) / v.scale + 69))
+  v.portrait
+    ? point(102, 952)
+    : point(v.scale < 0.48 ? 363 : 332, Math.max(166, (70 + v.insets.top - v.top) / v.scale + 69))
 
 // Project upright scenery only once. Input uses CSS pixels, independent of DPR.
 export function landmarks(view: View, theme: Field['theme']) {
@@ -55,7 +57,7 @@ export function landmarks(view: View, theme: Field['theme']) {
       spot('mill', point(barn.x, barn.y - 69)),
       spot(
         'waterfall',
-        view.portrait ? point(161, 1095) : point(118, Math.max(140, (78 - view.top) / view.scale)),
+        view.portrait ? point(161, 1095) : point(118, Math.max(140, (78 + view.insets.top - view.top) / view.scale)),
       ),
       spot('sheep', view.project(point(1154, 510))),
     ]
@@ -63,6 +65,17 @@ export function landmarks(view: View, theme: Field['theme']) {
     return [spot('warden', view.project(point(543, 320))), spot('sparkle', view.project(point(651, 498)))]
   return [spot('oak', view.project(point(935, 174))), spot('straw', view.project(point(194, 510)))]
 }
+export function markerAvoidance(view: View, field: Field): WaveMarkerOptions {
+  const heroFoot = field.onRoad(field.routeLength * field.startFraction)
+  const heroScreen = view.screen(heroFoot)
+  const heroHitCenter = point(heroScreen.x, heroScreen.y - 14 * view.scale)
+  return {
+    avoidWorld: [heroFoot],
+    avoidScreen: [heroHitCenter, ...landmarks(view, field.theme).map((spot) => spot.screen)],
+    stream: field.stream,
+  }
+}
+
 export function landmarkAt(spots: Landmark[], p: Point) {
   return spots.find(({ screen }) => Math.max(Math.abs(screen.x - p.x), Math.abs(screen.y - p.y)) <= 22.5)
 }

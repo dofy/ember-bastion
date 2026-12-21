@@ -10,6 +10,8 @@ import { nearestRoad, onRoad } from '../src/battle/path.ts'
 import { powers } from '../src/battle/hero.ts'
 import { chapter } from './greenvale.mjs'
 import { watchMapTaps } from './map-taps.mjs'
+import { assertFullBleed } from './fullbleed-check.mjs'
+import { launchWave, peekScout } from './wave-helpers.mjs'
 import { towers } from '../src/battle/roster.ts'
 
 const smoke = process.env.EMBER_SMOKE === '1'
@@ -85,8 +87,13 @@ async function run(width, height, dpr, insets) {
     await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2)
   }
   const checkButtons = async () => {
-    const issues = await page.evaluate(() => {
-      const limit = document.querySelector('main').getBoundingClientRect()
+    const issues = await page.evaluate((safeInsets) => {
+      const limit = {
+        left: safeInsets?.left ?? 0,
+        top: safeInsets?.top ?? 0,
+        right: window.innerWidth - (safeInsets?.right ?? 0),
+        bottom: window.innerHeight - (safeInsets?.bottom ?? 0),
+      }
       const issues = []
       const modal = document.querySelector('dialog[open]')
       for (const el of (modal ?? document).querySelectorAll(
@@ -95,7 +102,12 @@ async function run(width, height, dpr, insets) {
         if (!el.checkVisibility({ visibilityProperty: true })) continue
         const b = el.getBoundingClientRect()
         const name = el.id || el.getAttribute('aria-label') || el.textContent
-        if (b.left < limit.left || b.top < limit.top || b.right > limit.right || b.bottom > limit.bottom)
+        if (
+          b.left < limit.left - 0.5 ||
+          b.top < limit.top - 0.5 ||
+          b.right > limit.right + 0.5 ||
+          b.bottom > limit.bottom + 0.5
+        )
           issues.push(name + ' outside')
         if (el.tagName !== 'BUTTON') continue
         if (b.width < 44 || b.height < 44) issues.push(name + ' size')
@@ -106,7 +118,7 @@ async function run(width, height, dpr, insets) {
           }
       }
       return issues
-    })
+    }, insets ?? null)
     assert.deepEqual(issues, [], label + ' ' + JSON.stringify(issues))
   }
   const enterFromTitle = async (expectContinue) => {
@@ -115,9 +127,11 @@ async function run(width, height, dpr, insets) {
     assert(await page.locator('#title-screen').isVisible(), label + ' title should be visible')
     assert.equal(await text('#title-start'), expectContinue ? '继续征程' : '开始守卫', label + ' title CTA')
     await checkButtons()
+    await assertFullBleed(page, { width, height, insets, scene: 'title', label })
     await touch('#title-start')
     assert(await page.locator('#atlas').isVisible(), label + ' title start should open world map')
     await checkButtons()
+    await assertFullBleed(page, { width, height, insets, scene: 'atlas', label })
     await touch('#chart [data-stage="stage-01"]')
     assert(await page.locator('#briefing').isVisible(), label + ' stage select should open briefing')
     await checkButtons()
@@ -129,6 +143,7 @@ async function run(width, height, dpr, insets) {
   assert(await page.locator('#splash-canvas').isVisible(), label + ' splash canvas should be visible')
   assert(await page.locator('#intro-overlay').isHidden(), label + ' intro should wait behind splash')
   await checkButtons()
+  await assertFullBleed(page, { width, height, insets, scene: 'splash', label })
   const splashBox = await box('#intro-splash')
   await page.touchscreen.tap(splashBox.x + splashBox.width / 2, splashBox.y + splashBox.height * 0.72)
   await page.locator('#intro-splash').waitFor({ state: 'hidden', timeout: 2000 })
@@ -136,15 +151,17 @@ async function run(width, height, dpr, insets) {
   assert(await page.locator('#intro-overlay').isVisible(), label + ' intro should start after splash embark')
   assert(await page.locator('#intro-canvas').isVisible(), label + ' intro canvas should be visible')
   await checkButtons()
+  await assertFullBleed(page, { width, height, insets, scene: 'intro', label })
   await touch('#intro-skip')
   await enterFromTitle(false)
   const field = await box('main > canvas')
-  assert.equal(field.x, insets?.left ?? 0)
-  assert.equal(field.y, insets?.top ?? 0)
-  assert.equal(field.width, width - field.x - (insets?.right ?? 0))
-  assert.equal(field.height, height - field.y - (insets?.bottom ?? 0))
-  const view = viewport(field.width, field.height, dpr)
+  assert.equal(field.x, 0)
+  assert.equal(field.y, 0)
+  assert.equal(field.width, width)
+  assert.equal(field.height, height)
+  const view = viewport(field.width, field.height, dpr, insets)
   const openingFrames = marchTicks('imp', view) / 6
+  await assertFullBleed(page, { width, height, insets, scene: 'battle', label })
   const choose = async (index, dx = 0, dy = 0) => {
     const p = view.screen(sites[index])
     await page.touchscreen.tap(field.x + p.x + dx, field.y + p.y + dy)
@@ -407,10 +424,13 @@ async function run(width, height, dpr, insets) {
     const bank = 72 * p.widthScale * view.scale
     assert(distance(center, view.screen(p)) > badge.width / 2 + bank, label + ' wave marker over creek')
   }
-  await touch('#incoming')
+  await peekScout(page, touch, label)
   assert((await text('#scout')).includes('灰皮地精'))
-  assert(await page.locator('#scout').isVisible())
+  assert.equal(await text('#incoming-pill'), '迎战 ▶')
+  assert.equal(await text('#wave'), '0 / 6')
   const scout = await box('#scout')
+  const headerBox = await box('header')
+  assert(scout.y >= headerBox.y + headerBox.height - 1, label + ' #scout overlaps header')
   assert(
     scout.x + scout.width <= badge.x ||
       badge.x + badge.width <= scout.x ||
@@ -419,9 +439,12 @@ async function run(width, height, dpr, insets) {
     label + ' wave preview covers marker',
   )
   await checkButtons()
-  if (width < height && width <= 850) assert.equal(field.y + field.height - scout.y - scout.height, 8)
   if (width === 768) await capture('preview')
-  await touch('#incoming')
+  // Tapping a tower site while #scout is open must close #scout without launching AND open the ring in one tap
+  await choose(0)
+  assert(await page.locator('#scout').isHidden(), label + ' tapping site should close #scout')
+  assert.equal(await text('#wave'), '0 / 6', label + ' tapping site while #scout open launched wave')
+  await touch('#ring .close')
   await select('move')
   await touch('#cancel')
   assert.equal(await page.locator(power('move')).getAttribute('aria-pressed'), 'false')
@@ -444,7 +467,7 @@ async function run(width, height, dpr, insets) {
   await action('sell')
   assert.equal(await gold(), 190)
   await retry()
-  await touch('#summon')
+  await launchWave(page, touch, { label })
   await frames(3)
   for (const key of ['rain', 'slash']) {
     await select(key)
@@ -533,13 +556,16 @@ async function run(width, height, dpr, insets) {
     await action('sell')
   }
   assert.equal(await gold(), 82)
-  await touch('#summon')
+  await launchWave(page, touch, { via: 'incoming', label })
   await frames(64)
+  assert(await page.locator('#incoming').isHidden())
   assert(await page.locator('#summon').isHidden())
   assert.equal(await gold(), 82)
   await frames(openingFrames)
+  await peekScout(page, touch, label)
   const reward = Number((await text('#summon')).match(/\+(\d+)/)[1])
   assert(reward > 0)
+  assert.equal(await text('#incoming-pill'), '+' + reward)
   await checkButtons()
   await touch('#summon')
   assert.equal(await gold(), 82 + reward)
@@ -550,7 +576,7 @@ async function run(width, height, dpr, insets) {
   assert.equal(await gold(), 250)
   if (!insets) {
     // Start with an undefended loss, then play the full campaign wave sequence.
-    await touch('#summon')
+    await launchWave(page, touch, { label })
     for (let n = 0; n < 8 && !(await page.locator('dialog').isVisible()); n++) await frames(100)
     assert.equal(await text('dialog h1'), '城门失守')
     assert.equal(await text('#lives'), '0')
@@ -583,7 +609,7 @@ async function run(width, height, dpr, insets) {
     assert((await text('output')).includes('还差'))
     assert.equal(await gold(), 10)
     await touch('#ring .close')
-    await touch('#summon')
+    await launchWave(page, touch, { label })
     const canvasPixels = () => page.locator('main > canvas').evaluate((c) => c.toDataURL())
     const rotate = async (w, h) => {
       await page.setViewportSize({ width: w, height: h })
@@ -717,7 +743,7 @@ async function run(width, height, dpr, insets) {
         await frames(1)
       }
       assert.equal(await text('#speed'), '3×')
-      await touch('#summon')
+      await launchWave(page, touch, { label })
       await frames(26)
       await capture('battle')
       await frames(195)
@@ -762,7 +788,7 @@ async function run(width, height, dpr, insets) {
       assert.equal(await gold(), 345)
       assert.equal(await page.locator('#ring .confirm').count(), 0)
       await page.keyboard.press('Escape')
-      await touch('#summon')
+      await launchWave(page, touch, { label })
       await page.keyboard.press('2')
       assert((await text('output')).includes('禁用'))
       await page.keyboard.press('Escape')
@@ -803,7 +829,7 @@ async function run(width, height, dpr, insets) {
     await page.keyboard.press('u')
     await page.keyboard.press('Enter')
     assert.equal(await gold(), 104)
-    await touch('#summon')
+    await launchWave(page, touch, { label })
     await page.keyboard.press('1')
     await page.keyboard.press('ArrowLeft')
     await page.keyboard.press('Enter')
@@ -864,7 +890,7 @@ async function run(width, height, dpr, insets) {
       await frames(1)
       await enterFromTitle(false)
       await frames(1)
-      await touch('#summon')
+      await launchWave(page, touch, { label })
       await frames(5)
       await select('rain')
       const paused = width === 320

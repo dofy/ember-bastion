@@ -142,7 +142,7 @@
   #pwa-update-banner {
     top: var(--top, 9px);
     width: auto;
-    max-width: calc(100% - 340px);
+    max-width: calc(100% - 340px - var(--safe-left) - var(--safe-right));
     flex-wrap: nowrap;
     gap: 8px;
     padding: 4px 6px 4px 10px;
@@ -165,7 +165,8 @@
   z-index: 30;
   display: grid;
   place-items: center;
-  padding: 16px;
+  padding: calc(var(--safe-top) + 16px) calc(var(--safe-right) + 16px) calc(var(--safe-bottom) + 16px)
+    calc(var(--safe-left) + 16px);
   background: #0c1c26b8;
   pointer-events: auto;
 }

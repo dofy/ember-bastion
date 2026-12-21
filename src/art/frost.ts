@@ -2,7 +2,7 @@ import { Brush, ink, random, shade, tau } from './brush.ts'
 import { fort } from './bastion.ts'
 import { trail, ribbon } from './ground.ts'
 import { point, waveMarker, type Point, type View } from '../world.ts'
-import { landmarks } from '../campaign/discoveries.ts'
+import { landmarks, markerAvoidance } from '../campaign/discoveries.ts'
 import type { Field } from '../campaign/fields.ts'
 
 export const winter = (field: Field) => ['beacons', 'span', 'citadel'].includes(field.theme)
@@ -51,7 +51,7 @@ export function iceSpan(b: Brush) {
   for (const x of [-29, 24]) for (const y of [-20, 16]) b.oval(x, y, 2.4, 2.4, '#574436')
 }
 
-export function snowfield(b: Brush, field: Field, reach: number) {
+export function snowfield(b: Brush, field: Field, reach: number, visibleLeft?: number) {
   const { c } = b
   const r = random(4206)
   const light = c.createRadialGradient(617, 370, 110, 615, 347, 795)
@@ -77,7 +77,7 @@ export function snowfield(b: Brush, field: Field, reach: number) {
   for (let i = 0; i < 1120; i++)
     b.oval(r(0, 1280), r(0, 720), r(1, 5), r(0.4, 2), i % 3 ? '#f9ffffae' : '#7092af65')
   if (field.theme === 'beacons') b.at(603, 370, 0.52, () => lake(b))
-  trail(b, field.route, reach, true)
+  trail(b, field.route, reach, true, visibleLeft)
   if (field.bridge) {
     for (const [w, color] of [
       [70, '#769eb6'],
@@ -167,7 +167,7 @@ export function frostGrove(b: Brush, view: View, field: Field) {
   const crossing = field.bridge && view.project(field.bridge)
   const pads = field.sites.map(view.project)
   const spots = landmarks(view, field.theme)
-  const approach = view.project(view.world(waveMarker(view, field.sites)))
+  const approach = view.project(view.world(waveMarker(view, field.sites, markerAvoidance(view, field))))
   const objects: { p: Point; size: number; draw: () => void }[] = [
     { p: anchor, size: 0.89, draw: () => fort(b, true) },
   ]

@@ -7,7 +7,7 @@ import type { Upgrade } from '../src/battle/growth.ts'
 import { towerKinds, type TowerKind } from '../src/battle/roster.ts'
 import { available, first, type Orders } from '../src/campaign/rules.ts'
 import { frostStages } from '../src/campaign/frost.ts'
-import { Discoveries, landmarks } from '../src/campaign/discoveries.ts'
+import { Discoveries, landmarks, markerAvoidance } from '../src/campaign/discoveries.ts'
 import { CampaignStore } from '../src/save/campaign.ts'
 import { distance, point, viewport, waveMarker } from '../src/world.ts'
 import { purchases } from './frost-plans.ts'
@@ -237,7 +237,7 @@ test('the hero and incoming wave button leave all discovery squares reachable at
       const hero = view.screen(field.onRoad(field.startFraction * field.routeLength))
       hero.y -= 14 * view.scale
       for (const { screen, key } of landmarks(view, field.theme))
-        for (const p of [hero, waveMarker(view, field.sites)]) {
+        for (const p of [hero, waveMarker(view, field.sites, markerAvoidance(view, field))]) {
           ok(Math.max(Math.abs(p.x - screen.x), Math.abs(p.y - screen.y)) >= 46, key)
         }
     }

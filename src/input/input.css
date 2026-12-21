@@ -113,9 +113,22 @@ main[data-input='gamepad'] #ring {
   outline: 3px solid #ffe787;
 }
 
-main[data-input='gamepad'] #summon::before {
-  content: '[Y] ';
-  position: static;
+main[data-input='gamepad'] #incoming::after {
+  content: 'Y';
+  position: absolute;
+  top: -8px;
+  left: -8px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--ink);
+  border: 1.5px solid #d4b369;
+  color: #ffe787;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 2;
 }
 
 main[data-input='gamepad'] #ring .close {
@@ -150,7 +163,7 @@ main:is([data-input='keys'], [data-input='gamepad']) #level {
   flex-wrap: nowrap;
   gap: 7px;
   padding: 6px 13px;
-  max-width: calc(100% - 490px);
+  max-width: calc(100% - 490px - var(--safe-left) - var(--safe-right));
   color: #ffefcf;
   font-size: 13px;
   font-weight: 600;
@@ -169,7 +182,7 @@ main:is([data-input='keys'], [data-input='gamepad']) #level {
 #input-hints[data-context='intro'],
 #input-hints[data-context='title'],
 #input-hints[data-audio-locked='true'] {
-  max-width: calc(100% - 32px);
+  max-width: calc(100% - 32px - var(--safe-left) - var(--safe-right));
   flex-wrap: wrap;
   row-gap: 4px;
   white-space: normal;
@@ -179,10 +192,11 @@ main:is([data-input='keys'], [data-input='gamepad']) #level {
 /* Top-layer promotion above native <dialog>::backdrop (World Map / Briefing / Pause / Result) */
 #input-hints[popover]:popover-open {
   position: fixed;
-  inset: auto auto calc(var(--bottom, 16px) + env(safe-area-inset-bottom, 0px)) 50%;
+  inset: auto auto calc(var(--vv-bottom-gap, 0px) + var(--bottom, 16px))
+    calc(var(--vv-left, 0px) + var(--vv-width, 100vw) / 2 + (var(--safe-left) - var(--safe-right)) / 2);
   margin: 0;
   transform: translateX(-50%);
-  max-width: calc(100vw - 32px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+  max-width: calc(var(--vv-width, 100vw) - 32px - var(--safe-left) - var(--safe-right));
   z-index: 45;
   box-shadow:
     inset 0 0 0 2px #33251b,
@@ -193,8 +207,9 @@ main:is([data-input='keys'], [data-input='gamepad']) #level {
 /* On short landscape modals (e.g. 844x390), keep top-layer hints compact and clear of #map-back */
 @media (max-height: 480px) {
   #input-hints[popover]:popover-open {
-    inset: auto auto calc(6px + env(safe-area-inset-bottom, 0px)) 50%;
-    max-width: calc(100vw - 200px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+    inset: auto auto calc(var(--vv-bottom-gap, 0px) + 6px + var(--safe-bottom))
+      calc(var(--vv-left, 0px) + var(--vv-width, 100vw) / 2 + (var(--safe-left) - var(--safe-right)) / 2);
+    max-width: calc(var(--vv-width, 100vw) - 200px - var(--safe-left) - var(--safe-right));
     padding: 3px 10px;
     font-size: 11px;
     gap: 5px;
@@ -216,6 +231,15 @@ main:is([data-input='keys'], [data-input='gamepad']) #level {
     gap: 5px;
     font-size: 11px;
   }
+}
+
+:root[data-vv-compact-h='true'] #input-hints[popover]:popover-open {
+  inset: auto auto calc(var(--vv-bottom-gap, 0px) + 6px + var(--safe-bottom))
+    calc(var(--vv-left, 0px) + var(--vv-width, 100vw) / 2 + (var(--safe-left) - var(--safe-right)) / 2);
+  max-width: calc(var(--vv-width, 100vw) - 200px - var(--safe-left) - var(--safe-right));
+  padding: 3px 10px;
+  font-size: 11px;
+  gap: 5px;
 }
 
 #input-hints .hint-audio-unlock {
@@ -257,7 +281,7 @@ main:is([data-input='keys'], [data-input='gamepad']) #level {
 main:has(output:not(:empty)) #input-hints {
   top: var(--top, 14px);
   bottom: auto;
-  max-width: calc(100% - 560px);
+  max-width: calc(100% - 560px - var(--safe-left) - var(--safe-right));
 }
 
 /* Compact landscape mobile (e.g. 844x390): sit cleanly between #speed (header right) and top-right medallions */
@@ -267,11 +291,11 @@ main:has(output:not(:empty)) #input-hints {
     #input-hints:not([data-context='modal']):not([data-context='map']):not([data-context='splash']):not([data-context='intro']):not([data-context='title']) {
     top: var(--top, 9px);
     bottom: auto;
-    left: 222px;
-    right: 164px;
+    left: calc(var(--safe-left) + 222px);
+    right: calc(var(--safe-right) + 164px);
     transform: none;
     width: fit-content;
-    max-width: calc(100% - 386px);
+    max-width: calc(100% - 386px - var(--safe-left) - var(--safe-right));
     margin-inline: auto;
     padding: 4px 10px;
     gap: 5px;

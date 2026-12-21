@@ -2,11 +2,11 @@
 
 /* Hide battle HUD controls cleanly while on splash, intro, or title scenes */
 main[data-scene='splash']
-  > :is(header, #pause, #incoming, #scout, #level, #summon, #powers, #ring, #cancel, output, #audio-control, #fullscreen-btn),
+  > :is(header, #pause, #incoming, #scout, #level, #powers, #ring, #cancel, output, #audio-control, #fullscreen-btn),
 main[data-scene='intro']
-  > :is(header, #pause, #incoming, #scout, #level, #summon, #powers, #ring, #cancel, output, #audio-control, #fullscreen-btn),
+  > :is(header, #pause, #incoming, #scout, #level, #powers, #ring, #cancel, output, #audio-control, #fullscreen-btn),
 main[data-scene='title']
-  > :is(header, #pause, #incoming, #scout, #level, #summon, #powers, #ring, #cancel, output) {
+  > :is(header, #pause, #incoming, #scout, #level, #powers, #ring, #cancel, output) {
   display: none !important;
 }
 
@@ -122,10 +122,11 @@ main[data-scene='title'] #fullscreen-btn {
 .splash-content {
   position: relative;
   z-index: 2;
-  width: min(520px, calc(100% - 20px));
+  width: min(calc(520px + var(--safe-left) + var(--safe-right)), 100%);
   height: 100%;
   max-height: 100%;
-  padding: clamp(28px, 6vh, 58px) 8px clamp(26px, 5.5vh, 52px);
+  padding: calc(var(--safe-top) + clamp(28px, 6vh, 58px)) calc(var(--safe-right) + 12px)
+    calc(var(--safe-bottom) + clamp(26px, 5.5vh, 52px)) calc(var(--safe-left) + 12px);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -136,7 +137,7 @@ main[data-scene='title'] #fullscreen-btn {
 }
 
 main:is([data-input='keys'], [data-input='gamepad']) .splash-content {
-  padding-bottom: 66px;
+  padding-bottom: calc(var(--safe-bottom) + 66px);
 }
 
 .splash-brand {
@@ -423,10 +424,11 @@ main:is([data-input='keys'], [data-input='gamepad']) .intro-bottom-chrome {
 .title-content {
   position: relative;
   z-index: 2;
-  width: min(460px, calc(100% - 24px));
+  width: min(calc(460px + var(--safe-left) + var(--safe-right)), 100%);
   height: 100%;
   max-height: 100%;
-  padding: clamp(24px, 5vh, 52px) 8px clamp(26px, 5.5vh, 54px);
+  padding: calc(var(--safe-top) + clamp(24px, 5vh, 52px)) calc(var(--safe-right) + 12px)
+    calc(var(--safe-bottom) + clamp(26px, 5.5vh, 54px)) calc(var(--safe-left) + 12px);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -437,7 +439,7 @@ main:is([data-input='keys'], [data-input='gamepad']) .intro-bottom-chrome {
 
 /* Leave breathing room for bottom hints in keyboard / gamepad modes */
 main:is([data-input='keys'], [data-input='gamepad']) .title-content {
-  padding-bottom: 66px;
+  padding-bottom: calc(var(--safe-bottom) + 66px);
 }
 
 .title-brand {
@@ -615,12 +617,13 @@ main:is([data-input='keys'], [data-input='gamepad'])
     right: var(--right, 10px);
   }
   .splash-content {
-    width: min(460px, calc(100% - 20px));
-    padding: 10px 8px 12px;
+    width: min(calc(460px + var(--safe-left) + var(--safe-right)), 100%);
+    padding: calc(var(--safe-top) + 10px) calc(var(--safe-right) + 10px) calc(var(--safe-bottom) + 12px)
+      calc(var(--safe-left) + 10px);
     gap: 6px;
   }
   main:is([data-input='keys'], [data-input='gamepad']) .splash-content {
-    padding-bottom: 12px;
+    padding-bottom: calc(var(--safe-bottom) + 12px);
   }
   .splash-brand {
     gap: 2px;
@@ -653,7 +656,7 @@ main:is([data-input='keys'], [data-input='gamepad'])
 
 @media (max-height: 480px) {
   .intro-top-bar {
-    padding: 8px 10px 0 10px;
+    padding: calc(var(--safe-top) + 8px) calc(var(--safe-right) + 10px) 0 calc(var(--safe-left) + 10px);
   }
   .intro-act-badge {
     padding: 4px 10px;
@@ -661,7 +664,7 @@ main:is([data-input='keys'], [data-input='gamepad'])
   }
   .intro-bottom-chrome {
     gap: 6px;
-    padding: 0 10px 10px 10px;
+    padding: 0 calc(var(--safe-right) + 10px) calc(var(--safe-bottom) + 10px) calc(var(--safe-left) + 10px);
   }
   .intro-subtitle {
     padding: 6px 14px;
@@ -670,13 +673,14 @@ main:is([data-input='keys'], [data-input='gamepad'])
   }
 
   .title-content {
-    width: min(440px, calc(100% - 20px));
-    padding: 10px 6px 12px;
+    width: min(calc(440px + var(--safe-left) + var(--safe-right)), 100%);
+    padding: calc(var(--safe-top) + 10px) calc(var(--safe-right) + 10px) calc(var(--safe-bottom) + 12px)
+      calc(var(--safe-left) + 10px);
     justify-content: space-between;
     gap: 8px;
   }
   main:is([data-input='keys'], [data-input='gamepad']) .title-content {
-    padding-bottom: 12px;
+    padding-bottom: calc(var(--safe-bottom) + 12px);
   }
   .title-brand {
     gap: 2px;
@@ -722,7 +726,8 @@ main:is([data-input='keys'], [data-input='gamepad'])
 /* Ultra-short landscape (568x320-safe: ~520x308 inner) */
 @media (max-height: 340px) {
   .splash-content {
-    padding: 8px 8px 10px;
+    padding: calc(var(--safe-top) + 8px) calc(var(--safe-right) + 10px) calc(var(--safe-bottom) + 10px)
+      calc(var(--safe-left) + 10px);
   }
   .splash-crest-svg {
     width: 40px;
@@ -740,7 +745,8 @@ main:is([data-input='keys'], [data-input='gamepad'])
     letter-spacing: 0.06em;
   }
   .title-content {
-    padding: 8px 6px 12px;
+    padding: calc(var(--safe-top) + 8px) calc(var(--safe-right) + 10px) calc(var(--safe-bottom) + 12px)
+      calc(var(--safe-left) + 10px);
     justify-content: center;
     gap: 8px;
   }
@@ -779,8 +785,9 @@ main:is([data-input='keys'], [data-input='gamepad'])
     right: var(--right, 10px);
   }
   .splash-content {
-    width: calc(100% - 12px);
-    padding: 56px 4px 20px;
+    width: 100%;
+    padding: calc(var(--safe-top) + 56px) calc(var(--safe-right) + 10px) calc(var(--safe-bottom) + 20px)
+      calc(var(--safe-left) + 10px);
     gap: 12px;
   }
   .splash-crest-svg {
@@ -822,8 +829,9 @@ main:is([data-input='keys'], [data-input='gamepad'])
     font-size: 13px;
   }
   .title-content {
-    width: calc(100% - 16px);
-    padding: 58px 4px 24px;
+    width: 100%;
+    padding: calc(var(--safe-top) + 58px) calc(var(--safe-right) + 12px) calc(var(--safe-bottom) + 24px)
+      calc(var(--safe-left) + 12px);
     gap: 14px;
   }
   .title-crest-svg {
