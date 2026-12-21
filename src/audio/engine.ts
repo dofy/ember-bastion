@@ -41,6 +41,12 @@ const SFX_COOLDOWN_MS: Partial<Record<SfxId, number>> = {
 
 const GLOBAL_BURST_WINDOW_MS = 120
 const GLOBAL_BURST_LIMIT = 8
+const NON_ACTIVATING_KEYS = new Set(['Escape', 'Shift', 'Control', 'Alt', 'Meta'])
+
+type UserActivationLike = {
+  readonly isActive: boolean
+  readonly hasBeenActive?: boolean
+}
 
 function defaultCreateContext(): AudioContext {
   const win = globalThis as typeof globalThis & { webkitAudioContext?: typeof AudioContext }
@@ -75,13 +81,41 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
   let hidden = Boolean(doc?.hidden)
   let disposed = false
   let attached = false
+  let unlockListenersAttached = false
 
   const sequencer = new MusicSequencer()
   const listeners = new Set<AudioStateListener>()
   const lastPlayedAt = new Map<SfxId, number>()
   const recentBursts: number[] = []
 
-  const isEffectivelySuspended = () => hidden || manualPaused
+  const isEffectivelySuspended = () => hidden || Boolean(doc?.hidden) || manualPaused
+
+  function getUserActivation(): UserActivationLike | null {
+    if (!win) return null
+    const nav = (win as Window & { navigator?: { userActivation?: UserActivationLike } }).navigator
+    return nav?.userActivation ?? null
+  }
+
+  function hasBrowserActivation(requireTransient: boolean): boolean {
+    const activation = getUserActivation()
+    if (!activation) return true
+    if (activation.isActive) return true
+    return !requireTransient && Boolean(activation.hasBeenActive)
+  }
+
+  function isActivatingGesture(event: Event): boolean {
+    if (event.type === 'touchstart') return false
+    if (event.type === 'pointerdown') {
+      const pointerType = (event as Partial<PointerEvent>).pointerType
+      if (pointerType !== 'mouse') return false
+    }
+    if (event.type === 'keydown') {
+      const key = (event as Partial<KeyboardEvent>).key
+      if (key && NON_ACTIVATING_KEYS.has(key)) return false
+    }
+    if (event.isTrusted === false) return false
+    return hasBrowserActivation(true)
+  }
 
   function notify() {
     const snapshot = cloneSettings(settings)
@@ -119,7 +153,13 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
     try {
       const result = ctx.resume()
       if (result && typeof result.catch === 'function') {
-        result.catch(() => {})
+        result.catch(() => {
+          if (!disposed && ctx && !isContextRunning(ctx) && !isEffectivelySuspended()) {
+            unlocked = false
+            sequencer.pause()
+            attachUnlockListeners()
+          }
+        })
       }
     } catch {
       // Ignore resume errors when browser policy still blocks playback.
@@ -170,8 +210,15 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
 
   function handleStateChange() {
     if (disposed || !ctx) return
-    if (isContextRunning(ctx)) {
+    const state: string = ctx.state
+    if (state === 'running') {
       completeUnlock()
+      return
+    }
+    if (state === 'interrupted' || (state === 'suspended' && !isEffectivelySuspended())) {
+      unlocked = false
+      sequencer.pause()
+      attachUnlockListeners()
     }
   }
 
@@ -197,6 +244,9 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
   function unlock(): boolean {
     if (disposed) return false
     if (!ctx) {
+      if (!hasBrowserActivation(false)) {
+        return false
+      }
       try {
         const nextCtx = createCtx()
         const master = nextCtx.createGain()
@@ -243,11 +293,11 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
       return true
     }
 
-    playSilentUnlockBuffer(ctx)
-
-    if (isEffectivelySuspended()) {
+    if (isEffectivelySuspended() || !hasBrowserActivation(false)) {
       return false
     }
+
+    playSilentUnlockBuffer(ctx)
 
     try {
       const result = ctx.resume()
@@ -271,7 +321,8 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
     return unlocked
   }
 
-  function handleUnlockGesture() {
+  function handleUnlockGesture(event: Event) {
+    if (!isActivatingGesture(event)) return
     unlock()
   }
 
@@ -293,27 +344,34 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
     syncPlaybackState()
   }
 
-  const unlockEvents = ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'click', 'keydown'] as const
+  const unlockEvents = ['pointerdown', 'mousedown', 'pointerup', 'touchend', 'click', 'keydown'] as const
+
+  function attachUnlockListeners() {
+    if (!attached || disposed || unlockListenersAttached || !win) return
+    unlockListenersAttached = true
+    for (const evt of unlockEvents) {
+      win.addEventListener(evt, handleUnlockGesture, { capture: true, passive: true })
+    }
+  }
+
+  function detachUnlockListeners() {
+    if (!unlockListenersAttached || !win) return
+    unlockListenersAttached = false
+    for (const evt of unlockEvents) {
+      win.removeEventListener(evt, handleUnlockGesture, { capture: true })
+    }
+  }
 
   function attachListeners() {
     if (attached || disposed) return
     attached = true
+    attachUnlockListeners()
     if (win) {
-      for (const evt of unlockEvents) {
-        win.addEventListener(evt, handleUnlockGesture, { capture: true, passive: true })
-      }
       win.addEventListener('pagehide', handlePageHide)
       win.addEventListener('pageshow', handlePageShow)
     }
     if (doc) {
       doc.addEventListener('visibilitychange', handleVisibilityChange)
-    }
-  }
-
-  function detachUnlockListeners() {
-    if (!win) return
-    for (const evt of unlockEvents) {
-      win.removeEventListener(evt, handleUnlockGesture, { capture: true })
     }
   }
 
