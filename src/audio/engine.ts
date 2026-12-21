@@ -70,6 +70,7 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
   let musicBus: GainNode | null = null
   let sfxBus: GainNode | null = null
   let desiredTrack: MusicTrackId | null = null
+  let unlocked = false
   let manualPaused = false
   let hidden = Boolean(doc?.hidden)
   let disposed = false
@@ -137,15 +138,53 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
     }
   }
 
+  function playSilentUnlockBuffer(targetCtx: AudioContext) {
+    try {
+      if (
+        typeof targetCtx.createBuffer !== 'function' ||
+        typeof targetCtx.createBufferSource !== 'function' ||
+        !targetCtx.destination
+      ) {
+        return
+      }
+      const buffer = targetCtx.createBuffer(1, 1, 22050)
+      const src = targetCtx.createBufferSource()
+      src.buffer = buffer
+      src.connect(targetCtx.destination)
+      src.start(0)
+    } catch {
+      // Ignore silent prime errors on restricted or partial contexts.
+    }
+  }
+
+  const isContextRunning = (target: AudioContext | null): boolean => target?.state === 'running'
+
+  function completeUnlock() {
+    if (disposed || !ctx || !isContextRunning(ctx)) return
+    if (!unlocked) {
+      unlocked = true
+      detachUnlockListeners()
+    }
+    syncPlaybackState()
+  }
+
+  function handleStateChange() {
+    if (disposed || !ctx) return
+    if (isContextRunning(ctx)) {
+      completeUnlock()
+    }
+  }
+
   function syncPlaybackState() {
     if (disposed || !ctx) return
     syncBusGains()
     if (isEffectivelySuspended()) {
       sequencer.pause()
-      safeSuspendContext()
+      if (isContextRunning(ctx)) safeSuspendContext()
       return
     }
-    safeResumeContext()
+    if (!unlocked) return
+    if (!isContextRunning(ctx)) safeResumeContext()
     if (!desiredTrack) {
       sequencer.stop(true)
     } else if (sequencer.getTrack() !== desiredTrack) {
@@ -185,13 +224,51 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
         musicBus = music
         sfxBus = sfx
         sequencer.attach(nextCtx, music)
-        detachUnlockListeners()
+        if (typeof nextCtx.addEventListener === 'function') {
+          nextCtx.addEventListener('statechange', handleStateChange)
+        }
+        syncBusGains()
       } catch {
         return false
       }
     }
-    syncPlaybackState()
-    return true
+
+    if (unlocked && isContextRunning(ctx)) {
+      syncPlaybackState()
+      return true
+    }
+
+    if (isContextRunning(ctx)) {
+      completeUnlock()
+      return true
+    }
+
+    playSilentUnlockBuffer(ctx)
+
+    if (isEffectivelySuspended()) {
+      return false
+    }
+
+    try {
+      const result = ctx.resume()
+      if (isContextRunning(ctx)) {
+        completeUnlock()
+        return true
+      }
+      if (result && typeof result.then === 'function') {
+        result
+          .then(() => {
+            if (!disposed && isContextRunning(ctx)) {
+              completeUnlock()
+            }
+          })
+          .catch(() => {})
+      }
+    } catch {
+      // Ignore resume errors when browser policy still blocks playback.
+    }
+
+    return unlocked
   }
 
   function handleUnlockGesture() {
@@ -216,7 +293,7 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
     syncPlaybackState()
   }
 
-  const unlockEvents = ['pointerdown', 'keydown', 'touchstart'] as const
+  const unlockEvents = ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'click', 'keydown'] as const
 
   function attachListeners() {
     if (attached || disposed) return
@@ -258,7 +335,7 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
   }
 
   function play(sfxId: SfxId, detail?: SfxDetail): boolean {
-    if (disposed || !ctx || !sfxBus || isEffectivelySuspended()) return false
+    if (disposed || !ctx || !sfxBus || !unlocked || isEffectivelySuspended()) return false
     if (computeEffectiveGain(settings, 'sfx') <= 0) return false
 
     const now = nowFn()
@@ -303,7 +380,7 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
     // Strictly idempotent: calling with the same target track never restarts it.
     if (desiredTrack === trackId) return
     desiredTrack = trackId
-    if (!ctx) return
+    if (!ctx || !unlocked) return
     if (trackId === null) {
       sequencer.stop(true)
       return
@@ -377,12 +454,16 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
   function dispose(): void {
     if (disposed) return
     disposed = true
+    unlocked = false
     detachAllListeners()
     sequencer.dispose()
     listeners.clear()
     lastPlayedAt.clear()
     recentBursts.length = 0
     if (ctx) {
+      if (typeof ctx.removeEventListener === 'function') {
+        ctx.removeEventListener('statechange', handleStateChange)
+      }
       try {
         const result = ctx.close()
         if (result && typeof result.catch === 'function') {
@@ -411,7 +492,7 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
     toggleMute,
     subscribe,
     getActiveTrack: () => desiredTrack,
-    isUnlocked: () => ctx !== null,
+    isUnlocked: () => unlocked,
     isPaused: () => manualPaused,
     dispose,
   }

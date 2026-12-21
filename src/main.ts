@@ -74,7 +74,7 @@ function createBattle(): Battle {
 }
 
 let game = createBattle()
-audio.setMusicScene('title')
+audio.setMusicScene('battle')
 let view: View
 let hover = -1
 let frameId = 0
@@ -217,7 +217,7 @@ byId('retry').onclick = () => {
   game = createBattle()
   hover = -1
   audio.setPaused(false)
-  audio.setMusicScene('title')
+  audio.setMusicScene('battle')
   audio.playSfx({ type: 'ui.click' })
   resume()
   render()

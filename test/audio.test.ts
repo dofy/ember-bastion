@@ -108,11 +108,30 @@ class FakeAudioContext {
   gains: FakeGainNode[] = []
   oscillators: FakeOscillatorNode[] = []
   bufferSources: FakeBufferSourceNode[] = []
+  createdBuffers: { channels: number; length: number; sampleRate: number }[] = []
   filters: FakeBiquadFilterNode[] = []
   compressors: FakeCompressorNode[] = []
   resumeCalls = 0
   suspendCalls = 0
   closeCalls = 0
+  staySuspendedForResumes = 0
+  deferRunningToStateChange = false
+  private stateListeners = new Set<EventListener>()
+
+  addEventListener(type: string, listener: EventListener) {
+    if (type === 'statechange') this.stateListeners.add(listener)
+  }
+  removeEventListener(type: string, listener: EventListener) {
+    if (type === 'statechange') this.stateListeners.delete(listener)
+  }
+  emitStateChange() {
+    for (const listener of Array.from(this.stateListeners)) {
+      listener({ type: 'statechange' } as Event)
+    }
+  }
+  listenerCount() {
+    return this.stateListeners.size
+  }
 
   createGain() {
     const node = new FakeGainNode()
@@ -140,6 +159,7 @@ class FakeAudioContext {
     return node as unknown as DynamicsCompressorNode
   }
   createBuffer(channels: number, length: number, sampleRate: number) {
+    this.createdBuffers.push({ channels, length, sampleRate })
     const data = new Float32Array(length)
     return {
       numberOfChannels: channels,
@@ -151,17 +171,26 @@ class FakeAudioContext {
   }
   resume() {
     this.resumeCalls++
-    this.state = 'running'
+    if (this.staySuspendedForResumes > 0) {
+      this.staySuspendedForResumes--
+      return Promise.resolve()
+    }
+    if (!this.deferRunningToStateChange) {
+      this.state = 'running'
+      this.emitStateChange()
+    }
     return Promise.resolve()
   }
   suspend() {
     this.suspendCalls++
     this.state = 'suspended'
+    this.emitStateChange()
     return Promise.resolve()
   }
   close() {
     this.closeCalls++
     this.state = 'closed'
+    this.emitStateChange()
     return Promise.resolve()
   }
 }
@@ -191,6 +220,9 @@ class FakeEventTarget {
     for (const set of this.map.values()) total += set.size
     return total
   }
+  hasListener(type: string) {
+    return (this.map.get(type)?.size ?? 0) > 0
+  }
 }
 
 class FakeDocument extends FakeEventTarget {
@@ -207,7 +239,7 @@ class MemoryStorage implements StorageLike {
   }
 }
 
-function createHarness() {
+function createHarness(configureCtx?: (ctx: FakeAudioContext) => void) {
   const contexts: FakeAudioContext[] = []
   const storage = new MemoryStorage()
   const win = new FakeEventTarget()
@@ -216,6 +248,7 @@ function createHarness() {
   const engine = createAudioEngine({
     createContext: () => {
       const c = new FakeAudioContext()
+      configureCtx?.(c)
       contexts.push(c)
       return c as unknown as AudioContext
     },
@@ -255,10 +288,106 @@ test('does not unlock before first interaction and starts queued BGM on unlock',
     equal(ctx.compressors.length, 1)
     ok(ctx.oscillators.length > 0, 'queued title track scheduled notes on unlock')
 
-    // Subsequent unlock gestures are idempotent.
+    // Subsequent unlock gestures are idempotent and do not call resume() again.
+    const resumesAfterUnlock = ctx.resumeCalls
     h.win.dispatch('keydown')
+    h.win.dispatch('click')
     h.engine.unlock()
     equal(h.contexts.length, 1)
+    equal(ctx.resumeCalls, resumesAfterUnlock)
+  } finally {
+    h.engine.dispose()
+  }
+})
+
+test('retains unlock listeners across suspended touchstart/pointerdown and unlocks on touchend/pointerup/click with silent buffer', () => {
+  const h = createHarness((ctx) => {
+    ctx.staySuspendedForResumes = 2
+  })
+  try {
+    h.engine.playMusic('battle')
+
+    // All required user-activation gestures are registered before unlock.
+    for (const evt of ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'click', 'keydown']) {
+      equal(h.win.hasListener(evt), true, `expected unlock listener for ${evt}`)
+    }
+
+    // 1st gesture (pointerdown): context stays suspended (mobile non-activating gesture).
+    h.win.dispatch('pointerdown')
+    equal(h.contexts.length, 1)
+    const ctx = h.contexts[0]!
+    equal(ctx.state, 'suspended')
+    equal(ctx.resumeCalls, 1)
+    equal(h.engine.isUnlocked(), false)
+    equal(ctx.oscillators.length, 0, 'queued BGM must not start while still suspended')
+    equal(h.win.hasListener('touchend'), true, 'unlock listeners remain attached while suspended')
+    equal(h.win.hasListener('pointerup'), true)
+    equal(h.win.hasListener('click'), true)
+
+    // Verify 1-frame silent buffer (1ch, 1 frame, 22050Hz) was primed to destination at t=0.
+    deepEqual(ctx.createdBuffers[0], { channels: 1, length: 1, sampleRate: 22050 })
+    const firstSilent = ctx.bufferSources[0]!
+    equal(firstSilent.startedAt, 0)
+    equal(firstSilent.connections.includes(ctx.destination), true)
+
+    // 2nd gesture (touchstart): still suspended -> retries resume and silent prime, keeps listeners.
+    h.win.dispatch('touchstart')
+    equal(ctx.resumeCalls, 2)
+    equal(ctx.state, 'suspended')
+    equal(h.engine.isUnlocked(), false)
+    equal(ctx.oscillators.length, 0)
+    equal(h.win.hasListener('touchend'), true)
+
+    // 3rd gesture (touchend): browser activates audio -> state becomes running, listeners detach, BGM starts.
+    h.win.dispatch('touchend')
+    equal(ctx.resumeCalls, 3)
+    equal(ctx.state, 'running')
+    equal(h.engine.isUnlocked(), true)
+    ok(ctx.oscillators.length > 0, 'queued battle BGM starts once running')
+    for (const evt of ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'click', 'keydown']) {
+      equal(h.win.hasListener(evt), false, `unlock listener for ${evt} detached after running`)
+    }
+    equal(h.win.hasListener('pagehide'), true, 'lifecycle listeners stay active')
+    equal(h.win.hasListener('pageshow'), true)
+
+    // Further gestures must NOT invoke resume() again.
+    h.win.dispatch('pointerup')
+    h.win.dispatch('click')
+    h.win.dispatch('keydown')
+    equal(ctx.resumeCalls, 3)
+  } finally {
+    h.engine.dispose()
+  }
+})
+
+test('completes unlock via AudioContext statechange while respecting manual pause and mutes', () => {
+  const h = createHarness((ctx) => {
+    ctx.deferRunningToStateChange = true
+  })
+  try {
+    h.engine.playMusic('battle')
+    h.engine.setMuted('music', true)
+    h.win.dispatch('click')
+    const ctx = h.contexts[0]!
+    equal(ctx.state, 'suspended')
+    equal(h.engine.isUnlocked(), false)
+    equal(ctx.listenerCount(), 1)
+
+    // Manual pause before statechange completes: statechange unlocks listeners but keeps audio suspended.
+    h.engine.setPaused(true)
+    ctx.state = 'running'
+    ctx.emitStateChange()
+    equal(h.engine.isUnlocked(), true)
+    equal(h.win.hasListener('click'), false)
+    equal(ctx.state, 'suspended')
+    equal(ctx.oscillators.length, 0)
+
+    // Unpausing resumes context and starts BGM while keeping music bus muted at 0.
+    ctx.deferRunningToStateChange = false
+    h.engine.setPaused(false)
+    equal(ctx.state, 'running')
+    ok(ctx.oscillators.length > 0)
+    equal(ctx.gains[1]!.gain.value, 0)
   } finally {
     h.engine.dispose()
   }
@@ -579,6 +708,7 @@ test('dispose removes all listeners, stops timers, and closes AudioContext', () 
   h.engine.dispose()
   equal(h.win.listenerCount(), 0)
   equal(h.doc.listenerCount(), 0)
+  equal(ctx.listenerCount(), 0)
   equal(ctx.closeCalls, 1)
   equal(ctx.state, 'closed')
   equal(h.engine.isUnlocked(), false)
