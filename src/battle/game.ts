@@ -1,4 +1,5 @@
 import { distance, point, sites, type Point, type Site } from '../world.ts'
+import type { BattleEvent, BattleEventListener } from './events.ts'
 import { nearestRoad, onRoad, routeLength } from './path.ts'
 import { foes, towers, waves, type FoeKind, type TowerKind } from './roster.ts'
 
@@ -59,6 +60,15 @@ export class Battle {
   private sequence = 0
   private spawned = 0
   private untilSpawn = 0
+  private readonly onEvent: BattleEventListener | undefined
+
+  constructor(onEvent?: BattleEventListener) {
+    this.onEvent = onEvent
+  }
+
+  private emit(event: BattleEvent) {
+    this.onEvent?.(event)
+  }
 
   get ended() {
     return this.phase === 'lost' || this.phase === 'won'
@@ -82,15 +92,18 @@ export class Battle {
     this.built.set(id, { site, kind, age: 0, cool: 0, target: null, rally, guards })
     this.gold -= spec.cost
     this.effect(site, 'build')
+    this.emit({ type: 'tower.build', towerKind: kind, siteId: id })
     return true
   }
 
   sell(id: Site['id']) {
     const tower = this.built.get(id)
     if (!tower || this.ended) return false
-    this.gold += refund(tower.kind)
+    const amount = refund(tower.kind)
+    this.gold += amount
     this.built.delete(id)
-    this.effect(tower.site, 'gold', refund(tower.kind))
+    this.effect(tower.site, 'gold', amount)
+    this.emit({ type: 'tower.sell', towerKind: tower.kind, siteId: id, refund: amount })
     return true
   }
 
@@ -106,6 +119,7 @@ export class Battle {
       return false
     tower.rally = goal
     for (const soldier of tower.guards) soldier.target = null
+    this.emit({ type: 'tower.rally', towerKind: 'camp', siteId: id })
     return true
   }
 
@@ -117,6 +131,7 @@ export class Battle {
     this.wave++
     this.spawned = 0
     this.untilSpawn = 0
+    this.emit({ type: 'wave.start', wave: this.wave })
     return true
   }
 
@@ -158,10 +173,12 @@ export class Battle {
     if (e.hp <= 0) return
     e.hp -= attackDamage(kind, e.kind)
     e.hit = 0.07
+    this.emit({ type: 'enemy.hit', sourceKind: kind, enemyId: e.id })
     if (e.hp <= 0) {
       this.gold += foes[e.kind].gold
       this.kills++
       this.effect(e.pos, 'gold', foes[e.kind].gold)
+      this.emit({ type: 'enemy.death', enemyId: e.id, sourceKind: kind })
     }
   }
 
@@ -175,6 +192,7 @@ export class Battle {
       tower.kind === 'mortar' ? 0.46 : distance(tower.site, target.pos) / (tower.kind === 'bow' ? 620 : 380)
     this.shots.push({ kind: tower.kind, from: tower.site, to: target.pos, target, age: 0, duration })
     tower.cool = spec.interval
+    this.emit({ type: 'tower.fire', towerKind: tower.kind, siteId: tower.site.id })
   }
 
   private projectiles(dt: number) {
@@ -215,6 +233,7 @@ export class Battle {
       if (!enemy || distance(enemy.pos, g.pos) > 21) return
       blocked.add(enemy)
       if (g.cool <= 0) {
+        this.emit({ type: 'tower.fire', towerKind: 'camp', siteId: tower.site.id })
         this.hurt(enemy, 'camp')
         g.cool = towers.camp.interval
       }
@@ -250,6 +269,7 @@ export class Battle {
       if (e.progress >= routeLength) {
         this.lives = Math.max(0, this.lives - foes[e.kind].loss)
         this.effect(e.pos, 'leak', foes[e.kind].loss)
+        this.emit({ type: 'enemy.leak', enemyId: e.id, loss: foes[e.kind].loss })
         e.hp = 0
       }
     }
@@ -279,8 +299,12 @@ export class Battle {
       else this.fire(tower, dt)
     }
     this.march(dt, blocked)
-    if (this.lives === 0) this.phase = 'lost'
-    else if (wave && this.wave === waves.length && this.spawned === wave.units.length && !this.enemies.length)
+    if (this.lives === 0) {
+      this.phase = 'lost'
+      this.emit({ type: 'battle.lose', wave: this.wave })
+    } else if (wave && this.wave === waves.length && this.spawned === wave.units.length && !this.enemies.length) {
       this.phase = 'won'
+      this.emit({ type: 'battle.win', wave: this.wave })
+    }
   }
 }
