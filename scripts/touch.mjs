@@ -186,7 +186,34 @@ async function run(width, height, dpr, insets) {
       return colors.size > 40
     }),
   )
-  assert.equal(requests.length, localFile ? 1 : 3)
+  if (localFile) {
+    assert.equal(requests.length, 1, label + ' offline bundle must make exactly 1 request')
+  } else {
+    const base = new URL(url)
+    const allowedPwaPaths = [
+      /^$/,
+      /^index\.html$/,
+      /^assets\/index-[\w-]+\.js$/,
+      /^assets\/index-[\w-]+\.css$/,
+      /^manifest\.webmanifest$/,
+      /^sw\.js$/,
+      /^icons\/(icon-192|icon-512|icon-maskable-512|apple-touch-icon)\.png$/,
+    ]
+    const relPaths = requests.map((reqUrl) => {
+      const parsed = new URL(reqUrl)
+      assert.equal(parsed.origin, base.origin, label + ' unexpected origin: ' + reqUrl)
+      assert(parsed.pathname.startsWith(base.pathname), label + ' outside scope: ' + reqUrl)
+      const rel = parsed.pathname.slice(base.pathname.length)
+      assert(
+        allowedPwaPaths.some((re) => re.test(rel)),
+        label + ' unexpected asset request: ' + rel,
+      )
+      return rel
+    })
+    assert(relPaths.some((p) => p === '' || p === 'index.html'), label + ' missing document response')
+    assert(relPaths.some((p) => /^assets\/index-[\w-]+\.js$/.test(p)), label + ' missing script response')
+    assert(relPaths.some((p) => /^assets\/index-[\w-]+\.css$/.test(p)), label + ' missing style response')
+  }
   await checkButtons()
   const idleWrites = await page.evaluate(() => {
     const observer = new MutationObserver(() => {})

@@ -1,0 +1,247 @@
+#fullscreen-btn {
+  top: var(--top, 14px);
+  right: calc(var(--right, 17px) + 104px);
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  z-index: 19;
+}
+
+#fullscreen-btn:hover {
+  filter: brightness(1.16);
+}
+
+#fullscreen-btn[data-fullscreen='true'],
+#fullscreen-btn[data-standalone='true'] {
+  border-color: #ffe787;
+  background: linear-gradient(#614228f5, #2f1f16f8);
+}
+
+#fullscreen-btn svg {
+  width: 22px;
+  height: 22px;
+  display: block;
+  pointer-events: none;
+}
+
+/* Narrow-screen fallback inside pause dialog: hidden by default on > 360px */
+#dialog-fullscreen-btn {
+  display: none;
+  background: linear-gradient(#4a3629, #271b15);
+  border-color: #ac8142;
+  color: #ffda78;
+}
+
+/* Ultra-narrow screens (<= 360px, e.g. 320x568-safe): move fullscreen entry into pause dialog
+   so the top resource bar and top-right buttons never collide or overflow. */
+@media (max-width: 360px) {
+  #fullscreen-btn {
+    display: none;
+  }
+  #dialog-fullscreen-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+}
+
+/* Non-blocking SW update banner */
+#pwa-update-banner {
+  top: var(--top, 14px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 8px 6px 14px;
+  max-width: calc(100% - var(--left, 17px) - var(--right, 17px));
+  pointer-events: auto;
+  color: #ffefcf;
+}
+
+#pwa-update-banner .pwa-update-text {
+  font-size: 14px;
+  line-height: 1.3;
+  color: #ffefcf;
+  white-space: nowrap;
+}
+
+#pwa-update-banner .pwa-update-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+#pwa-update-banner button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  text-shadow: 0 2px 1px #160d0a;
+  box-shadow:
+    inset 0 0 0 1px #2e2017,
+    0 0 0 2px #1e1714;
+}
+
+#pwa-update-later {
+  background: linear-gradient(#443126, #261b15);
+  border: 2px solid #8f6b36;
+  color: #ffebae;
+}
+
+#pwa-update-apply {
+  background: linear-gradient(#d85825, #942a1e);
+  border: 2px solid #f3af45;
+  color: #fff6c2;
+}
+
+#pwa-update-banner button:hover {
+  filter: brightness(1.15);
+}
+
+/* On viewports <= 850px (portrait mobile/tablet & compact screens), place banner below top bar
+   so it never collides with header or top-right utility medallions, and stays well clear of
+   bottom #summon ("迎战首波") and tower pads. */
+@media (max-width: 850px) {
+  #fullscreen-btn {
+    top: var(--top, 9px);
+    right: calc(var(--right, 10px) + 104px);
+  }
+  #pwa-update-banner {
+    top: calc(var(--top, 9px) + 52px);
+    width: min(370px, calc(100% - var(--left, 10px) - var(--right, 10px)));
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    padding: 8px 10px;
+  }
+  #pwa-update-banner .pwa-update-text {
+    font-size: 13px;
+    white-space: normal;
+    text-align: center;
+  }
+}
+
+/* Compact landscape mobile (e.g. 844x390): keep banner centered on the top row between
+   the left resource bar and right utility medallions so the low-height battlefield stays clear. */
+@media (orientation: landscape) and (max-height: 480px) {
+  #pwa-update-banner {
+    top: var(--top, 9px);
+    width: auto;
+    max-width: calc(100% - 340px);
+    flex-wrap: nowrap;
+    gap: 8px;
+    padding: 4px 6px 4px 10px;
+  }
+  #pwa-update-banner .pwa-update-text {
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #pwa-update-banner button {
+    padding: 0 10px;
+    font-size: 12px;
+  }
+}
+
+/* Fullscreen / iOS Add-to-Home-Screen guide modal (div[role="dialog"], NOT <dialog>) */
+#fullscreen-tip {
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: #0c1c26b8;
+  pointer-events: auto;
+}
+
+#fullscreen-tip .pwa-tip-card {
+  width: min(380px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 20px 22px 18px;
+  text-align: center;
+  color: #ffe5b2;
+  background: linear-gradient(#513a2e, #291c1a);
+  box-shadow:
+    inset 0 0 0 2px #33251b,
+    0 0 0 3px #1e1714,
+    0 12px 26px #070d11c4;
+}
+
+#fullscreen-tip .pwa-tip-badge {
+  display: block;
+  font-size: 12px;
+  color: #efbf65;
+  letter-spacing: 0.14em;
+  margin-bottom: 6px;
+}
+
+#fullscreen-tip h2 {
+  margin: 0 0 10px;
+  font-family: 'Songti SC', 'Noto Serif SC', serif;
+  font-size: 20px;
+  color: #ffda78;
+}
+
+#fullscreen-tip .pwa-tip-body {
+  text-align: left;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.55;
+  color: #ffefcf;
+  margin-bottom: 16px;
+}
+
+#fullscreen-tip .pwa-tip-body p {
+  margin: 0 0 10px;
+}
+
+#fullscreen-tip .pwa-tip-steps {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+#fullscreen-tip-close {
+  min-width: 120px;
+  min-height: 44px;
+  padding: 10px 20px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #fff6c2;
+  background: linear-gradient(#d85825, #942a1e);
+  border: 2px solid #f3af45;
+  text-shadow: 0 2px 1px #160d0a;
+  box-shadow:
+    inset 0 0 0 2px #33251b,
+    0 0 0 3px #1e1714,
+    0 4px 0 2px #10151470;
+}
+
+#fullscreen-tip-close:hover {
+  filter: brightness(1.16);
+}
+
+#fullscreen-btn:focus-visible,
+#dialog-fullscreen-btn:focus-visible,
+#pwa-update-banner button:focus-visible,
+#fullscreen-tip button:focus-visible {
+  outline: 3px solid #ffe787;
+  outline-offset: 3px;
+}
