@@ -52,7 +52,7 @@ function applyAvoidY(
  * Compute effective pan range after intersecting:
  *  1) full-bleed #chart CSS-pixel overflow headroom,
  *  2) all stage markers (including stars/badges) strictly inside safeRect, and
- *  3) visible corner chrome exclusions (#map-back, #chapter-turn).
+ *  3) visible header/footer chrome exclusions (#chapter-title, .chapter-turn, #tally, .atlas-footer-btn).
  */
 export function computeAtlasPanRange(
   chartLimit: { x: number; y: number },
@@ -91,7 +91,7 @@ export function computeAtlasPanRange(
  * Clamp world-map pan offset to the intersection of:
  *  1) full-bleed #chart pan headroom (never expose empty border outside parchment),
  *  2) all stage markers (including stars/badges) strictly inside safeRect, and
- *  3) visible corner chrome exclusions (#map-back, #chapter-turn).
+ *  3) visible header/footer chrome exclusions (#chapter-title, .chapter-turn, #tally, .atlas-footer-btn).
  */
 export function computeAtlasPanClamp(
   next: Point,

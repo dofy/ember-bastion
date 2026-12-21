@@ -4,16 +4,37 @@ import type { FoeKind } from './roster.ts'
 export const entryX = 74
 export const entryProgress = entryX - spawn.x
 
-// Forward reach of the upright artwork (right, top), including weapons,
-// shadow and glow. Portrait rotates the road, never the sprites.
+/**
+ * Upright screen -Y hover offset (in logical px, before unitScale) for elevated enemies.
+ * Ground contact shadow and boss rune ring remain anchored at (0, 0) on the road.
+ */
+export function unitHoverOffset(kind: FoeKind): number {
+  switch (kind) {
+    case 'gargoyle':
+      return -26
+    case 'boss_velsara':
+      return -34
+    case 'wraith':
+      return -6
+    default:
+      return 0
+  }
+}
+
+// Forward reach of the upright artwork (right, top), including hover elevation,
+// wings, crest, weapons, shadow and glow. Portrait rotates the road, never the sprites.
 const reach: Record<FoeKind, [number, number]> = {
   imp: [17, 28],
   brute: [21, 38],
   knight: [20, 42],
   wolf: [27, 37],
   shaman: [31, 46],
+  ogre: [34, 60],
+  gargoyle: [32, 68],
+  wraith: [24, 52],
   boss_grulk: [69, 88],
   boss_skarg: [68, 96],
+  boss_velsara: [73, 122],
 }
 
 export const unitScale = (view: View) => Math.max(1, Math.min(1.44, 0.73 / view.scale))

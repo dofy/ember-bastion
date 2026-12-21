@@ -494,7 +494,7 @@ async function verifyShortLandscapeQuayAndAllSites() {
         }
         const stagePin = `[data-stage="${stage.id}"]`
         if (!(await page.locator(stagePin).isVisible())) {
-          await tap('#chapter-turn')
+          await tap('#atlas .chapter-turn:not([hidden])')
           await frames(2)
         }
         await tap(stagePin)
@@ -886,7 +886,11 @@ async function verifyLateSafeAreaSwap() {
     )
     const reach = Math.max(newView.width, newView.height) / newView.scale + 320
     const outerX = approachOuterX(reach, newView.visible.left)
-    const landscapeFurthest = Math.min(entrance(newView)('boss_grulk'), entrance(newView)('boss_skarg'))
+    const landscapeFurthest = Math.min(
+      entrance(newView)('boss_grulk'),
+      entrance(newView)('boss_skarg'),
+      entrance(newView)('boss_velsara'),
+    )
     assert(
       outerX <= Math.min(newView.visible.left - 40, spawn.x + landscapeFurthest) + 1e-6,
       `late swap: approachOuterX ${outerX} does not cover visible.left-40 and furthest boss spawn (${spawn.x + landscapeFurthest})`,
@@ -894,9 +898,13 @@ async function verifyLateSafeAreaSwap() {
     const portraitView = viewport(390, 844, 2, { top: 59, bottom: 34 })
     const portraitReach = Math.max(portraitView.width, portraitView.height) / portraitView.scale + 320
     const portraitOuterX = approachOuterX(portraitReach, portraitView.visible.left)
+    const portraitFurthest = Math.min(
+      entrance(portraitView)('boss_skarg'),
+      entrance(portraitView)('boss_velsara'),
+    )
     assert(
-      portraitOuterX <= Math.min(portraitView.visible.left - 40, spawn.x + entrance(portraitView)('boss_skarg')) + 1e-6,
-      `portrait approachOuterX ${portraitOuterX} does not cover boss_skarg spawn`,
+      portraitOuterX <= Math.min(portraitView.visible.left - 40, spawn.x + portraitFurthest) + 1e-6,
+      `portrait approachOuterX ${portraitOuterX} does not cover boss_skarg/boss_velsara spawn`,
     )
     const ford = newView.screen(sites[0])
     await page.touchscreen.tap(ford.x, ford.y)
@@ -1094,7 +1102,7 @@ async function probeFiveElements(page, x, y) {
           insideScout: !!el?.closest('#scout'),
           insideSummon: !!el?.closest('#summon'),
           insideIncoming: !!el?.closest('#incoming'),
-          insideChapterTurn: !!el?.closest('#chapter-turn'),
+          insideChapterTurn: !!el?.closest('#atlas .chapter-turn'),
           insideSpeed: !!el?.closest('#speed'),
         },
         ring: {
@@ -1132,7 +1140,7 @@ async function enterStageBattle(page, frames, tap, dismissSplash, stageId = 'sta
   await frames(2)
   const stagePin = `[data-stage="${stageId}"]`
   if (!(await page.locator(stagePin).isVisible())) {
-    await tap('#chapter-turn')
+    await tap('#atlas .chapter-turn:not([hidden])')
     await frames(2)
   }
   await tap(stagePin)
@@ -1581,7 +1589,7 @@ async function verifyGate4PortraitAtlasChapterTurnClearance() {
       },
     ]) {
       if (ch.switchFirst) {
-        await tap('#chapter-turn')
+        await tap('#atlas .chapter-turn:not([hidden])')
         await frames(2)
       }
       assert.equal((await page.locator('#chapter-title').textContent())?.trim(), ch.title)
@@ -1593,10 +1601,22 @@ async function verifyGate4PortraitAtlasChapterTurnClearance() {
       await frames(2)
 
       const geom = await page.evaluate((targetStage) => {
+        const box = (el) => {
+          if (!el || el.hidden) return null
+          const r = el.getBoundingClientRect()
+          return r.width > 0 && r.height > 0
+            ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
+            : null
+        }
         const chart = document.getElementById('chart')
         const chartRect = chart.getBoundingClientRect()
-        const turn = document.getElementById('chapter-turn').getBoundingClientRect()
-        const back = document.getElementById('map-back').getBoundingClientRect()
+        const turns = [...document.querySelectorAll('#atlas .chapter-turn')]
+          .map((el) => ({ id: el.id, box: box(el) }))
+          .filter((x) => x.box)
+        const title = box(document.getElementById('chapter-title'))
+        const tally = box(document.getElementById('tally'))
+        const talents = box(document.getElementById('talents-open'))
+        const back = box(document.getElementById('map-back'))
         const stages = Array.from(document.querySelectorAll('#chart [data-stage]')).map((el) => {
           const b = el.getBoundingClientRect()
           let left = b.left
@@ -1625,8 +1645,11 @@ async function verifyGate4PortraitAtlasChapterTurnClearance() {
         return {
           pan: chart.style.transform,
           chart: { left: chartRect.left, top: chartRect.top, right: chartRect.right, bottom: chartRect.bottom },
-          turn: { left: turn.left, top: turn.top, right: turn.right, bottom: turn.bottom },
-          back: { left: back.left, top: back.top, right: back.right, bottom: back.bottom },
+          turns,
+          title,
+          tally,
+          talents,
+          back,
           stages,
           target,
         }
@@ -1645,10 +1668,14 @@ async function verifyGate4PortraitAtlasChapterTurnClearance() {
           s.left >= -0.5 && s.right <= width + 0.5 && s.top >= 58.5 && s.bottom <= 810.5,
           `${ch.title}: ${s.stage} outside portrait safe area: ${JSON.stringify(s)}`,
         )
-        for (const [bName, box] of [
-          ['#chapter-turn', geom.turn],
+        const chromeBoxes = [
+          ...geom.turns.map((t) => ['#' + t.id, t.box]),
+          ['#chapter-title', geom.title],
+          ['#tally', geom.tally],
+          ['#talents-open', geom.talents],
           ['#map-back', geom.back],
-        ]) {
+        ].filter(([, b]) => b)
+        for (const [bName, box] of chromeBoxes) {
           const hit = s.right > box.left && s.left < box.right && s.bottom > box.top && s.top < box.bottom
           assert.equal(hit, false, `${ch.title}: ${s.stage} overlaps ${bName}`)
         }
@@ -2019,16 +2046,18 @@ async function verifySafariFloatingBottomBar() {
       return {
         atlas: box(document.getElementById('atlas')),
         mapBack: box(document.getElementById('map-back')),
-        chapterTurn: document.getElementById('chapter-turn').hidden
-          ? null
-          : box(document.getElementById('chapter-turn')),
+        talentsOpen: box(document.getElementById('talents-open')),
+        chapterTurns: [...document.querySelectorAll('#atlas .chapter-turn')]
+          .filter((el) => !el.hidden)
+          .map((el) => box(el)),
         stages,
       }
     })
     assert(Math.abs(atlasGeom.atlas.height - height) < 0.5, `safari-bar atlas: #atlas clipped to ${atlasGeom.atlas.height}`)
     assert(atlasGeom.mapBack.bottom <= safeBottomLimit + 0.5, `safari-bar atlas: #map-back bottom ${atlasGeom.mapBack.bottom} > ${safeBottomLimit}`)
-    if (atlasGeom.chapterTurn) {
-      assert(atlasGeom.chapterTurn.bottom <= safeBottomLimit + 0.5, `safari-bar atlas: #chapter-turn bottom ${atlasGeom.chapterTurn.bottom} > ${safeBottomLimit}`)
+    assert(atlasGeom.talentsOpen.bottom <= safeBottomLimit + 0.5, `safari-bar atlas: #talents-open bottom ${atlasGeom.talentsOpen.bottom} > ${safeBottomLimit}`)
+    for (const turnBox of atlasGeom.chapterTurns) {
+      assert(turnBox.bottom <= safeBottomLimit + 0.5, `safari-bar atlas: chapter-turn bottom ${turnBox.bottom} > ${safeBottomLimit}`)
     }
     for (const s of atlasGeom.stages) {
       assert(s.bottom <= safeBottomLimit + 0.5, `safari-bar atlas: ${s.stage} bottom ${s.bottom} > ${safeBottomLimit}`)
@@ -2414,7 +2443,12 @@ async function verifyAtlasOpenThenSafariBarCycle() {
       }
       const atlas = box(document.getElementById('atlas'))
       const chart = document.getElementById('chart')
-      const turn = box(document.getElementById('chapter-turn'))
+      const turns = [...document.querySelectorAll('#atlas .chapter-turn')]
+        .filter((el) => !el.hidden)
+        .map((el) => box(el))
+      const title = box(document.getElementById('chapter-title'))
+      const tally = box(document.getElementById('tally'))
+      const talents = box(document.getElementById('talents-open'))
       const back = box(document.getElementById('map-back'))
       const stages = Array.from(document.querySelectorAll('#chart [data-stage]')).map((el) => {
         const b = el.getBoundingClientRect()
@@ -2442,7 +2476,10 @@ async function verifyAtlasOpenThenSafariBarCycle() {
       })
       return {
         atlas,
-        turn,
+        turns,
+        title,
+        tally,
+        talents,
         back,
         pannable: chart.dataset.pannable,
         transform: chart.style.transform,
@@ -2473,8 +2510,9 @@ async function verifyAtlasOpenThenSafariBarCycle() {
         s.left >= -0.5 && s.right <= width + 0.5 && s.top >= insets.top - 0.5 && s.bottom <= safeBottom664 + 0.5,
         `atlas-cycle 664 ch1: ${s.stage} outside [0..390, 59..630]: ${JSON.stringify(s)}`,
       )
-      assert.equal(rectsOverlap(s, shrunk.turn), false, `atlas-cycle 664 ch1: ${s.stage} overlaps #chapter-turn`)
-      assert.equal(rectsOverlap(s, shrunk.back), false, `atlas-cycle 664 ch1: ${s.stage} overlaps #map-back`)
+      for (const box of [...shrunk.turns, shrunk.title, shrunk.tally, shrunk.talents, shrunk.back]) {
+        assert.equal(rectsOverlap(s, box), false, `atlas-cycle 664 ch1: ${s.stage} overlaps atlas chrome`)
+      }
     }
     assert.equal(shrunk.pannable, 'true', 'atlas-cycle 664 ch1: chart should remain pannable')
     await page.screenshot({ path: join(outDir, 'atlas-open-844-to-664-safe.png'), animations: 'disabled' })
@@ -2493,8 +2531,9 @@ async function verifyAtlasOpenThenSafariBarCycle() {
         s.left >= -0.5 && s.right <= width + 0.5 && s.top >= insets.top - 0.5 && s.bottom <= safeBottom664 + 0.5,
         `atlas-cycle 664 panned: ${s.stage} outside safe: ${JSON.stringify(s)}`,
       )
-      assert.equal(rectsOverlap(s, panned.turn), false, `atlas-cycle 664 panned: ${s.stage} overlaps #chapter-turn`)
-      assert.equal(rectsOverlap(s, panned.back), false, `atlas-cycle 664 panned: ${s.stage} overlaps #map-back`)
+      for (const box of [...panned.turns, panned.title, panned.tally, panned.talents, panned.back]) {
+        assert.equal(rectsOverlap(s, box), false, `atlas-cycle 664 panned: ${s.stage} overlaps atlas chrome`)
+      }
     }
 
     // Real touchscreen tap on stage-01 star bar opens briefing
@@ -2511,7 +2550,7 @@ async function verifyAtlasOpenThenSafariBarCycle() {
     await frames(2)
 
     // Switch to Chapter 2 under vv.height=664 and verify all markers stay <= 630 & clear of controls
-    await tap('#chapter-turn')
+    await tap('#atlas .chapter-turn:not([hidden])')
     await frames(2)
     const ch2 = await readAtlasState()
     for (const s of ch2.stages) {
@@ -2519,10 +2558,11 @@ async function verifyAtlasOpenThenSafariBarCycle() {
         s.left >= -0.5 && s.right <= width + 0.5 && s.top >= insets.top - 0.5 && s.bottom <= safeBottom664 + 0.5,
         `atlas-cycle 664 ch2: ${s.stage} outside [0..390, 59..630]: ${JSON.stringify(s)}`,
       )
-      assert.equal(rectsOverlap(s, ch2.turn), false, `atlas-cycle 664 ch2: ${s.stage} overlaps #chapter-turn`)
-      assert.equal(rectsOverlap(s, ch2.back), false, `atlas-cycle 664 ch2: ${s.stage} overlaps #map-back`)
+      for (const box of [...ch2.turns, ch2.title, ch2.tally, ch2.talents, ch2.back]) {
+        assert.equal(rectsOverlap(s, box), false, `atlas-cycle 664 ch2: ${s.stage} overlaps atlas chrome`)
+      }
     }
-    await tap('#chapter-turn')
+    await tap('#atlas .chapter-turn:not([hidden])')
     await frames(2)
 
     // 3. Restore vv.height 664 -> 844 and verify pins & pannable state restore cleanly
@@ -2686,6 +2726,207 @@ async function verifyPortraitCompactVv460TitleFooter() {
   return results
 }
 
+/** PR-3A Gate: Multi-chapter top-bar & 3-button bottom-bar equal-height alignment (<= 1px) across viewports & input modes. */
+async function verifyAtlasMultiChapterAlignment() {
+  const matrix = [
+    { name: '1280x720', width: 1280, height: 720, insets: {} },
+    { name: '768x1024', width: 768, height: 1024, insets: { top: 24, bottom: 20 } },
+    { name: '640x720-med', width: 640, height: 720, insets: {} },
+    { name: '390x844-safe', width: 390, height: 844, insets: { top: 59, bottom: 34 } },
+    { name: '320x568-safe', width: 320, height: 568, insets: { top: 20, bottom: 16 } },
+    { name: '568x320-21', width: 568, height: 320, insets: { left: 47, right: 47, bottom: 21 } },
+    { name: '640x360-12', width: 640, height: 360, insets: { left: 24, right: 24, bottom: 12 } },
+    { name: '844x390-21', width: 844, height: 390, insets: { left: 47, right: 47, bottom: 21 } },
+  ]
+  const results = []
+  for (const cfg of matrix) {
+    const { context, page, errors, frames, tap, dismissSplash } = await openContext({
+      width: cfg.width,
+      height: cfg.height,
+      insets: cfg.insets,
+      unlockedSave: true,
+    })
+    try {
+      await frames(2)
+      await dismissSplash()
+      await tap('#intro-skip')
+      await frames(1)
+      await tap('#title-start')
+      await frames(2)
+
+      const inspect = (tag) =>
+        page.evaluate(
+          ({ width, height, insets, tag }) => {
+            const box = (el) => {
+              if (!el || el.hidden || !el.checkVisibility()) return null
+              const r = el.getBoundingClientRect()
+              return r.width > 0 && r.height > 0
+                ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }
+                : null
+            }
+            const safe = {
+              left: insets.left ?? 0,
+              top: insets.top ?? 0,
+              right: width - (insets.right ?? 0),
+              bottom: height - (insets.bottom ?? 0),
+            }
+            const header = box(document.getElementById('atlas-header'))
+            const title = box(document.getElementById('chapter-title'))
+            const prev = box(document.getElementById('chapter-prev'))
+            const next = box(document.getElementById('chapter-next'))
+            const tally = box(document.getElementById('tally'))
+            const talentsEl = document.getElementById('talents-open')
+            const achEl = document.getElementById('achievements-open')
+            const backEl = document.getElementById('map-back')
+            const talents = box(talentsEl)
+            const achievements = box(achEl)
+            const back = box(backEl)
+            const hints = box(document.getElementById('input-hints'))
+            const overlap = (a, b) => a && b && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+            const issues = []
+            const assertSameRow = (label, items) => {
+              const present = items.filter(([, b]) => b)
+              for (let i = 1; i < present.length; i++) {
+                const [na, a] = present[0]
+                const [nb, b] = present[i]
+                if (Math.abs(a.height - b.height) > 1)
+                  issues.push(`${tag} ${label} height ${na}=${a.height.toFixed(1)} vs ${nb}=${b.height.toFixed(1)}`)
+                if (Math.abs(a.top - b.top) > 1)
+                  issues.push(`${tag} ${label} top ${na}=${a.top.toFixed(1)} vs ${nb}=${b.top.toFixed(1)}`)
+                if (Math.abs(a.bottom - b.bottom) > 1)
+                  issues.push(`${tag} ${label} bottom ${na}=${a.bottom.toFixed(1)} vs ${nb}=${b.bottom.toFixed(1)}`)
+                const aCy = (a.top + a.bottom) / 2
+                const bCy = (b.top + b.bottom) / 2
+                if (Math.abs(aCy - bCy) > 1)
+                  issues.push(`${tag} ${label} centerY ${na}=${aCy.toFixed(1)} vs ${nb}=${bCy.toFixed(1)}`)
+              }
+            }
+            assertSameRow('top-bar', [
+              ['#chapter-title', title],
+              ['#chapter-prev', prev],
+              ['#chapter-next', next],
+            ])
+            const footerItems = [
+              ['#talents-open', talents],
+              ['#achievements-open', achievements],
+              ['#map-back', back],
+            ]
+            for (const [name, b] of footerItems) {
+              if (!b) issues.push(`${tag} missing ${name}`)
+            }
+            assertSameRow('bottom-bar', footerItems)
+            for (let i = 0; i < footerItems.length; i++) {
+              for (let j = i + 1; j < footerItems.length; j++) {
+                const [na, a] = footerItems[i]
+                const [nb, b] = footerItems[j]
+                if (overlap(a, b)) issues.push(`${tag} ${na} overlaps ${nb}`)
+              }
+            }
+            if (header && title) {
+              const hMid = (header.left + header.right) / 2
+              const tMid = (title.left + title.right) / 2
+              if (Math.abs(hMid - tMid) > 1.5)
+                issues.push(`${tag} title not centered: ${tMid.toFixed(1)} vs ${hMid.toFixed(1)}`)
+            }
+            for (const [name, b] of [
+              ['#chapter-title', title],
+              ['#chapter-prev', prev],
+              ['#chapter-next', next],
+              ['#tally', tally],
+              ['#talents-open', talents],
+              ['#achievements-open', achievements],
+              ['#map-back', back],
+            ]) {
+              if (!b) continue
+              if (b.left < safe.left - 0.5 || b.top < safe.top - 0.5 || b.right > safe.right + 0.5 || b.bottom > safe.bottom + 0.5)
+                issues.push(`${tag} ${name} outside safe: ${JSON.stringify(b)} vs ${JSON.stringify(safe)}`)
+              if (name !== '#chapter-title' && name !== '#tally' && (b.width < 44 || b.height < 44))
+                issues.push(`${tag} ${name} < 44x44: ${b.width.toFixed(1)}x${b.height.toFixed(1)}`)
+            }
+            if (tally && title) {
+              if (width <= 540) {
+                if (tally.top < title.bottom + 1.5)
+                  issues.push(`${tag} narrow #tally overlaps #chapter-title`)
+                const tMid = (title.left + title.right) / 2
+                const sMid = (tally.left + tally.right) / 2
+                if (Math.abs(tMid - sMid) > 2)
+                  issues.push(`${tag} narrow #tally off-center: ${sMid.toFixed(1)} vs ${tMid.toFixed(1)}`)
+              } else {
+                if (overlap(tally, prev) || overlap(tally, title) || overlap(tally, next))
+                  issues.push(`${tag} wide #tally overlaps top nav`)
+              }
+            }
+            if (hints) {
+              for (const [name, el, b] of [
+                ['#talents-open', talentsEl, talents],
+                ['#achievements-open', achEl, achievements],
+                ['#map-back', backEl, back],
+              ]) {
+                if (!b || !el) continue
+                if (overlap(hints, b)) issues.push(`${tag} ${name} overlaps #input-hints`)
+                const cs = getComputedStyle(el)
+                const outline =
+                  parseFloat(cs.outlineWidth) > 0 ? parseFloat(cs.outlineWidth) + parseFloat(cs.outlineOffset) : 6
+                const gap = hints.top - (b.bottom + outline)
+                if (gap < 6) issues.push(`${tag} ${name} hints gap ${gap.toFixed(1)} < 6`)
+              }
+            }
+            return {
+              issues,
+              topH: title?.height ?? 0,
+              footerH: [talents?.height ?? 0, achievements?.height ?? 0, back?.height ?? 0],
+              footerTop: [talents?.top ?? 0, achievements?.top ?? 0, back?.top ?? 0],
+            }
+          },
+          { width: cfg.width, height: cfg.height, insets: cfg.insets, tag },
+        )
+
+      // Check Ch1 touch, Ch2 touch, Ch2 keys, Ch2 gamepad (with #input-hints open!)
+      const ch1Touch = await inspect(`${cfg.name}:ch1-touch`)
+      assert.deepEqual(ch1Touch.issues, [], `${cfg.name} ch1-touch alignment issues`)
+      await tap('#chapter-next')
+      await frames(2)
+      const ch2Touch = await inspect(`${cfg.name}:ch2-touch`)
+      assert.deepEqual(ch2Touch.issues, [], `${cfg.name} ch2-touch alignment issues`)
+      await page.keyboard.press('ArrowRight')
+      await frames(2)
+      const ch2Keys = await inspect(`${cfg.name}:ch2-keys`)
+      assert.deepEqual(ch2Keys.issues, [], `${cfg.name} ch2-keys alignment issues`)
+      await page.evaluate(() => {
+        const buttons = Array.from({ length: 17 }, () => ({ pressed: false, value: 0 }))
+        const pad = { buttons, axes: [0, 0, 0, 0], connected: true, index: 0, mapping: 'standard' }
+        Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [pad] })
+        window.dispatchEvent(new Event('gamepadconnected'))
+        buttons[14].pressed = true
+        buttons[14].value = 1
+        window.advanceFrames(2)
+        buttons[14].pressed = false
+        buttons[14].value = 0
+        window.advanceFrames(2)
+      })
+      const ch2Gamepad = await inspect(`${cfg.name}:ch2-gamepad`)
+      assert.deepEqual(ch2Gamepad.issues, [], `${cfg.name} ch2-gamepad alignment issues`)
+
+      // Verify both-sides-visible 3-chapter symmetry (prev + title + next simultaneously visible)
+      await page.evaluate(() => {
+        const next = document.getElementById('chapter-next')
+        next.hidden = false
+        next.setAttribute('aria-label', '下一章：幽影林海')
+        next.innerHTML = '<span class="turn-label">幽影林海</span><span class="turn-glyph" aria-hidden="true">›</span>'
+      })
+      await frames(1)
+      const bothSides = await inspect(`${cfg.name}:both-turns`)
+      assert.deepEqual(bothSides.issues, [], `${cfg.name} both-sides alignment issues`)
+
+      assert.deepEqual(errors, [], `${cfg.name}: unexpected errors`)
+      results.push({ name: cfg.name, ok: true, topH: ch2Touch.topH, footerH: ch2Gamepad.footerH })
+    } finally {
+      await context.close()
+    }
+  }
+  return results
+}
+
 /** P2 negative controls: assertFullBleed MUST fail on 5px border, 24px left black bar, flat gray canvas, 59px top bar */
 async function verifyNegativeControls() {
   const width = 390
@@ -2747,6 +2988,7 @@ try {
       footer: verifyTitleFooterMatrixAndScreenshots,
       atlasCycle: verifyAtlasOpenThenSafariBarCycle,
       portraitVv460: verifyPortraitCompactVv460TitleFooter,
+      atlasAlign: verifyAtlasMultiChapterAlignment,
     }
     assert(Object.hasOwn(runners, onlyGate), `Unknown RUN_R5_GATE=${onlyGate}`)
     const out = await runners[onlyGate]()
@@ -2816,6 +3058,7 @@ try {
       titleFooterMatrix: await verifyTitleFooterMatrixAndScreenshots(),
       atlasOpenThenSafariBarCycle: await verifyAtlasOpenThenSafariBarCycle(),
       portraitCompactVv460TitleFooter: await verifyPortraitCompactVv460TitleFooter(),
+      atlasMultiChapterAlignment: await verifyAtlasMultiChapterAlignment(),
       negativeControls: await verifyNegativeControls(),
     }
 

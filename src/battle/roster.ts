@@ -40,6 +40,17 @@ export type TowerKind = keyof typeof towers
 export const towerKinds: TowerKind[] = ['bow', 'camp', 'magic', 'mortar']
 
 export const foes = {
+  boss_velsara: {
+    name: '暮骸巨龙·维尔萨拉',
+    hp: 5100,
+    speed: 49,
+    armor: 0.32,
+    resist: 0.36,
+    damage: 110,
+    gold: 210,
+    loss: 20,
+    flying: true,
+  },
   boss_skarg: {
     name: '霜鬃巨魔领主·斯卡格',
     hp: 4350,
@@ -49,6 +60,7 @@ export const foes = {
     damage: 99,
     gold: 165,
     loss: 20,
+    flying: false,
   },
   boss_grulk: {
     name: '断牙酋长·格鲁克',
@@ -59,15 +71,21 @@ export const foes = {
     damage: 78,
     gold: 115,
     loss: 20,
+    flying: false,
   },
-  imp: { name: '灰皮地精', hp: 39, speed: 91, armor: 0, resist: 0, damage: 7, gold: 7, loss: 1 },
-  brute: { name: '焦牙兽兵', hp: 108, speed: 71, armor: 0.12, resist: 0, damage: 16, gold: 10, loss: 2 },
-  knight: { name: '黑铁重盾兵', hp: 150, speed: 58, armor: 0.72, resist: 0, damage: 20, gold: 15, loss: 3 },
-  wolf: { name: '座狼骑手', hp: 78, speed: 142, armor: 0.05, resist: 0.1, damage: 14, gold: 11, loss: 2 },
-  shaman: { name: '灰烬萨满', hp: 110, speed: 67, armor: 0, resist: 0.55, damage: 9, gold: 16, loss: 2 },
+  imp: { name: '灰皮地精', hp: 39, speed: 91, armor: 0, resist: 0, damage: 7, gold: 7, loss: 1, flying: false },
+  brute: { name: '焦牙兽兵', hp: 108, speed: 71, armor: 0.12, resist: 0, damage: 16, gold: 10, loss: 2, flying: false },
+  knight: { name: '黑铁重盾兵', hp: 150, speed: 58, armor: 0.72, resist: 0, damage: 20, gold: 15, loss: 3, flying: false },
+  wolf: { name: '座狼骑手', hp: 78, speed: 142, armor: 0.05, resist: 0.1, damage: 14, gold: 11, loss: 2, flying: false },
+  shaman: { name: '灰烬萨满', hp: 110, speed: 67, armor: 0, resist: 0.55, damage: 9, gold: 16, loss: 2, flying: false },
+  ogre: { name: '腐沼食人魔', hp: 460, speed: 46, armor: 0.18, resist: 0.1, damage: 38, gold: 28, loss: 3, flying: false },
+  gargoyle: { name: '黑翼石像鬼', hp: 135, speed: 84, armor: 0.15, resist: 0.15, damage: 18, gold: 18, loss: 2, flying: true },
+  wraith: { name: '暗影幽魂', hp: 145, speed: 78, armor: 0, resist: 0.65, damage: 22, gold: 19, loss: 2, flying: false },
 } as const
 export type FoeKind = keyof typeof foes
-export const isBoss = (kind: FoeKind) => kind === 'boss_grulk' || kind === 'boss_skarg'
+export const isBoss = (kind: FoeKind) =>
+  kind === 'boss_grulk' || kind === 'boss_skarg' || kind === 'boss_velsara'
+export const isFlying = (kind: FoeKind) => foes[kind].flying
 
 const pack = (count: number, ...members: FoeKind[]) => Array.from({ length: count }, () => members).flat()
 export const waves = [

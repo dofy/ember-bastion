@@ -27,13 +27,34 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
   let pannable = false
   let drag: { id: number; start: Point; origin: Point } | undefined
   let moved = false
-  const turn = byId('chapter-turn')
+  const prevTurn = byId('chapter-prev') as HTMLButtonElement
+  const nextTurn = byId('chapter-next') as HTMLButtonElement
+  const chapterTitle = byId('chapter-title')
+  const tally = byId('tally')
   const talentsOpen = byId('talents-open')
   const root = panel.closest('main')
   let watchedHints: HTMLElement | null = null
   const hintsResize = new ResizeObserver(syncHintsClearance)
   const hintsMutation = new MutationObserver(syncHintsClearance)
   let page = 0
+  function setTurnButton(btn: HTMLButtonElement, delta: -1 | 1, title: string | null) {
+    btn.hidden = !title
+    if (!title) {
+      btn.replaceChildren()
+      btn.removeAttribute('aria-label')
+      return
+    }
+    btn.setAttribute('aria-label', (delta < 0 ? '上一章：' : '下一章：') + title)
+    const glyph = document.createElement('span')
+    glyph.className = 'turn-glyph'
+    glyph.setAttribute('aria-hidden', 'true')
+    glyph.textContent = delta < 0 ? '‹' : '›'
+    const label = document.createElement('span')
+    label.className = 'turn-label'
+    label.textContent = title
+    if (delta < 0) btn.replaceChildren(glyph, label)
+    else btn.replaceChildren(label, glyph)
+  }
   function clearDrag(markMoved = false) {
     if (drag && markMoved) moved = true
     drag = undefined
@@ -73,7 +94,7 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
   root?.addEventListener(
     'pointerdown',
     (e) => {
-      if ((e.target as Element | null)?.closest?.('#talents-open, #achievements-open, #chapter-turn, #map-back')) {
+      if ((e.target as Element | null)?.closest?.('#atlas .atlas-footer-btn, #talents-open, #achievements-open, #map-back')) {
         if (releaseTimer) {
           clearTimeout(releaseTimer)
           releaseTimer = 0
@@ -117,10 +138,10 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     const input = root?.getAttribute('data-input')
     const active = (input === 'keys' || input === 'gamepad') && !!hints && !hints.hidden
     const hintsRect = active ? hints.getBoundingClientRect() : null
-    const prev = panel.style.getPropertyValue('--talents-open-clear')
+    const prev = panel.style.getPropertyValue('--atlas-footer-clear')
     if (!hintsRect || hintsRect.height <= 0 || hintsRect.width <= 0) {
       if (!holdClearance && prev) {
-        panel.style.removeProperty('--talents-open-clear')
+        panel.style.removeProperty('--atlas-footer-clear')
         reclamp(false)
       }
       return
@@ -131,8 +152,8 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     const needed = Math.ceil(frame.bottom - safeBottom - hintsRect.top + 13)
     const next = needed > 0 ? needed + 'px' : ''
     if (next === prev) return
-    if (next) panel.style.setProperty('--talents-open-clear', next)
-    else panel.style.removeProperty('--talents-open-clear')
+    if (next) panel.style.setProperty('--atlas-footer-clear', next)
+    else panel.style.removeProperty('--atlas-footer-clear')
     reclamp(false)
   }
   function readInsets() {
@@ -193,17 +214,19 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
       bottom: rect.bottom - insets.bottom,
     }
     const avoidBoxes: AtlasRect[] = []
-    for (const el of [byId('map-back'), turn, talentsOpen, document.getElementById('achievements-open')]) {
-      if (!el) continue
+    for (const el of [chapterTitle, prevTurn, nextTurn, tally]) {
       const box = visibleBox(el)
-      if (box) {
-        avoidBoxes.push({
-          left: box.left - 8,
-          top: box.top - 8,
-          right: box.right + 8,
-          bottom: box.bottom + 8,
-        })
-      }
+      if (box) avoidBoxes.push(box)
+    }
+    for (const el of panel.querySelectorAll<HTMLElement>('.atlas-footer-btn')) {
+      const box = visibleBox(el)
+      if (!box) continue
+      avoidBoxes.push({
+        left: box.left - 8,
+        top: box.top - 8,
+        right: box.right + 8,
+        bottom: box.bottom + 8,
+      })
     }
     return { safeRect, markers: flags.map(flagBounds), avoidBoxes }
   }
@@ -244,34 +267,33 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     lastInsetsKey = formatInsetsKey(insets)
     const visibleHeight = Math.max(1, panel.clientHeight - insets.top - insets.bottom)
     syncHintsClearance()
-    // The star dial remains on the bottom row even before chapter two unlocks.
     const panelRect = panel.getBoundingClientRect()
-    const turnBox = visibleBox(turn)
-    const openBox = visibleBox(talentsOpen)
-    const bottomRowBox =
-      turnBox && turnBox.top > panelRect.top + insets.top + visibleHeight * 0.5
-        ? turnBox
-        : panel.clientHeight > panel.clientWidth &&
-            openBox &&
-            openBox.top > panelRect.top + insets.top + visibleHeight * 0.5
-          ? openBox
-          : null
-    const bottomReserve = bottomRowBox
-      ? Math.ceil(panelRect.bottom - bottomRowBox.top) + 86
+    const footerTop = [...panel.querySelectorAll<HTMLElement>('.atlas-footer-btn')].reduce((min, el) => {
+      const box = visibleBox(el)
+      return box ? Math.min(min, box.top) : min
+    }, Infinity)
+    const bottomReserve = Number.isFinite(footerTop)
+      ? Math.max(173 + insets.bottom, Math.ceil(panelRect.bottom - footerTop) + 86)
       : 173 + insets.bottom
-    const low = Math.max(0.48, Math.min(0.74, (panel.clientHeight - bottomReserve) / h))
+    const headerBottom = Math.max(
+      visibleBox(chapterTitle)?.bottom ?? panelRect.top + insets.top,
+      visibleBox(tally)?.bottom ?? panelRect.top + insets.top,
+    )
+    const topReserve = Math.ceil(headerBottom - panelRect.top) + 68
+    const high = Math.max(0.28, Math.min(0.38, topReserve / h))
+    const low = Math.max(Math.min(0.74, high + 0.24), Math.min(0.74, (panel.clientHeight - bottomReserve) / h))
     const leftY = Math.min(0.58, Math.max(0.34, (panel.clientHeight - insets.bottom - 182) / h))
     const rightY = visibleHeight <= 330 ? 0.39 : visibleHeight <= 420 ? 0.44 : 0.59
     const pins =
       panel.clientHeight > panel.clientWidth
-        ? [point(0.32, low), point(0.69, (low + 0.28) / 2), point(0.32, 0.28)]
+        ? [point(0.32, low), point(0.69, (low + high) / 2), point(0.32, high)]
         : [point(0.2, leftY), point(0.5, visibleHeight <= 360 ? 0.4 : 0.42), point(0.8, rightY)]
-    const key = [w, h, devicePixelRatio, page, low, leftY, rightY, limits.x, limits.y].join('/')
+    const key = [w, h, devicePixelRatio, page, high, low, leftY, rightY, limits.x, limits.y].join('/')
     if (painted !== key) {
       clearDrag(true)
       pan = point(0, 0)
       chart.style.transform = ''
-      chart.style.backgroundImage = 'url(' + drawChart(w, h, pins, page === 1) + ')'
+      chart.style.backgroundImage = 'url(' + drawChart(w, h, pins, page) + ')'
       painted = key
     }
     flags.forEach((flag, i) => {
@@ -328,11 +350,26 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     store.refresh()
     page = chapterOf(current)
     const { title, stages: chapter } = chapters[page]!
-    const adjacent = chapters[page === 0 ? 1 : 0]!
-    byId('chapter-title').textContent = title
-    turn.hidden = !available({ ...first, stage: adjacent.stages[0]! }, store.data)
-    turn.textContent = page === 0 ? adjacent.title + ' ›' : '‹ ' + adjacent.title
+    const prevChapter = chapters[page - 1]
+    const nextChapter = chapters[page + 1]
+    chapterTitle.textContent = title
+    setTurnButton(
+      prevTurn,
+      -1,
+      prevChapter && available({ ...first, stage: prevChapter.stages[0]! }, store.data)
+        ? prevChapter.title
+        : null,
+    )
+    setTurnButton(
+      nextTurn,
+      1,
+      nextChapter && available({ ...first, stage: nextChapter.stages[0]! }, store.data)
+        ? nextChapter.title
+        : null,
+    )
     panel.classList.toggle('winter', page === 1)
+    panel.classList.toggle('gloomwood', page === 2)
+    panel.dataset.chapter = String(page)
     const data = store.data
     let total = 0
     chapter.forEach((stage, i) => {
@@ -365,14 +402,22 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
       }
       flag.setAttribute('aria-label', label)
     })
-    byId('tally').textContent = '★ ' + total + ' / ' + chapter.length * 3
+    tally.textContent = '★ ' + total + ' / ' + chapter.length * 3
     panel.hidden = false
     layout()
     flags.find((b) => b.dataset.stage === current)?.focus({ preventScroll: true })
   }
-  turn.onclick = () => {
-    if (panel.hidden || turn.hidden) return
-    show(page === 0 ? 'stage-04' : 'stage-03')
+  function turnBy(delta: -1 | 1) {
+    if (panel.hidden) return
+    const target = chapters[page + delta]
+    if (!target || !available({ ...first, stage: target.stages[0]! }, store.data)) return
+    show(delta > 0 ? target.stages[0]! : target.stages.at(-1)!)
+  }
+  prevTurn.onclick = () => {
+    if (!prevTurn.hidden) turnBy(-1)
+  }
+  nextTurn.onclick = () => {
+    if (!nextTurn.hidden) turnBy(1)
   }
   return {
     show,

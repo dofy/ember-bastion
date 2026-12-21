@@ -2,17 +2,20 @@ import { distance, type Point } from '../world.ts'
 import type { Battle, Tower, Enemy, Shot } from './game.ts'
 import { forms, type Form } from './growth.ts'
 import { foes, isBoss } from './roster.ts'
-import { entryProgress } from './path.ts'
+import { entryProgress, unitHoverOffset } from './path.ts'
+import { canTargetFoe, type AttackChannel } from './targeting.ts'
 
-export function fire(game: Battle, tower: Tower, dt: number) {
+export function fire(game: Battle, tower: Tower, dt: number, coolDt = dt) {
   const spec = tower.form
-  tower.cool = Math.max(0, tower.cool - dt)
+  const channel: AttackChannel = { type: 'tower', form: spec }
+  tower.cool = Math.max(0, tower.cool - coolDt)
   const trained = spec.kind === 'bow' && game.talents.bow
   const core = trained
     ? forms.bow.find((f) => f.level === spec.level && f.branch === spec.branch)!.range
     : spec.range
-  const close = game.nearestGate(tower.site, core)
-  const target = (tower.target = close ?? (trained ? game.nearestGate(tower.site, spec.range) : null))
+  const close = game.nearestGate(tower.site, core, undefined, channel)
+  const target = (tower.target =
+    close ?? (trained ? game.nearestGate(tower.site, spec.range, undefined, channel) : null))
   if (!target || tower.cool > 0) return false
   if (trained && !close) {
     // Hold only while the same enemy is approaching, for at most one firing interval.
@@ -37,22 +40,26 @@ export function fire(game: Battle, tower: Tower, dt: number) {
   const damage = Math.round(spec.damage * boost)
   if (spec.kind === 'mortar' && spec.branch === 'b') {
     let origin: Point = tower.site
+    let originHover: number | undefined
     const hit = new Set<Enemy>()
     let next: Enemy | null = target
     while (next && hit.size < 4) {
       hit.add(next)
-      game.effect(next.pos, 'bolt', 0, origin)
+      const hover = unitHoverOffset(next.kind)
+      game.effect(next.pos, 'bolt', 0, origin, hover, originHover)
       game.hurt(next, 'mortar', damage, 0.65)
       origin = next.pos
-      next = game.nearestGate(origin, 112, hit)
+      originHover = hover
+      next = game.nearestGate(origin, 112, hit, channel)
     }
   } else if (spec.kind === 'magic' && spec.branch === 'a' && tower.volleys % 3 === 0) {
-    game.effect(target.pos, 'beam', 0, tower.site)
+    const hover = unitHoverOffset(target.kind)
+    game.effect(target.pos, 'beam', 0, tower.site, hover)
     game.hurt(target, 'magic', damage)
     if (target.hp > 0 && !isBoss(target.kind)) {
       target.progress = Math.max(entryProgress, target.progress - 98)
       target.pos = game.field.onRoad(target.progress, target.lane)
-      game.effect(target.pos, 'warp')
+      game.effect(target.pos, 'warp', 0, undefined, hover)
     }
   } else {
     const duration =
@@ -78,8 +85,11 @@ export function fire(game: Battle, tower: Tower, dt: number) {
 export function impact(game: Battle, s: Shot) {
   const { form, kind, target } = s
   if (kind === 'mortar') {
+    const channel: AttackChannel = { type: 'tower', form }
     game.effect(s.to, 'burst', form.splash)
-    for (const e of game.enemies) if (distance(e.pos, s.to) <= form.splash) game.hurt(e, kind, s.damage)
+    for (const e of game.enemies)
+      if (canTargetFoe(channel, e.kind) && distance(e.pos, s.to) <= form.splash)
+        game.hurt(e, kind, s.damage)
     if (form.branch === 'a') game.lava.push({ pos: s.to, remaining: 4, tick: 0.5 })
     return
   }
@@ -89,7 +99,7 @@ export function impact(game: Battle, s: Shot) {
   if (kind === 'bow' && form.branch === 'a') {
     target.poison = 3
     target.poisonTick ??= 0.5
-    game.effect(target.pos, 'vine')
+    game.effect(target.pos, 'vine', 0, undefined, unitHoverOffset(target.kind))
   }
   if (kind === 'magic' && form.branch === 'b') target.hex = 4
 }

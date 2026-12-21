@@ -42,6 +42,7 @@ export class Warden {
   cool = 0
   swing = 0
   ranged = false
+  lookHover = 0
   buff = 0
   cooldown: Record<Power, number> = { move: 0, slash: 0, horn: 0, rain: 0, aid: 0 }
   get level() {

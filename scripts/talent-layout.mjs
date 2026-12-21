@@ -50,6 +50,7 @@ export function audit() {
       const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
       while (walker.nextNode()) {
         if (!walker.currentNode.textContent.trim()) continue
+        if (walker.currentNode.parentElement && !walker.currentNode.parentElement.checkVisibility()) continue
         const text = document.createRange()
         text.selectNodeContents(walker.currentNode)
         for (const r of text.getClientRects()) {
@@ -74,6 +75,7 @@ export function audit() {
       const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
       while (walker.nextNode()) {
         if (!walker.currentNode.textContent.trim()) continue
+        if (walker.currentNode.parentElement && !walker.currentNode.parentElement.checkVisibility()) continue
         const text = document.createRange()
         text.selectNodeContents(walker.currentNode)
         const rects = text.getClientRects()
@@ -165,17 +167,17 @@ export function mapAudit() {
     }
     if (hintsGap < 6) issues.push('talents-open focus hints gap ' + hintsGap + ' < 6')
   }
-  const chromeIds = ['chapter-turn', 'talents-open', 'achievements-open', 'map-back']
-  const chromeBoxes = []
-  const isPortraitRowLayout = atlas.width <= 540 && atlas.height >= 421
-  for (const id of chromeIds) {
+  const footerIds = ['talents-open', 'achievements-open', 'map-back']
+  const turnIds = ['chapter-prev', 'chapter-next']
+  const bottomRow = []
+  const turnBoxes = []
+  const inspectControl = (id, isFooter) => {
     const el = document.getElementById(id)
-    if (!el || !el.checkVisibility()) continue
+    if (!el || !el.checkVisibility()) return null
     const b = el.getBoundingClientRect()
     const ecs = getComputedStyle(el)
     const eOutline =
       parseFloat(ecs.outlineWidth) > 0 ? parseFloat(ecs.outlineWidth) + parseFloat(ecs.outlineOffset) : 6
-    chromeBoxes.push({ id, rect: b, outline: eOutline })
     if (b.width < 44 || b.height < 44) issues.push(id + ' too small')
     if (b.left < main.left - 0.5 || b.top < main.top - 0.5 || b.right > main.right + 0.5 || b.bottom > main.bottom + 0.5) {
       issues.push(id + ' outside safe area')
@@ -192,7 +194,7 @@ export function mapAudit() {
       if (b.left < hints.right && b.right > hints.left && b.top < hints.bottom && b.bottom > hints.top) {
         issues.push(id + ' under input hints')
       }
-      if (isPortraitRowLayout || id !== 'chapter-turn') {
+      if (isFooter) {
         const g = +(hints.top - (b.bottom + eOutline)).toFixed(2)
         if (g < 6) issues.push(id + ' focus hints gap ' + g + ' < 6')
       }
@@ -205,43 +207,32 @@ export function mapAudit() {
       const cDiff = Math.abs((cb.top + cb.bottom) / 2 - bCy)
       if (cDiff > 1) issues.push(id + ' child ' + child.tagName.toLowerCase() + ' centerY diff ' + cDiff.toFixed(2) + ' > 1')
     }
+    return { id, rect: b, outline: eOutline }
   }
-  for (const requiredId of ['talents-open', 'achievements-open', 'map-back']) {
-    if (!chromeBoxes.some((entry) => entry.id === requiredId)) {
-      issues.push(requiredId + ' missing')
+  for (const id of footerIds) {
+    const entry = inspectControl(id, true)
+    if (!entry) issues.push(id + ' missing')
+    else {
+      bottomRow.push(entry)
+      if (entry.rect.top <= atlas.top + atlas.height * 0.5) {
+        issues.push(id + ' moved out of bottom row')
+      }
     }
   }
-  const turnBox = chromeBoxes.find((entry) => entry.id === 'chapter-turn')
-  if (isPortraitRowLayout && turnBox && turnBox.rect.top <= atlas.top + atlas.height * 0.5) {
-    issues.push('chapter-turn moved to top bar in portrait')
-  }
-  if (!isPortraitRowLayout && turnBox && turnBox.rect.top > atlas.top + atlas.height * 0.5) {
-    issues.push('chapter-turn dropped into bottom row on wide/landscape')
-  }
-  const bottomRoleIds = isPortraitRowLayout
-    ? ['chapter-turn', 'talents-open', 'achievements-open', 'map-back']
-    : ['talents-open', 'achievements-open', 'map-back']
-  const bottomRow = chromeBoxes.filter((entry) => bottomRoleIds.includes(entry.id))
-  for (const entry of bottomRow) {
-    if (entry.rect.top <= atlas.top + atlas.height * 0.5) {
-      issues.push(entry.id + ' moved out of bottom row')
+  for (const id of turnIds) {
+    const entry = inspectControl(id, false)
+    if (entry) {
+      turnBoxes.push(entry)
+      if (entry.rect.top > atlas.top + atlas.height * 0.5) {
+        issues.push(id + ' dropped out of top bar')
+      }
     }
-  }
-  if (isPortraitRowLayout) {
-    const expectedCount = turnBox ? 4 : 3
-    if (bottomRow.length !== expectedCount) {
-      issues.push('portrait bottom row count ' + bottomRow.length + ' !== ' + expectedCount)
-    }
-  } else if (bottomRow.length !== 3) {
-    issues.push('bottom row count ' + bottomRow.length + ' !== 3')
   }
   const diffOf = (list, pick) => {
     if (list.length < 2) return 0
     const vals = list.map(pick)
     return +(Math.max(...vals) - Math.min(...vals)).toFixed(2)
   }
-  const allHeightDiff = diffOf(chromeBoxes, (c) => c.rect.height)
-  if (allHeightDiff > 1) issues.push('atlas button height diff ' + allHeightDiff + ' > 1')
   const rowHeightDiff = diffOf(bottomRow, (c) => c.rect.height)
   const rowTopDiff = diffOf(bottomRow, (c) => c.rect.top)
   const rowBottomDiff = diffOf(bottomRow, (c) => c.rect.bottom)
@@ -251,10 +242,10 @@ export function mapAudit() {
   if (rowBottomDiff > 1) issues.push('row bottom diff ' + rowBottomDiff + ' > 1')
   if (rowCenterYDiff > 1) issues.push('row centerY diff ' + rowCenterYDiff + ' > 1')
   let minControlGap = Infinity
-  for (let i = 0; i < chromeBoxes.length; i++) {
-    for (let j = i + 1; j < chromeBoxes.length; j++) {
-      const a = chromeBoxes[i]
-      const b = chromeBoxes[j]
+  for (let i = 0; i < bottomRow.length; i++) {
+    for (let j = i + 1; j < bottomRow.length; j++) {
+      const a = bottomRow[i]
+      const b = bottomRow[j]
       const gap = gapBetween(a.rect, b.rect)
       if (a.id === 'talents-open' || b.id === 'talents-open') minControlGap = Math.min(minControlGap, gap)
       if (gap < 8) issues.push(a.id + ' too close to ' + b.id + ': ' + gap.toFixed(2))
@@ -263,10 +254,76 @@ export function mapAudit() {
   const tally = document.getElementById('tally')
   if (tally && tally.checkVisibility()) {
     const tb = tally.getBoundingClientRect()
-    for (const c of chromeBoxes) {
+    for (const c of bottomRow) {
       const gap = gapBetween(c.rect, tb)
       if (c.id === 'talents-open') minControlGap = Math.min(minControlGap, gap)
       if (gap < 8) issues.push(c.id + ' too close to tally: ' + gap.toFixed(2))
+    }
+  }
+  const chromeBoxes = [...bottomRow]
+  const checkRowAlign = (groupName, els) => {
+    const boxes = els
+      .filter((el) => el && el.checkVisibility())
+      .map((el) => ({ id: el.id || el.tagName, r: el.getBoundingClientRect() }))
+    for (let i = 1; i < boxes.length; i++) {
+      const a = boxes[0]
+      const b = boxes[i]
+      if (Math.abs(a.r.height - b.r.height) > 1) {
+        issues.push(`${groupName} height mismatch ${a.id}(${a.r.height.toFixed(1)}) vs ${b.id}(${b.r.height.toFixed(1)})`)
+      }
+      if (Math.abs(a.r.top - b.r.top) > 1) {
+        issues.push(`${groupName} top mismatch ${a.id}(${a.r.top.toFixed(1)}) vs ${b.id}(${b.r.top.toFixed(1)})`)
+      }
+      if (Math.abs(a.r.bottom - b.r.bottom) > 1) {
+        issues.push(`${groupName} bottom mismatch ${a.id}(${a.r.bottom.toFixed(1)}) vs ${b.id}(${b.r.bottom.toFixed(1)})`)
+      }
+      const aCy = (a.r.top + a.r.bottom) / 2
+      const bCy = (b.r.top + b.r.bottom) / 2
+      if (Math.abs(aCy - bCy) > 1) {
+        issues.push(`${groupName} centerY mismatch ${a.id}(${aCy.toFixed(1)}) vs ${b.id}(${bCy.toFixed(1)})`)
+      }
+    }
+  }
+  // Top-bar group: visible chapter-turn buttons and #chapter-title share exact height/top/bottom/centerY (<= 1px)
+  const titleEl = document.getElementById('chapter-title')
+  const turnEls = [...document.querySelectorAll('#atlas .chapter-turn')]
+  checkRowAlign('atlas-top', [titleEl, ...turnEls])
+  // #chapter-title stays strictly horizontally centered inside #atlas-header
+  const headerEl = document.getElementById('atlas-header')
+  if (titleEl && headerEl && titleEl.checkVisibility()) {
+    const tr = titleEl.getBoundingClientRect()
+    const hr = headerEl.getBoundingClientRect()
+    const titleMid = (tr.left + tr.right) / 2
+    const headerMid = (hr.left + hr.right) / 2
+    if (Math.abs(titleMid - headerMid) > 1.5) {
+      issues.push(`chapter-title off-center: ${titleMid.toFixed(1)} vs ${headerMid.toFixed(1)}`)
+    }
+  }
+  // Bottom-bar group: all visible .atlas-footer-btn (#talents-open, #achievements-open, #map-back) share height/top/bottom/centerY (<= 1px)
+  checkRowAlign('atlas-footer', [...document.querySelectorAll('#atlas .atlas-footer-btn')])
+  // Narrow portrait (<=540px): #tally sits centered right below #chapter-title
+  const tallyEl = document.getElementById('tally')
+  if (window.innerWidth <= 540 && titleEl && tallyEl && tallyEl.checkVisibility()) {
+    const tr = titleEl.getBoundingClientRect()
+    const sr = tallyEl.getBoundingClientRect()
+    if (sr.top < tr.bottom + 1.5) issues.push(`narrow tally overlaps title: ${sr.top.toFixed(1)} < ${tr.bottom.toFixed(1)}`)
+    const tMid = (tr.left + tr.right) / 2
+    const sMid = (sr.left + sr.right) / 2
+    if (Math.abs(tMid - sMid) > 2) issues.push(`narrow tally not centered under title: ${sMid.toFixed(1)} vs ${tMid.toFixed(1)}`)
+  }
+  // No stage flag (including star bar / badges) may overlap visible top-bar controls
+  const topChrome = [titleEl, tallyEl, ...turnEls].filter((el) => el && el.checkVisibility())
+  for (const stage of document.querySelectorAll('#atlas [data-stage]')) {
+    if (!stage.checkVisibility()) continue
+    for (const part of [stage, ...stage.querySelectorAll('strong, span, .heroic, .iron')]) {
+      if (!part.checkVisibility()) continue
+      const pr = part.getBoundingClientRect()
+      for (const chrome of topChrome) {
+        const cr = chrome.getBoundingClientRect()
+        if (pr.left < cr.right && pr.right > cr.left && pr.top < cr.bottom && pr.bottom > cr.top) {
+          issues.push(`${stage.dataset.stage} overlaps ${chrome.id || chrome.tagName}`)
+        }
+      }
     }
   }
   let minStageGap = Infinity
@@ -295,7 +352,7 @@ export function mapAudit() {
       topDiff: rowTopDiff,
       bottomDiff: rowBottomDiff,
       centerYDiff: rowCenterYDiff,
-      allHeightDiff,
+      topTurns: turnBoxes.length,
     },
     minControlGap: +minControlGap.toFixed(2),
     minStageGap: +minStageGap.toFixed(2),
@@ -421,7 +478,7 @@ export async function shortLandscape(browser, url, folder, six, saveKey, width, 
   await checkMap('ch1-keys', 'keys')
   await pad(page, 14)
   await checkMap('ch1-pad', 'gamepad')
-  await tap('#chapter-turn')
+  await tap('#atlas .chapter-turn:not([hidden])')
   await checkMap('ch2-touch', 'touch', 10)
   await page.mouse.click(4, 4)
   await checkMap('ch2-mouse', 'mouse', 10)
@@ -434,7 +491,7 @@ export async function shortLandscape(browser, url, folder, six, saveKey, width, 
     await pad(page, 14)
     await checkMap('ch2-' + tag + '-pad', 'gamepad')
   }
-  await tap('#chapter-turn')
+  await tap('#atlas .chapter-turn:not([hidden])')
   for (const [dx, dy, tag] of [[-120, -120, 'pan-nw'], [120, 120, 'pan-se']]) {
     await dragLimit(dx, dy)
     await pad(page, 14)
@@ -504,7 +561,7 @@ export async function shortLandscape(browser, url, folder, six, saveKey, width, 
     await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets })
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
   }
-  await tap('#chapter-turn')
+  await tap('#atlas .chapter-turn:not([hidden])')
   await checkMap('end-touch-restored', 'touch', 10)
   // Fullscreen tip branch real-input gate on #atlas and #talents
   await page.addInitScript(() => {
@@ -606,7 +663,10 @@ export async function portraitAtlasChecks(browser, url, folder, six, saveKey) {
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     }
     await tap('#title-start')
-    if (!c.twoChapters) assert(await page.locator('#chapter-turn').isHidden(), c.label + ' expected chapter-turn hidden')
+    if (!c.twoChapters) {
+      assert(await page.locator('#chapter-prev').isHidden(), c.label + ' expected chapter-prev hidden')
+      assert(await page.locator('#chapter-next').isHidden(), c.label + ' expected chapter-next hidden')
+    }
     await checkMap('ch1-touch', 'touch')
     await page.mouse.click(4, 4)
     await checkMap('ch1-mouse', 'mouse')
@@ -615,8 +675,8 @@ export async function portraitAtlasChecks(browser, url, folder, six, saveKey) {
     await pad(page, 14)
     await checkMap('ch1-pad', 'gamepad')
     if (c.twoChapters) {
-      // First tap on #chapter-turn from gamepad mode must switch chapter immediately.
-      await tap('#chapter-turn')
+      // First tap on #chapter-next from gamepad mode must switch chapter immediately.
+      await tap('#chapter-next')
       assert.equal(await page.locator('#chapter-title').textContent(), '霜脊隘口')
       await checkMap('ch2-touch', 'touch')
       await page.mouse.click(4, 4)

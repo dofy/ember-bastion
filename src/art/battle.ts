@@ -1,6 +1,8 @@
 import { shell, frostRing, boulder } from './skarg.ts'
+import { escortWave, mistBreath, mistShell } from './velsara.ts'
 import { type View, type Point } from '../world.ts'
-import { unitScale } from '../battle/path.ts'
+import { unitHoverOffset, unitScale } from '../battle/path.ts'
+import { isFlying } from '../battle/roster.ts'
 import type { Battle, Effect, Shot } from '../battle/game.ts'
 import type { Form } from '../battle/growth.ts'
 import type { Targeting } from '../battle/hero.ts'
@@ -8,16 +10,17 @@ import { groundEffects, specialEffect, swordMark, warden } from './warden.ts'
 import { Brush, ink, type Context } from './brush.ts'
 import { sign } from './bastion.ts'
 import { drawTower } from './towers.ts'
-import { drawGuard, drawEnemy } from './units.ts'
+import { drawGuard, drawEnemy, drawEnemyGround } from './units.ts'
 
-function projectile(b: Brush, view: View, s: Shot) {
+function projectile(b: Brush, view: View, s: Shot, unitSize: number) {
   if (s.age < 0) return
   const a = view.project(s.from)
   const end = view.project(s.to)
+  const hoverY = s.kind === 'mortar' ? 0 : unitHoverOffset(s.target.kind) * unitSize
   const p = s.age / s.duration
   const arc = s.kind === 'mortar' ? 84 : 12
   const dx = end.x - a.x
-  const dy = end.y - a.y + 32
+  const dy = end.y + hoverY - a.y + 32
   const x = a.x + dx * p
   const y = a.y - 46 + dy * p - arc * 4 * p * (1 - p)
   if (s.kind === 'bow') {
@@ -47,7 +50,7 @@ function projectile(b: Brush, view: View, s: Shot) {
   }
 }
 
-function effect(b: Brush, e: Effect, scale: number, view: View) {
+function effect(b: Brush, e: Effect, scale: number, view: View, unitSize: number) {
   const f = e.age / 0.65
   b.c.globalAlpha = 1 - f * f
   if (e.kind === 'gold' || e.kind === 'leak') {
@@ -61,6 +64,10 @@ function effect(b: Brush, e: Effect, scale: number, view: View) {
     b.c.fillText(text, 0, -28 - f * 28)
   } else if (e.kind === 'frost' || e.kind === 'thaw') {
     frostRing(b, e.value || 55, f)
+  } else if (e.kind === 'mist') {
+    mistBreath(b, e, view, f, unitSize)
+  } else if (e.kind === 'escort') {
+    escortWave(b, e.value, f)
   } else if (e.kind === 'heal') {
     b.glow(0, -20, 34, '#55ffb990')
     b.c.translate(0, -f * 40)
@@ -78,7 +85,7 @@ function effect(b: Brush, e: Effect, scale: number, view: View) {
         10 * (1 - f),
         i % 2 ? '#ff832c' : '#ffe688',
       )
-  } else if (e.kind !== 'hit' && e.kind !== 'build') specialEffect(b, e, view, f)
+  } else if (e.kind !== 'hit' && e.kind !== 'build') specialEffect(b, e, view, f, unitSize)
   else {
     for (let i = 0; i < 9; i++)
       b.oval(
@@ -120,8 +127,20 @@ export function combat(
     })
   }
   const entities: { pos: Point; size: number; draw: () => void }[] = []
+  const flyers: { pos: Point; size: number; draw: () => void }[] = []
   const unitSize = unitScale(view)
   groundEffects(b, view, game, aim, cursor, t)
+  // Ground contact shadows & boss rune rings for flying foes remain anchored in the ground layer.
+  for (const enemy of game.approaching) {
+    if (!isFlying(enemy.kind)) continue
+    const p = view.project(enemy.pos)
+    b.at(p.x, p.y, unitSize, () => drawEnemyGround(b, enemy, t))
+  }
+  for (const enemy of game.enemies) {
+    if (!isFlying(enemy.kind)) continue
+    const p = view.project(enemy.pos)
+    b.at(p.x, p.y, unitSize, () => drawEnemyGround(b, enemy, t))
+  }
   const current = sites[selected]
   if (current) {
     const tower = game.built.get(current.id)
@@ -163,6 +182,7 @@ export function combat(
         size: 1,
         draw: () => {
           drawTower(b, tower, t, reduced, flip)
+          if (tower.mist > 0) mistShell(b, t, reduced)
           if (tower.frozen) shell(b)
           if (tower.buff) swordMark(b, -77)
         },
@@ -185,17 +205,24 @@ export function combat(
         entities.push({ pos: view.project(g.pos), size: unitSize, draw: () => drawGuard(b, g, t) })
   for (const enemy of game.approaching) {
     const pos = view.project(enemy.pos)
-    entities.push({ pos, size: unitSize, draw: () => drawEnemy(b, enemy, t, false) })
+    if (isFlying(enemy.kind))
+      flyers.push({ pos, size: unitSize, draw: () => drawEnemy(b, enemy, t, false, false) })
+    else entities.push({ pos, size: unitSize, draw: () => drawEnemy(b, enemy, t, false) })
   }
   for (const enemy of game.enemies) {
     const pos = view.project(enemy.pos)
     const ahead = view.project(onRoad(enemy.progress + 5, enemy.lane))
-    entities.push({ pos, size: unitSize, draw: () => drawEnemy(b, enemy, t, ahead.x < pos.x) })
+    if (isFlying(enemy.kind))
+      flyers.push({ pos, size: unitSize, draw: () => drawEnemy(b, enemy, t, ahead.x < pos.x, false) })
+    else entities.push({ pos, size: unitSize, draw: () => drawEnemy(b, enemy, t, ahead.x < pos.x) })
   }
   entities.sort((a, b) => a.pos.y - b.pos.y)
   for (const obj of entities) b.at(obj.pos.x, obj.pos.y, obj.size, obj.draw)
   // Keep the hero visible even while a squad surrounds the rally point.
   b.at(pos.x, pos.y, unitSize, () => warden(b, hero, t, view.project(hero.look).x < pos.x, aim === 'move'))
+  // Flying units render above ground Y-sort entities while their shadows remain on the road.
+  flyers.sort((a, b) => a.pos.y - b.pos.y)
+  for (const obj of flyers) b.at(obj.pos.x, obj.pos.y, obj.size, obj.draw)
   for (const m of game.meteors) {
     const p = view.project(m.pos)
     b.oval(p.x, p.y, 28, 14, '#ff522548', '#ff9425', 2)
@@ -208,20 +235,22 @@ export function combat(
   }
   if (hero.ranged && hero.swing > 0) {
     const goal = view.project(hero.look)
+    const goalY = goal.y + hero.lookHover * unitSize
     const f = 1 - hero.swing / 0.26
     b.at(
       pos.x + (goal.x - pos.x) * f,
-      pos.y - 22 + (goal.y - pos.y + 10) * f,
+      pos.y - 22 + (goalY - pos.y + 10) * f,
       1,
       () => b.path('M-11 0H7L3 3M7 0L3 -3', null, '#ffdd6b', 3),
-      Math.atan2(goal.y - pos.y, goal.x - pos.x),
+      Math.atan2(goalY - (pos.y - 12), goal.x - pos.x),
     )
   }
   if (!reduced) boulder(b, game, view)
-  for (const s of game.shots) projectile(b, view, s)
+  for (const s of game.shots) projectile(b, view, s, unitSize)
   for (const e of game.effects) {
     if (reduced && e.kind === 'build') continue
     const p = view.project(e.pos)
-    b.at(p.x, p.y, 1, () => effect(b, e, view.scale, view))
+    const hoverY = (e.hover ?? 0) * unitSize
+    b.at(p.x, p.y + hoverY, 1, () => effect(b, e, view.scale, view, unitSize))
   }
 }

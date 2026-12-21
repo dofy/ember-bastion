@@ -32,6 +32,12 @@ html[data-standalone='true'] #battle-dialog:has(#atlas:not([hidden])) {
   width: 100%;
   height: 100%;
   touch-action: none;
+  --chapter-bar-h: 48px;
+  --chapter-nav-gap: 8px;
+  --atlas-top-pad: 12px;
+  --atlas-edge-x: 16px;
+  --atlas-footer-base: 16px;
+  --atlas-footer-clear: 0px;
 }
 #chart {
   background-size: 100% 100%;
@@ -64,14 +70,26 @@ html[data-standalone='true'] #battle-dialog:has(#atlas:not([hidden])) {
   pointer-events: none;
   box-shadow: inset 0 0 32px 6px #76361078;
 }
-#atlas h2,
-#tally,
-#atlas #map-back {
+
+/* Top-bar multi-chapter header: centered [prev] — [title] — [next] with equal height */
+#atlas-header {
   position: absolute;
-  margin: 0;
+  top: calc(var(--vv-top, 0px) + var(--safe-top) + var(--atlas-top-pad, 12px));
+  left: calc(var(--vv-left, 0px) + var(--safe-left) + var(--atlas-edge-x, 16px));
+  right: calc(var(--vv-right-gap, 0px) + var(--safe-right) + var(--atlas-edge-x, 16px));
+  pointer-events: none;
+  z-index: 3;
+}
+#chapter-nav {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: stretch;
+  gap: var(--chapter-nav-gap, 8px);
 }
 #atlas h2,
 #tally {
+  margin: 0;
   background: linear-gradient(#77452a, #421f13);
   color: #ffedb6;
   border: 2px solid #d6a052;
@@ -80,37 +98,127 @@ html[data-standalone='true'] #battle-dialog:has(#atlas:not([hidden])) {
     0 4px 4px #572a1440;
 }
 #atlas h2 {
-  top: calc(var(--vv-top, 0px) + var(--safe-top) + 12px);
-  left: calc(50% + (var(--vv-left, 0px) + var(--safe-left) - var(--vv-right-gap, 0px) - var(--safe-right)) / 2);
-  transform: translateX(-50%);
-  padding: 7px 24px;
-  font:
-    900 clamp(19px, 3vw, 32px) / 1.2 'Songti SC',
-    serif;
-  letter-spacing: 0.18em;
-  white-space: nowrap;
-  border-radius: 6px 6px 25px 25px;
-}
-#atlas #map-back {
-  right: calc(var(--vv-right-gap, 0px) + var(--safe-right) + 16px);
-  bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 16px);
-  display: flex;
+  grid-column: 2;
+  box-sizing: border-box;
+  height: var(--chapter-bar-h);
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 68px;
-  min-height: 46px;
-  height: 46px;
+  padding: 0 24px;
+  font:
+    900 clamp(19px, 3vw, 28px) / 1 'Songti SC',
+    serif;
+  letter-spacing: 0.16em;
+  white-space: nowrap;
+  border-radius: 6px 6px 22px 22px;
+  pointer-events: auto;
 }
-#battle-dialog #atlas #map-back {
-  bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + max(var(--map-back-base, 16px), var(--talents-open-clear, 0px)));
+#battle-dialog #atlas .chapter-turn {
+  box-sizing: border-box;
+  height: var(--chapter-bar-h);
+  min-height: var(--chapter-bar-h);
+  min-width: 44px;
+  margin: 0;
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 15px;
+  line-height: 1;
+  white-space: nowrap;
+  letter-spacing: 0.04em;
+  color: #ffedb6;
+  background: linear-gradient(#744a27, #3d2112);
+  border-color: #e8bc77;
+  border-radius: 12px;
+  pointer-events: auto;
+}
+#battle-dialog #atlas #chapter-prev {
+  grid-column: 1;
+  justify-self: end;
+}
+#battle-dialog #atlas #chapter-next {
+  grid-column: 3;
+  justify-self: start;
+}
+#atlas .chapter-turn .turn-glyph {
+  font-size: 1.2em;
+  line-height: 1;
+  color: #ffdf82;
 }
 #atlas #tally {
-  left: calc(var(--vv-left, 0px) + var(--safe-left) + 15px);
-  top: calc(var(--vv-top, 0px) + var(--safe-top) + 15px);
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
   border-radius: 8px;
-  padding: 5px 9px;
+  padding: 5px 10px;
   color: #ffda66;
+  font-size: 15px;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: auto;
 }
+
+/* Bottom strategic & back bar: shared equal height and shared hint-clearance lift */
+#atlas-bar {
+  position: absolute;
+  left: calc(var(--vv-left, 0px) + var(--safe-left) + var(--atlas-edge-x, 16px));
+  right: calc(var(--vv-right-gap, 0px) + var(--safe-right) + var(--atlas-edge-x, 16px));
+  bottom: calc(
+    var(--vv-bottom-gap, 0px) + var(--safe-bottom) +
+      max(var(--atlas-footer-base, 16px), var(--atlas-footer-clear, 0px))
+  );
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  pointer-events: none;
+  z-index: 3;
+}
+#atlas-left-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  pointer-events: none;
+}
+#battle-dialog #atlas .atlas-footer-btn {
+  position: relative;
+  inset: auto;
+  transform: none;
+  height: 46px;
+  min-height: 46px;
+  min-width: 44px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex-shrink: 0;
+  pointer-events: auto;
+  font-size: 15px;
+  line-height: 1;
+  white-space: nowrap;
+}
+#battle-dialog #atlas #talents-open {
+  order: 1;
+  background: linear-gradient(#2d5e79, #112f4b);
+  border-color: #e8bc77;
+}
+#battle-dialog #atlas #achievements-open {
+  order: 2;
+  background: linear-gradient(#7c4123, #3f241b);
+  border-color: #ebb458;
+}
+#battle-dialog #atlas #map-back {
+  min-width: 68px;
+  padding: 0 16px;
+}
+
+/* Stage pins */
 #battle-dialog #atlas [data-stage] {
   position: absolute;
   transform: translate(-50%, -50%);
@@ -190,6 +298,18 @@ html[data-standalone='true'] #battle-dialog:has(#atlas:not([hidden])) {
   text-shadow: 0 1px #fff3b4;
   line-height: 36px;
 }
+
+/* Chapter themes */
+#atlas.winter h2,
+#battle-dialog #atlas.winter [data-stage] strong {
+  background: linear-gradient(#34516d, #142538);
+}
+#atlas.gloomwood h2,
+#battle-dialog #atlas.gloomwood [data-stage] strong {
+  background: linear-gradient(#284c45, #122624);
+  border-color: #96d9be;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   #atlas [data-stage]:not(:disabled, .cleared) > svg {
     animation: signal 1.8s ease-in-out infinite;
@@ -200,66 +320,72 @@ html[data-standalone='true'] #battle-dialog:has(#atlas:not([hidden])) {
     }
   }
 }
+
 @media (max-width: 850px), (max-height: 500px) {
   #chart {
     inset: -4%;
   }
 }
-@media (max-width: 430px) {
-  #atlas h2 {
-    padding: 6px 10px;
-    letter-spacing: 0.08em;
+
+/* Medium screens (541-767px) & narrow portrait (<=540px): bronze circular medallions */
+@media (max-width: 767px) {
+  #battle-dialog #atlas .chapter-turn {
+    width: var(--chapter-bar-h);
+    min-width: var(--chapter-bar-h);
+    padding: 0;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 28%, #8f5f32, #432312 80%);
+    border-color: #ecc071;
   }
-  #atlas #tally {
-    font-size: 12px;
-    left: calc(var(--vv-left, 0px) + var(--safe-left) + 10px);
-    padding: 4px;
+  #atlas .chapter-turn .turn-label {
+    display: none;
   }
-}
-@media (max-height: 420px) {
-  #atlas h2 {
-    padding: 3px 20px;
-    font-size: 18px;
-  }
-  #atlas #tally {
-    top: calc(var(--vv-top, 0px) + var(--safe-top) + 9px);
-    left: calc(var(--vv-left, 0px) + var(--safe-left) + 10px);
-    padding: 3px 8px;
-    font-size: 14px;
-  }
-  #battle-dialog #atlas #map-back {
-    --map-back-base: 10px;
-    right: calc(var(--vv-right-gap, 0px) + var(--safe-right) + 10px);
-  }
-  #battle-dialog #atlas [data-stage] {
-    font-size: 13px;
-  }
-  #atlas [data-stage] > svg:first-child {
-    width: 44px;
+  #atlas .chapter-turn .turn-glyph {
+    font-size: 22px;
   }
 }
 
-#battle-dialog #atlas #chapter-turn {
-  position: absolute;
-  top: calc(var(--vv-top, 0px) + var(--safe-top) + 12px);
-  right: calc(var(--vv-right-gap, 0px) + var(--safe-right) + 14px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin: 0;
-  min-height: 46px;
-  height: 46px;
-  padding: 4px 13px;
-  background: linear-gradient(#397293, #193647);
-  border-color: #e8bc77;
+/* Narrow portrait (<=540px): medallions flank title, #tally drops as centered gold star pendant */
+@media (max-width: 540px) {
+  #atlas {
+    --chapter-bar-h: 44px;
+    --chapter-nav-gap: 6px;
+    --atlas-edge-x: 12px;
+  }
+  #atlas-header {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+  }
+  #atlas h2 {
+    padding: 0 14px;
+    font-size: clamp(18px, 5vw, 22px);
+    letter-spacing: 0.1em;
+  }
+  #atlas #tally {
+    position: static;
+    transform: none;
+    padding: 3px 12px;
+    font-size: 13px;
+    line-height: 1.2;
+    border-radius: 999px;
+  }
+  #atlas-bar,
+  #atlas-left-actions {
+    gap: 8px;
+  }
+  #battle-dialog #atlas .atlas-footer-btn {
+    padding: 0 9px;
+    font-size: 14px;
+    gap: 4px;
+  }
+  #battle-dialog #atlas #map-back {
+    min-width: 58px;
+    padding: 0 12px;
+  }
 }
-#atlas.winter h2,
-#battle-dialog #atlas.winter [data-stage] strong {
-  background: linear-gradient(#34516d, #142538);
-}
-#battle-dialog .winter #chapter-turn {
-  background: linear-gradient(#407557, #173932);
-}
+
 @media (max-width: 540px) and (min-height: 421px) {
   #input-hints[popover][data-context='map']:popover-open {
     bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 6px);
@@ -268,25 +394,63 @@ html[data-standalone='true'] #battle-dialog:has(#atlas:not([hidden])) {
     font-size: 11px;
     gap: 3px;
   }
-  #battle-dialog #atlas #map-back,
-  #battle-dialog #atlas #chapter-turn {
-    bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + max(50px, var(--talents-open-clear, 0px)));
-    margin: 0;
-    font-size: 14px;
-    padding: 4px 9px;
+}
+
+/* Ultra-narrow portrait (<=360px, e.g. 320x568): keep all 3 footer buttons comfortably in one row */
+@media (max-width: 360px) and (min-height: 421px) {
+  #atlas {
+    --atlas-edge-x: 8px;
   }
-  #battle-dialog #atlas #chapter-turn {
-    top: auto;
-    left: calc(var(--vv-left, 0px) + var(--safe-left) + 16px);
-    right: auto;
+  #atlas-bar,
+  #atlas-left-actions {
+    gap: 8px;
+  }
+  #battle-dialog #atlas .atlas-footer-btn {
+    font-size: 13px;
+    padding: 0 7px;
+    gap: 3px;
+  }
+  #battle-dialog #atlas #map-back {
+    min-width: 48px;
+    padding: 0 9px;
   }
 }
+
+/* Short landscape (<=420px height): compact header & footer edges, equal 44px top / 46px bottom */
 @media (max-height: 420px) {
-  #battle-dialog #atlas #chapter-turn {
-    top: calc(var(--vv-top, 0px) + var(--safe-top) + 9px);
-    bottom: auto;
-    left: auto;
-    right: calc(var(--vv-right-gap, 0px) + var(--safe-right) + 10px);
+  #atlas {
+    --chapter-bar-h: 44px;
+    --atlas-top-pad: 9px;
+    --atlas-edge-x: 10px;
+    --atlas-footer-base: 10px;
+  }
+  #atlas h2 {
+    padding: 0 18px;
+    font-size: 18px;
+  }
+  #battle-dialog #atlas .chapter-turn {
     font-size: 14px;
+  }
+  #atlas #tally {
+    padding: 4px 8px;
+    font-size: 14px;
+  }
+  #atlas-bar,
+  #atlas-left-actions {
+    gap: 8px;
+  }
+  #battle-dialog #atlas .atlas-footer-btn {
+    padding: 0 10px;
+    font-size: 14px;
+  }
+  #battle-dialog #atlas #map-back {
+    min-width: 60px;
+    padding: 0 12px;
+  }
+  #battle-dialog #atlas [data-stage] {
+    font-size: 13px;
+  }
+  #atlas [data-stage] > svg:first-child {
+    width: 44px;
   }
 }
