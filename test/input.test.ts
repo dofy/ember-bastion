@@ -692,37 +692,63 @@ test('multi-chapter top-bar [data-chapter-turn="-1"/"1"] navigates strictly prev
     atlas.append(chart, header)
 
     let page = 0
+    let prevClicks = 0
+    let nextClicks = 0
     const syncButtons = () => {
       prevBtn.hidden = page <= 0
       nextBtn.hidden = page >= 2
       stageBtn.setAttribute('data-stage', page === 0 ? 'stage-01' : page === 1 ? 'stage-04' : 'stage-07')
     }
     prevBtn.addEventListener('click', () => {
+      prevClicks++
       if (page > 0) page--
       syncButtons()
     })
     nextBtn.addEventListener('click', () => {
+      nextClicks++
       if (page < 2) page++
       syncButtons()
     })
     syncButtons()
 
+    // First chapter (only [data-chapter-turn="1"] visible): delta=-1 must be a no-op (never click next)
     equal(prevBtn.hidden, true)
     equal(nextBtn.hidden, false)
+    equal(canTurnAtlasChapter(atlas as unknown as HTMLElement), true)
+    equal(turnAtlasChapter(atlas as unknown as HTMLElement, -1), false)
+    equal(page, 0)
+    equal(prevClicks, 0)
+    equal(nextClicks, 0)
+
+    // First -> middle chapter
     equal(turnAtlasChapter(atlas as unknown as HTMLElement, 1), true)
     equal(page, 1)
+    equal(nextClicks, 1)
     equal(prevBtn.hidden, false)
     equal(nextBtn.hidden, false)
+    equal(canTurnAtlasChapter(atlas as unknown as HTMLElement), true)
 
+    // Middle -> last chapter
     equal(turnAtlasChapter(atlas as unknown as HTMLElement, 1), true)
     equal(page, 2)
+    equal(nextClicks, 2)
     equal(prevBtn.hidden, false)
     equal(nextBtn.hidden, true)
+    equal(canTurnAtlasChapter(atlas as unknown as HTMLElement), true)
 
+    // Last chapter (only [data-chapter-turn="-1"] visible): delta=1 must be a no-op (never click prev)
+    equal(turnAtlasChapter(atlas as unknown as HTMLElement, 1), false)
+    equal(page, 2)
+    equal(prevClicks, 0)
+    equal(nextClicks, 2)
+
+    // Last -> middle -> first chapter
     equal(turnAtlasChapter(atlas as unknown as HTMLElement, -1), true)
     equal(page, 1)
+    equal(prevClicks, 1)
     equal(turnAtlasChapter(atlas as unknown as HTMLElement, -1), true)
     equal(page, 0)
+    equal(prevClicks, 2)
     equal(stageBtn.dataset.stage, 'stage-01')
   } finally {
     Object.defineProperty(globalThis, 'document', { value: prevDoc, configurable: true })
