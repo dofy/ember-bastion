@@ -77,6 +77,15 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     )
     chart.style.transform = 'translate(' + pan.x + 'px,' + pan.y + 'px)'
   }
+  // The chart owns a pan. Consume its native scrolling gesture so the next
+  // tap does not get consumed as a fling stop. Leave taps to native click.
+  chart.addEventListener(
+    'touchmove',
+    (event) => {
+      if (moved && event.cancelable) event.preventDefault()
+    },
+    { passive: false },
+  )
   function endDrag(e: PointerEvent) {
     if (e.pointerId !== drag?.id) return
     if (e.type === 'pointercancel') moved = true
