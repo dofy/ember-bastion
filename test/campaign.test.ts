@@ -7,7 +7,9 @@ import { updatePowers } from '../src/battle/abilities.ts'
 import { foes } from '../src/battle/roster.ts'
 import { step } from '../src/clock.ts'
 import { distance } from '../src/world.ts'
-import { first, available, prepare, storyIds, starsFor, type Mode } from '../src/campaign/rules.ts'
+import {
+  first, available, prepare, storyIds, starsFor, victoryMapStage, type Mode,
+} from '../src/campaign/rules.ts'
 import { Scenes } from '../src/campaign/scene.ts'
 import { CampaignStore, saveKey } from '../src/save/campaign.ts'
 import { fresh, decode, secretUnlocks } from '../src/save/schema.ts'
@@ -28,6 +30,22 @@ test('unavailable stages, modes, difficulties and premature challenge entries fa
     throws(() => prepare({ ...order, difficulty: 'casual' }, qualified))
   }
   deepEqual([20, 18, 17, 10, 9, 1, 0].map(starsFor), [3, 3, 2, 2, 1, 1, 0])
+})
+
+test('victory map focus advances only to a playable campaign flag and never changes progress', () => {
+  const progress = fresh()
+  equal(victoryMapStage(first, progress), 'stage-01')
+  progress.campaignStars = {
+    'stage-01': 3, 'stage-02': 1, 'stage-03': 1,
+    'stage-04': 3, 'stage-05': 2, 'stage-06': 3,
+  }
+  const before = structuredClone(progress)
+  equal(victoryMapStage(first, progress), 'stage-02')
+  equal(victoryMapStage({ ...first, stage: 'stage-03' }, progress), 'stage-04')
+  equal(victoryMapStage({ ...first, stage: 'stage-06' }, progress), 'stage-06')
+  for (const mode of ['heroic', 'iron'] as const)
+    equal(victoryMapStage({ ...first, mode }, progress), 'stage-01')
+  deepEqual(progress, before)
 })
 
 test('the first wave uses difficulty HP for spawning and shaman healing', () => {

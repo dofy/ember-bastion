@@ -39,7 +39,7 @@ import { mountOrders, type BattleOrder } from './orders.ts'
 import { powersOrder } from './battle/hero.ts'
 import { Menu } from './menu.ts'
 import { CampaignStore } from './save/campaign.ts'
-import { first, restricted, modes, difficulties, type Orders, type StageId } from './campaign/rules.ts'
+import { first, restricted, modes, difficulties, victoryMapStage, type Orders, type StageId } from './campaign/rules.ts'
 import { Scenes } from './campaign/scene.ts'
 import { mountAtlas } from './campaign/atlas.ts'
 import { mountBriefing } from './campaign/briefing.ts'
@@ -142,7 +142,7 @@ function showMap(returnTo?: ReturnTarget) {
   mapReturnTarget = scenes.top
   mapReturnFocus = byId('map-open')
   scenes.open('map')
-  selectedStage = game.mission.stage
+  selectedStage = game.phase === 'won' ? victoryMapStage(game.mission, store.data) : game.mission.stage
   atlas.show(selectedStage)
   input.sync()
   audio.setPaused(false)
@@ -557,6 +557,9 @@ function showDialog() {
     '第 ' + game.wave + ' 波　击退 ' + game.kills + '　剩余生命 ' + game.lives,
   )
   byId('resume').hidden = game.ended
+  // Native dialog focus, Tab and the controller all follow DOM order.
+  if (game.phase === 'won') byId('resume').before(byId('map-open'))
+  else byId('return-title').after(byId('map-open'))
   audio.setPaused(!game.ended)
   dialog.showModal()
   if (game.ended) pwa.notifyBattleStateChange()

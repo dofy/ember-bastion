@@ -5,8 +5,10 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
 import { preview } from 'vite'
-import { sites, viewport } from '../src/world.ts'
-import { price } from '../test/greenvale-plans.ts'
+import { viewport } from '../src/world.ts'
+import { stages } from '../src/campaign/rules.ts'
+import { price, purchases } from '../test/greenvale-plans.ts'
+import { purchases as frostPurchases } from '../test/frost-plans.ts'
 
 const folder = process.argv[2] ?? 'output/dialog'
 const file = process.argv[3]
@@ -83,12 +85,20 @@ function measure() {
   }
 }
 
+function actions(state, width) {
+  const ids = state === 'pause' ? ['resume', 'retry', 'pause-speed'] : ['retry']
+  ids.push('brief-open', 'return-title')
+  if (state === 'won') ids.unshift('map-open')
+  else ids.push('map-open')
+  if (width <= 360) ids.push('dialog-fullscreen-btn')
+  return ids
+}
+
 function verify(snapshot, state, width, height, insets) {
   const { buttons, grid, summary, dialog, hints, scroll, mode } = snapshot
   const label = `${width}x${height} ${state} ${mode}`
-  const ids = state === 'pause' ? ['resume', 'retry', 'pause-speed'] : ['retry']
-  ids.push('brief-open', 'return-title', 'map-open')
-  if (width <= 360) ids.push('dialog-fullscreen-btn')
+  const ids = actions(state, width)
+  assert.equal(snapshot.focus, ids[0], `${label} initial focus`)
   assert.deepEqual(buttons.map((b) => b.id), ids, label)
   assert.deepEqual(scroll, [0, 0], label)
   assert.equal(hints.height > 0, mode !== 'touch', label)
@@ -111,7 +121,6 @@ function verify(snapshot, state, width, height, insets) {
     assert(Math.abs(b.width - (full ? grid.width : column)) < 0.1, `${label} ${b.id} width`)
     assert(b.width >= 44 && b.height >= 46 && b.margin === '0px' && b.clear && b.fits, `${label} ${b.id}`)
   }
-  return ids
 }
 
 async function run(browser, url, width, height, insets) {
@@ -143,6 +152,25 @@ async function run(browser, url, width, height, insets) {
     await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2)
   }
   const records = {}
+  const capture = (name) =>
+    page.screenshot({ path: join(folder, `${label}-${name}.png`), animations: 'disabled' })
+  const victoryMap = async (mode, chapter, stage) => {
+    assert.equal(await focus(), 'map-open', `${label} victory ${mode}`)
+    if (mode === 'touch') await tap('#map-open')
+    else if (mode === 'keys') await page.keyboard.press('Enter')
+    else await press(0)
+    await tick(2)
+    assert(await visible('#atlas'))
+    assert(!(await visible('#briefing')))
+    assert.equal(await text('#chapter-title'), chapter)
+    assert(await visible(`#chart [data-stage="${stage}"]:enabled:focus`), `${label} ${mode} ${stage}`)
+    await capture(`map-${stage}-${mode}`)
+    if (mode === 'touch') await tap('#map-back')
+    else if (mode === 'keys') await page.keyboard.press('Escape')
+    else await press(1)
+    assert.equal(await focus(), 'map-open')
+    assert.equal(await text('dialog h1'), '守卫成功')
+  }
   const rotate = async (state, [w, h, safe]) => {
     await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: safe })
     await page.setViewportSize({ width: w, height: h })
@@ -154,34 +182,37 @@ async function run(browser, url, width, height, insets) {
     assert.equal(await text('dialog h1'), title, label)
     const before = await save()
     for (const mode of ['touch', 'keys', 'gamepad']) {
-      if (mode === 'keys') await page.keyboard.press('Shift+Tab')
-      if (mode === 'gamepad') await press(14)
       const key = `${state}-${mode}`
-      const snapshot = await page.evaluate(measure)
-      records[key] = snapshot
-      assert.equal(snapshot.mode, mode, key)
-      const ids = verify(snapshot, state, width, height, insets)
-      assert.equal(snapshot.focus, mode === 'touch' ? ids[0] : ids.at(-1), key)
-      await page.screenshot({ path: join(folder, `${label}-${key}.png`), animations: 'disabled' })
       if (mode !== 'touch') {
+        const ids = actions(state, width)
+        if (mode === 'keys') await page.keyboard.press('Shift+Tab')
+        else await press(14)
+        assert.equal(await focus(), ids.at(-1), key)
         for (const id of [...ids, ids[0]]) {
           if (mode === 'keys') await page.keyboard.press('Tab')
           else await press(15)
           assert.equal(await focus(), id, `${label} ${key}`)
         }
       }
+      const snapshot = await page.evaluate(measure)
+      records[key] = snapshot
+      assert.equal(snapshot.mode, mode, key)
+      verify(snapshot, state, width, height, insets)
+      await capture(key)
+      if (state === 'won') await victoryMap(mode, '翠谷古道', 'stage-02')
     }
     if (width === 320 || width === 390) {
       await rotate(state, views.find(([w]) => w === height))
       await rotate(state, [width, height, insets])
-      assert.equal(await focus(), state === 'pause' ? 'resume' : 'retry')
     }
     for (const [open, panel, back] of [
       ['brief-open', 'briefing', 'brief-back'],
       ['map-open', 'atlas', 'map-back'],
     ]) {
+      if (state === 'won' && open === 'map-open') continue
       await tap(`#${open}`)
       assert(await visible(`#${panel}`))
+      if (panel === 'atlas') assert(await visible('#chart [data-stage="stage-01"]:enabled:focus'))
       assert(!(await visible('.dialog-actions')))
       await tap(`#${back}`)
       assert.equal(await focus(), open)
@@ -254,27 +285,59 @@ async function run(browser, url, width, height, insets) {
 
   const field = await page.locator('main > canvas').boundingBox()
   const view = viewport(field.width, field.height, dpr)
-  const plan = price([
+  const defend = async (stage, plan) => {
+    for (let t = 0; t < 240 && !(await visible('dialog')); t += 3) {
+      while (plan.length && Number(await text('#gold')) >= plan[0].cost) {
+        const { index, action } = plan.shift()
+        const p = view.screen(stages[stage].field.sites[index])
+        await page.touchscreen.tap(field.x + p.x, field.y + p.y)
+        await tap(`[data-action="${action}"]`)
+        await tap(`[data-action="${action}"]`)
+      }
+      if (await visible('#summon') && (stage !== 'stage-01' || t === 0)) await tap('#summon')
+      await tick(10)
+    }
+    assert.equal(await text('dialog h1'), '守卫成功', stage)
+  }
+  await defend('stage-01', price([
     [1, 'bow'], [4, 'magic'], [0, 'camp'], [5, 'mortar'],
     [2, 'magic'], [3, 'bow'], [7, 'bow'], [6, 'magic'],
-  ])
-  await tap('#summon')
-  for (let t = 0; t < 240 && !(await visible('dialog')); t += 3) {
-    while (plan.length && Number(await text('#gold')) >= plan[0].cost) {
-      const { index, action } = plan.shift()
-      const p = view.screen(sites[index])
-      await page.touchscreen.tap(field.x + p.x, field.y + p.y)
-      await tap(`[data-action="${action}"]`)
-      await tap(`[data-action="${action}"]`)
-    }
-    await tick(10)
-  }
+  ]))
   await check('won', '守卫成功')
+  if (width === 1280) {
+    for (const stage of ['stage-02', 'stage-03', 'stage-04', 'stage-05', 'stage-06']) {
+      await tap('#map-open')
+      assert(await visible(`#chart [data-stage="${stage}"]:enabled:focus`))
+      await tap(`[data-stage="${stage}"]`)
+      await tap('#deploy')
+      await tick(2)
+      const plan = stage === 'stage-02' || stage === 'stage-03' ? purchases : frostPurchases
+      await defend(stage, plan(stage, 'campaign'))
+      assert.equal(await focus(), 'map-open')
+      if (stage === 'stage-03' || stage === 'stage-06') {
+        await capture(`${stage}-won`)
+        const target = stage === 'stage-03' ? 'stage-04' : 'stage-06'
+        for (const mode of ['touch', 'keys', 'gamepad']) await victoryMap(mode, '霜脊隘口', target)
+      }
+    }
+  }
   const won = await save()
   assert(JSON.parse(won).campaignStars['stage-01'] > 0)
-  await tap('#retry')
-  assert.equal(await text('#wave'), '0 / 6')
+  if (width === 1280) {
+    await press(15)
+    assert.equal(await focus(), 'retry')
+    await press(0)
+  } else if (width === 390) {
+    await page.keyboard.press('ArrowLeft')
+    assert.equal(await focus(), 'retry')
+    await page.keyboard.press('Enter')
+  } else {
+    await tap('#retry')
+  }
+  assert.equal(await text('#wave'), width === 1280 ? '0 / 9' : '0 / 6')
   await tap('#pause')
+  assert.equal(await focus(), 'resume')
+  assert.deepEqual((await page.evaluate(measure)).buttons.map((b) => b.id), actions('pause', width))
   await tap('#return-title')
   assert(await visible('#title-screen'))
   assert.equal(await save(), won)

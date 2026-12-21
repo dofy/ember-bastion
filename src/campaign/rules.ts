@@ -225,6 +225,12 @@ export function available(order: Orders, progress: Progress) {
   )
 }
 
+export function victoryMapStage(order: Orders, progress: Progress): StageId {
+  const next = storyIds[storyIds.indexOf(order.stage) + 1]
+  if (order.mode !== 'campaign' || !next || chapterOf(next) < 0) return order.stage
+  return available({ ...first, stage: next }, progress) ? next : order.stage
+}
+
 export function prepare(order: Orders, progress: Progress) {
   if (!available(order, progress)) throw new Error('Mission unavailable')
   const stage = stages[order.stage]!

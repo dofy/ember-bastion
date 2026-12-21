@@ -371,14 +371,13 @@ dialog button {
   min-height: 46px;
   margin: 0;
 }
-#battle-dialog .dialog-actions #resume,
-#battle-dialog .dialog-actions #resume[hidden] + #retry {
+#battle-dialog .dialog-actions > :nth-child(1 of :is(#resume, #retry, #map-open):not([hidden])) {
   grid-column: 1 / -1;
   background: linear-gradient(#528743, #365821);
   border-color: #f6d377;
 }
-#battle-dialog .dialog-actions #map-open {
-  grid-column: 1 / -1;
+#battle-dialog .dialog-actions > :nth-last-child(1 of :not(#dialog-fullscreen-btn)) {
+  grid-column: var(--dialog-tail-column, 1 / -1);
 }
 #battle-dialog[open]:has(#atlas[hidden]):has(#briefing[hidden]) ~ #input-hints[popover] {
   width: max-content;

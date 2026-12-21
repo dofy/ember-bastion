@@ -31,6 +31,13 @@ export async function chapter({
   assert.equal(await text('#speed'), '3×')
   const open = async (stage, mode, review = false) => {
     await touch('#map-open')
+    // The chapter victory lands in Frost; turn back to replay its predecessor.
+    if (stage === 'stage-03' && mode === 'heroic') {
+      assert.equal(await text('#chapter-title'), '霜脊隘口')
+      assert(await visible(flag('stage-04') + ':enabled:focus'))
+      await touch('#chapter-turn')
+    }
+    if (mode === 'iron') assert(await visible(flag(stage) + ':enabled:focus'))
     await checkButtons()
     if (!review && mode === 'campaign') {
       await capture(stage + '-map')
