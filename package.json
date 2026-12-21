@@ -1,0 +1,23 @@
+{
+  "name": "ember-bastion",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "lint": "oxlint --deny-warnings src test scripts vite.config.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "offline": "node scripts/offline.mjs",
+    "check": "npm run lint && npm run typecheck && npm test && npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "oxlint": "1.98.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.4"
+  }
+}
