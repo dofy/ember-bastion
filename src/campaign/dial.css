@@ -1,0 +1,257 @@
+#battle-dialog #talents-open {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 46px;
+  padding: 4px 10px;
+  margin: 0;
+  background: linear-gradient(#2d5e79, #112f4b);
+  border-color: #e8bc77;
+}
+#talents-open svg {
+  width: 31px;
+}
+main[data-input='gamepad'] #talents-open span::before {
+  content: 'X ';
+  color: #ffe983;
+}
+@media (max-width: 540px) and (min-height: 421px) {
+  #battle-dialog #talents-open {
+    left: calc(50% + 10px);
+    transform: translateX(-50%);
+    bottom: 50px;
+    padding: 3px;
+    width: 74px;
+    font-size: 14px;
+  }
+  #talents-open svg {
+    width: 24px;
+  }
+}
+@media (max-height: 420px) {
+  #battle-dialog #talents-open {
+    bottom: 10px;
+    left: 10px;
+    padding: 2px 6px;
+  }
+}
+
+#battle-dialog:has(#talents:not([hidden])) {
+  width: min(850px, 96vw);
+  height: min(540px, 94dvh);
+  padding: 0;
+  border: 4px solid #ce9e57;
+  background:
+    radial-gradient(circle at 25% 45%, #366882, transparent 56%),
+    linear-gradient(155deg, #163950, #101d34);
+}
+#battle-dialog:has(#talents:not([hidden])) > :not(#talents) {
+  display: none;
+}
+#talents {
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+  width: 100%;
+  height: 100%;
+  padding: 12px 14px 46px;
+  container-type: size;
+  box-shadow: inset 0 0 0 3px #482919, inset 0 0 40px #020d20;
+}
+#constellation {
+  position: relative;
+  flex: none;
+  width: min(53cqw, 96cqh);
+  aspect-ratio: 1;
+}
+#constellation .rose {
+  width: 100%;
+  fill: none;
+  stroke: #e3b965;
+  stroke-width: 0.7;
+}
+#talents #constellation button {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  width: clamp(48px, 20%, 78px);
+  aspect-ratio: 1;
+  margin: 0;
+  padding: 0;
+  border: 2px solid #c28c4c;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 20%, #456779, #172537 75%);
+  box-shadow: inset 0 0 0 3px #14222e, 0 0 0 3px #311c14, 0 6px 6px #030a17ad;
+}
+#talents #constellation [aria-pressed='true'] {
+  border-color: #fff4bc;
+  background: radial-gradient(#237977, #103d49);
+  box-shadow: inset 0 0 0 2px #613c1d, 0 0 0 3px #f4b446, 0 0 15px 5px #ffd76c80;
+}
+#constellation button svg {
+  width: clamp(24px, 7cqh, 40px);
+}
+#constellation span {
+  color: #ffe574;
+  font-size: clamp(10px, 2.6cqh, 14px);
+  line-height: 1;
+}
+#talent-detail {
+  flex: none;
+  width: min(46cqw, 348px);
+  display: grid;
+  gap: clamp(8px, 3cqh, 16px);
+  justify-items: stretch;
+}
+#talent-title {
+  margin: 0;
+  font: 900 clamp(22px, 8cqh, 38px) / 1.1 'Songti SC', serif;
+  letter-spacing: 0.1em;
+  color: #ffedb6;
+}
+#talent-stars {
+  color: #ffe17b;
+  font-size: clamp(14px, 4cqh, 19px);
+}
+#talent-preview {
+  padding: clamp(10px, 4cqh, 22px) 4px;
+  display: grid;
+  gap: 5px;
+  background: radial-gradient(ellipse, #fff1c8, #dfbf80);
+  border: 3px double #6e4627;
+  box-shadow: inset 0 0 12px #9e602c66, 0 4px 0 #0d1927;
+  color: #36241e;
+  border-radius: 8px;
+  text-shadow: none;
+  font-size: clamp(15px, 4cqh, 18px);
+}
+#talent-name {
+  font: 900 clamp(18px, 6cqh, 26px) / 1.15 'Songti SC', serif;
+  color: #753919;
+}
+#talent-values {
+  display: flex;
+  justify-content: space-around;
+  font: 700 clamp(12px, 3.2cqh, 15px) / 1.25 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
+  color: #174837;
+}
+#talent-values span {
+  flex: 1;
+  display: grid;
+}
+#talent-values em {
+  font-style: normal;
+  color: #115849;
+}
+#talent-values b { color: #422b20; }
+#talent-values small {
+  font-size: 0.9em;
+  color: #76512d;
+}
+#talent-behavior {
+  font-size: clamp(13px, 3.4cqh, 16px);
+  color: #71331c;
+}
+#talent-behavior:empty, #talent-values:empty {
+  display: none;
+}
+#talent-notice, #talent-rule {
+  font-size: clamp(12px, 3.1cqh, 14px);
+}
+#talent-notice {
+  color: #624527;
+}
+#talent-rule {
+  color: #d8e4e8;
+}
+.talent-actions {
+  display: flex;
+  gap: 10px;
+}
+#battle-dialog .talent-actions button {
+  flex: 1;
+  margin: 0;
+  padding: 4px;
+  min-height: 46px;
+  font-size: 15px;
+}
+#battle-dialog #talent-buy {
+  background: linear-gradient(#388566, #1c523d);
+  flex: 1.55;
+}
+#battle-dialog .talent-actions [aria-disabled='true'] {
+  cursor: default;
+  color: #cdc2b0;
+  filter: grayscale(0.85);
+}
+main:has(#talents:not([hidden])) #input-hints[popover]:popover-open {
+  top: auto;
+  bottom: calc(6px + env(safe-area-inset-bottom, 0px));
+  max-width: calc(100vw - 32px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+  width: max-content;
+  padding: 3px 5px;
+  font-size: 11px;
+  gap: 4px;
+}
+@media (orientation: portrait) {
+  #battle-dialog:has(#talents:not([hidden])) {
+    width: min(540px, 96vw);
+    height: min(880px, 94dvh);
+  }
+  #talents {
+    flex-direction: column;
+    padding: 8px 10px 48px;
+  }
+  #constellation {
+    width: min(94cqw, 52cqh);
+  }
+  #talent-detail {
+    width: min(100cqw, 390px);
+    gap: clamp(6px, 1.35cqh, 12px);
+  }
+  #talent-preview {
+    padding: clamp(6px, 1.7cqh, 14px) 2px;
+  }
+  #talent-title {
+    font-size: clamp(22px, 5cqh, 32px);
+  }
+  #talent-name {
+    font-size: clamp(18px, 4cqh, 24px);
+  }
+}
+@container (height < 490px) and (orientation: portrait) {
+  #constellation { width: min(90cqw, 44cqh); }
+  #talent-detail { gap: 4px; }
+  #talent-preview { padding: 4px 2px; gap: 2px; line-height: 1.15; font-size: 15px; }
+  #talent-values { font-size: 12px; }
+  #talent-stars { font-size: 15px; }
+}
+@media (max-height: 420px) {
+  #talents {
+    padding: 6px 10px 48px;
+  }
+  #talent-detail {
+    width: min(52cqw, 310px);
+    gap: 4px;
+    line-height: 1.2;
+  }
+  #constellation {
+    width: min(46cqw, 94cqh);
+  }
+  #talent-preview {
+    padding: 5px 2px;
+    gap: 2px;
+  }
+  #talent-values {
+    font-size: 12px;
+    line-height: 1.1;
+  }
+}

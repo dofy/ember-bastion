@@ -7,7 +7,8 @@ import type { BattleEvent, BattleEventListener, DamageSource } from './events.ts
 import { foes, isBoss, towers, type FoeKind, type TowerKind } from './roster.ts'
 import { entrance, entryProgress } from './path.ts'
 
-import { first, prepare, type Mission, type Orders, type Progress } from '../campaign/rules.ts'
+import { first, prepare, restricted, type Mission, type Orders, type Progress } from '../campaign/rules.ts'
+import { bonus, readTalents, type Talents } from '../campaign/talents.ts'
 
 export type Enemy = {
   maxHp?: number
@@ -43,6 +44,7 @@ export type Tower = {
   form: Form
   spent: number
   frozen: number
+  hold?: { id: number; progress: number; until: number } | undefined
   volleys: number
   buff: number
   ward: number
@@ -104,6 +106,7 @@ export function attackDamage(kind: TowerKind, foe: FoeKind) {
 export class Battle {
   readonly hero: Warden
   readonly mission: Mission
+  readonly talents: Readonly<Talents>
   aid: Reinforcements[] = []
   meteors: Meteor[] = []
   lava: Lava[] = []
@@ -137,6 +140,13 @@ export class Battle {
   ) {
     this.onEvent = onEvent
     this.mission = prepare(order, progress)
+    const levels = readTalents(progress.talents, progress.campaignStars)
+    for (const kind of Object.keys(levels) as (keyof Talents)[]) {
+      if (kind === 'rain' || kind === 'aid') {
+        if (restricted(order.mode, kind)) delete levels[kind]
+      } else if (!this.mission.towers.includes(kind)) delete levels[kind]
+    }
+    this.talents = Object.freeze(levels)
     this.lives = this.mission.lives
     this.gold = this.mission.gold
     this.hero = new Warden(
@@ -167,9 +177,22 @@ export class Battle {
     this.start = entrance(view)
   }
 
+  // Always start from an unmodified tier, including previews and both Lv4 branches.
+  towerForm(base: Form): Form {
+    const stat = base.kind === 'bow' ? base.range : base.kind === 'camp' ? base.hp : base.damage
+    const amount = bonus(this.talents, base.kind, stat)
+    if (!amount) return base
+    if (base.kind === 'bow') return { ...base, range: base.range + amount }
+    if (base.kind === 'camp') {
+      const hp = base.hp + amount
+      return { ...base, hp, detail: base.detail.replace('生命 ' + base.hp, '生命 ' + hp) }
+    }
+    return { ...base, damage: base.damage + amount }
+  }
+
   build(id: Site['id'], kind: TowerKind) {
     if (!this.mission.towers.includes(kind)) return false
-    const spec = forms[kind][0]!
+    const spec = this.towerForm(forms[kind][0]!)
     const site = this.field.sites.find((s) => s.id === id)
     if (!site || this.ended || this.built.has(id) || this.gold < spec.cost) return false
     const rally = this.field.nearestRoad(site)
@@ -197,8 +220,9 @@ export class Battle {
   upgrade(id: Site['id'], action: Upgrade = 'upgrade') {
     const tower = this.built.get(id)
     if (!tower || this.ended || !this.mission.towers.includes(tower.kind)) return false
-    const form = nextForm(tower.form, action)
-    if (!form || form.cost > this.gold) return false
+    const next = nextForm(tower.form, action)
+    if (!next || next.cost > this.gold) return false
+    const form = this.towerForm(next)
     this.gold -= form.cost
     tower.spent += form.cost
     tower.form = form
@@ -353,7 +377,21 @@ export class Battle {
           this.effect(g.pos, 'heal')
         }
     }
-    tower.guards.forEach((g, i) => {
+    // A reservation is local to this squad for one step. Only contact blocks movement.
+    const trained = form?.kind === 'camp' && !!this.talents.camp
+    const reserved = trained ? new Set(blocked) : blocked
+    const squad = trained ? [...tower.guards] : tower.guards
+    if (trained) {
+      const next = this.nearestGate(tower.rally, 42, blocked)
+      const priority = (guard: Guard) => {
+        const enemy = guard.target ?? next
+        const engaged = guard.target && guard.target.hp > 0 && distance(guard.pos, guard.target.pos) <= 21
+        return (engaged ? 10000 : 0) - (enemy ? distance(enemy.pos, guard.pos) : 0)
+      }
+      squad.sort((a, b) => priority(b) - priority(a))
+    }
+    squad.forEach((g, slot) => {
+      const i = trained ? tower.guards.indexOf(g) : slot
       g.buff = Math.max(0, g.buff - dt)
       if (g.hp <= 0) {
         if (!('site' in tower)) return
@@ -369,11 +407,12 @@ export class Battle {
         !g.target ||
         g.target.hp <= 0 ||
         distance(g.target.pos, tower.rally) > 53 ||
-        blocked.has(g.target)
+        reserved.has(g.target)
       ) {
-        g.target = this.nearestGate(tower.rally, 42, blocked)
+        g.target = this.nearestGate(tower.rally, 42, reserved)
       }
       const enemy = g.target
+      if (trained && enemy) reserved.add(enemy)
       const goal = enemy
         ? point(enemy.pos.x + 10, enemy.pos.y + 5)
         : point(tower.rally.x + 16 * (i - (tower.guards.length - 1) / 2), tower.rally.y + (i % 2 ? 13 : -5))

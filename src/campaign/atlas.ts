@@ -153,16 +153,14 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     const insets = readInsets()
     lastInsetsKey = formatInsetsKey(insets)
     const visibleHeight = Math.max(1, panel.clientHeight - insets.top - insets.bottom)
-    // Leave room for the stars, chapter control, safe bottom and input hints at full pan.
+    // The star dial remains on the bottom row even before chapter two unlocks.
     const panelRect = panel.getBoundingClientRect()
     const turnBox = visibleBox(turn)
     const bottomReserve =
       turnBox && turnBox.top > panelRect.top + insets.top + visibleHeight * 0.5
         ? Math.ceil(panelRect.bottom - turnBox.top) + 86
         : 173 + insets.bottom
-    const low = turn.hidden
-      ? Math.max(0.48, Math.min(0.74, (panel.clientHeight - insets.bottom - 130) / h))
-      : Math.max(0.48, Math.min(0.74, (panel.clientHeight - bottomReserve) / h))
+    const low = Math.max(0.48, Math.min(0.74, (panel.clientHeight - bottomReserve) / h))
     const pins =
       panel.clientHeight > panel.clientWidth
         ? [point(0.32, low), point(0.69, (low + 0.28) / 2), point(0.32, 0.28)]
@@ -221,6 +219,7 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
   }
   chart.onpointerup = chart.onpointercancel = chart.onpointerleave = chart.onlostpointercapture = endDrag
   function show(current: StageId) {
+    store.refresh()
     page = chapterOf(current)
     const { title, stages: chapter } = chapters[page]!
     const adjacent = chapters[page === 0 ? 1 : 0]!
@@ -271,6 +270,10 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
   }
   return {
     show,
+    resume() {
+      show(chapters[page]!.stages[0]!)
+      byId('talents-open').focus({ preventScroll: true })
+    },
     hide() {
       clearDrag()
       panel.hidden = true

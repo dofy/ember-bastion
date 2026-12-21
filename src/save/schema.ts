@@ -6,6 +6,7 @@ import {
   type Mode,
   difficulties,
 } from '../campaign/rules.ts'
+import { earnedStars, readTalents, spentStars, talentAchievement, type Talents } from '../campaign/talents.ts'
 
 export interface AchievementSaveV2 {
   version: 2
@@ -24,12 +25,16 @@ export interface AchievementSaveV2 {
   }
 }
 export type Save = AchievementSaveV2 & {
+  talents: Talents
+  talentRevision: number
   heroXp: number
   clears: Partial<Record<StageId, Partial<Record<Mode, Difficulty[]>>>>
 }
 export function fresh(): Save {
   return {
     version: 2,
+    talents: {},
+    talentRevision: 0,
     heroXp: 0,
     campaignStars: {},
     clears: {},
@@ -168,6 +173,14 @@ export function decode(value: unknown): Save {
   s.secretStages.cleared = s.secretStages.unlocked.filter((id) => cleared.includes(id))
   s.unlocked = counters(r.unlocked)
   s.progress = counters(r.progress)
+  if (!legacy) {
+    s.talents = readTalents(r.talents, s.campaignStars)
+    const revision = r.talentRevision
+    if (typeof revision === 'number' && Number.isSafeInteger(revision) && revision > 0)
+      s.talentRevision = revision
+  }
+  const peak = Math.max(s.progress[talentAchievement] ?? 0, spentStars(s.talents))
+  if (peak) s.progress[talentAchievement] = Math.min(earnedStars(s.campaignStars), peak)
   const sets = object(r.sets)
   for (const k of ['bossesDefeated', 'lv4BranchesBuilt', 'bestiarySeen', 'heroesClearedWith'] as const)
     s.sets[k] = list(sets[k])

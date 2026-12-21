@@ -52,6 +52,7 @@ import { CampaignStore } from './save/campaign.ts'
 import { first, restricted, modes, difficulties, victoryMapStage, type Orders, type StageId } from './campaign/rules.ts'
 import { Scenes } from './campaign/scene.ts'
 import { mountAtlas } from './campaign/atlas.ts'
+import { mountTalents } from './campaign/dial.ts'
 import { mountBriefing } from './campaign/briefing.ts'
 
 const canvas = document.querySelector('canvas')!
@@ -307,7 +308,25 @@ function closeMap() {
 byId('map-open').onclick = () => showMap()
 byId('map-back').onclick = closeMap
 
+const dial = mountTalents(store, () => {
+  if (scenes.top !== 'skills') return
+  scenes.back()
+  atlas.resume()
+  audio.playSfx({ type: 'ui.cancel' })
+  input.sync()
+})
+function openTalents() {
+  if (scenes.top !== 'map') return
+  scenes.open('skills')
+  atlas.hide()
+  dial.show()
+  audio.playSfx({ type: 'ui.click' })
+  input.sync()
+}
+byId('talents-open').onclick = openTalents
+
 function createBattle(orders: Orders): Battle {
+  store.refresh()
   const instance = new Battle(
     (event) => {
       if (game !== instance) return
@@ -489,6 +508,7 @@ function getOpenModal(): HTMLElement | null {
   return resolveTopmostModal([
     pwa.isTipOpen() ? pwa.tipDialog : null,
     audioControl.isOpen() ? audioControl.panel : null,
+    scenes.top === 'skills' ? dial.panel : null,
     scenes.top === 'briefing' && !briefingPanel.hidden ? briefingPanel : null,
     scenes.top === 'map' ? byId('atlas') : null,
     dialog.open ? dialog : null,
@@ -1328,6 +1348,7 @@ const sceneRouter = createSceneActionRouter({
         audioControl.close()
       }),
     'layer:briefing': (action) => handleModalLayer(briefingPanel, action, closeBriefing),
+    'layer:skills': (action) => handleModalLayer(dial.panel, action, dial.back),
     'layer:pause': (action) => {
       if (action.type === 'pause.toggle') {
         audio.playSfx({ type: 'ui.click' })
@@ -1425,6 +1446,10 @@ const sceneRouter = createSceneActionRouter({
 })
 
 sceneRouter.register('screen:map', (action, mode) => {
+  if (action.type === 'context.secondary') {
+    openTalents()
+    return true
+  }
   const atlasEl = byId('atlas')
   if (action.type === 'chapter.turn') {
     if (turnAtlasChapter(atlasEl, action.delta)) {
