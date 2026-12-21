@@ -31,7 +31,7 @@ import { point, siteAt, viewport, waveMarker, type View } from './world.ts'
 import { landscape, motion } from './art/scene.ts'
 import { Discoveries, landmarkAt, landmarks, type Landmark } from './campaign/discoveries.ts'
 import { scenery } from './art/secrets.ts'
-import { aimView, combat } from './art/battle.ts'
+import { combat } from './art/battle.ts'
 import { Battle } from './battle/game.ts'
 import { nextForm, type Upgrade } from './battle/growth.ts'
 import { foes, isBoss, towers, towerKinds, type TowerKind } from './battle/roster.ts'
@@ -198,14 +198,15 @@ function createBattle(orders: Orders): Battle {
     orders,
     store.data,
   )
+  if (view) instance.setView(view)
   return instance
 }
 
+let view: View
 let game = createBattle(first)
 let discoveries = new Discoveries()
 let spots: Landmark[] = []
 const whisper = byId('whisper')
-let view: View
 let hover = -1
 let frameId = 0
 let shownWave = -1
@@ -492,6 +493,7 @@ function resize() {
   )
     return
   view = next
+  game.setView(view)
   hover = -1
   canvas.style.cursor = 'default'
   canvas.width = view.pixelsX
@@ -861,7 +863,7 @@ function handleBattleAction(action: InputAction, mode: InputMode) {
       incoming.setAttribute('aria-expanded', 'false')
       const p = point(action.x, action.y)
       if (menu.aim) {
-        sendOrder({ type: 'target.confirm', point: aimView(view, menu.aim).world(p) })
+        sendOrder({ type: 'target.confirm', point: view.world(p) })
         return true
       }
       const next = hitSite(p)
@@ -908,8 +910,7 @@ function handleBattleAction(action: InputAction, mode: InputMode) {
 
     case 'focus.move': {
       if (menu.aim && menu.cursor) {
-        const projection = aimView(view, menu.aim)
-        const cursor = projection.screen(menu.cursor)
+        const cursor = view.screen(menu.cursor)
         if (action.continuous) {
           const stepPx = 340 * (action.dt ?? 1 / 60)
           cursor.x += (action.axisX ?? action.dx) * stepPx
@@ -918,7 +919,7 @@ function handleBattleAction(action: InputAction, mode: InputMode) {
           cursor.x += action.dx * 16
           cursor.y += action.dy * 16
         }
-        menu.cursor = projection.world(
+        menu.cursor = view.world(
           point(Math.max(0, Math.min(view.width, cursor.x)), Math.max(0, Math.min(view.height, cursor.y))),
         )
         render()
@@ -1260,7 +1261,7 @@ const input = bindInput({
   onPointerHover: (x, y, pointerType) => {
     if (!scenes.fighting || pwa.isTipOpen() || pointerType === 'touch') return
     const p = point(x, y)
-    if (menu.aim) menu.cursor = aimView(view, menu.aim).world(p)
+    if (menu.aim) menu.cursor = view.world(p)
     else highlight(hitSite(p))
   },
   onPointerLeave: () => highlight(-1),

@@ -1,8 +1,9 @@
+import { marchTicks } from './entry-steps.ts'
 import { test } from 'node:test'
 import { deepEqual, equal, ok } from 'node:assert/strict'
 import { Battle, attackDamage, type Enemy } from '../src/battle/game.ts'
 import { foes, towers, waves, type FoeKind, type TowerKind } from '../src/battle/roster.ts'
-import { approachSeconds, onRoad, routeLength, nearestRoad } from '../src/battle/path.ts'
+import { onRoad, routeLength, nearestRoad } from '../src/battle/path.ts'
 import { sites, siteAt, distance, gate, spawn, viewport, type Site } from '../src/world.ts'
 import { step } from '../src/clock.ts'
 
@@ -34,7 +35,7 @@ test('a wave can only be called once and a manual early call rewards the remaini
   advance(b, 5.8)
   equal(b.canLaunch, false)
   equal(b.bonus, 0)
-  advance(b, 1.2 + approachSeconds)
+  advance(b, 1.2 + marchTicks('imp') * step)
   ok(Math.abs(b.time - 7) < 1e-9)
   ok(b.canLaunch)
   const gold = b.gold

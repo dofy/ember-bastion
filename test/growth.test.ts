@@ -7,8 +7,9 @@ import { forms, type Branch } from '../src/battle/growth.ts'
 import { heroId, powers, respawnSeconds, Warden } from '../src/battle/hero.ts'
 import { towerKinds, type TowerKind } from '../src/battle/roster.ts'
 import type { BattleEvent } from '../src/battle/events.ts'
-import { approachSeconds, nearestRoad, onRoad } from '../src/battle/path.ts'
+import { nearestRoad, onRoad } from '../src/battle/path.ts'
 import { distance, point, sites, type Point } from '../src/world.ts'
+import { waitForContact } from './entry-steps.ts'
 import { step } from '../src/clock.ts'
 
 function soldier(pos: Point, id = 1): Enemy {
@@ -203,7 +204,7 @@ test('solo and shared kills award XP once, obey the stage cap and revive without
   equal(b.cast('move', h.pos), false)
   equal(b.cast('slash', h.pos), false)
   equal(b.cast('rain', h.pos), false)
-  for (let i = 0; i <= approachSeconds / step; i++) b.update(step)
+  waitForContact(b)
   ok(b.cast('rain', h.pos))
   h.tick(respawnSeconds - 0.1)
   equal(h.hp, 0)
@@ -236,12 +237,13 @@ test('slash respects the facing cone, horn only buffs allies in range', () => {
   const b = new Battle()
   ok(b.build('ford', 'camp'))
   ok(b.build('gate', 'bow'))
+  ok(b.launch())
+  waitForContact(b)
   const p = (b.hero.pos = nearestRoad(sites[0]!))
   const front = soldier(point(p.x + 80, p.y))
   const behind = soldier(point(p.x - 50, p.y), 2)
   const side = soldier(point(p.x + 5, p.y + 65), 3)
   b.enemies = [front, behind, side]
-  ok(b.launch())
   ok(b.cast('slash', front.pos))
   ok(front.hp < 150)
   equal(behind.hp, 150)
@@ -257,9 +259,10 @@ test('powers disallow prep and cooldown duplicates, meteors track, militia expir
   const b = new Battle((e) => events.push(e))
   const p = onRoad(280)
   const e = soldier(p)
-  b.enemies = [e]
   equal(b.cast('rain', p), false)
   ok(b.launch())
+  waitForContact(b)
+  b.enemies = [e]
   equal(b.cast('aid', point(1, 1)), false)
   equal(b.hero.cooldown.aid, 0)
   for (const key of ['aid', 'rain', 'slash', 'horn'] as const) {

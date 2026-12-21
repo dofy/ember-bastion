@@ -1,6 +1,6 @@
 import { test } from 'node:test'
-import { approachSeconds } from '../src/battle/path.ts'
 import { step } from '../src/clock.ts'
+import { waitForContact } from './entry-steps.ts'
 import { equal, ok, deepEqual } from 'node:assert/strict'
 import { Battle, type Enemy } from '../src/battle/game.ts'
 import type { Upgrade } from '../src/battle/growth.ts'
@@ -29,7 +29,9 @@ function defend(order: Orders & { stage: (typeof pass)[number] }, build = true) 
     progress,
   )
   for (let i = 0; i < 18000 && !game.ended; i++) {
-    if (i % 180 === 0) {
+    // Poll once at launch, then every three seconds of active battle.
+    const tick = Math.round(game.time / step)
+    if (i === 0 || (tick > 0 && tick % 180 === 0)) {
       if (build && order.difficulty === 'veteran') {
         for (const tower of game.built.values()) if (tower.frozen) ok(game.thaw(tower.site.id))
         const target = game.enemies.find((e) => e.kind === 'boss_skarg') ?? game.enemies[0]
@@ -82,7 +84,7 @@ for (const stage of pass) {
         equal(game.build(game.field.sites[i]!.id, kind), choices[stage][mode].includes(kind))
       game.launch()
       equal(game.cast('rain', game.field.onRoad(220)), false)
-      for (let i = 0; i <= approachSeconds / step; i++) game.update(step)
+      waitForContact(game)
       for (const spell of ['aid', 'rain'] as const)
         equal(game.cast(spell, game.field.onRoad(220)), mode !== 'iron')
       equal(defend(order, false).phase, 'lost')
