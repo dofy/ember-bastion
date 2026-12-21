@@ -412,6 +412,120 @@ async function verifyItem1(browser, url, report) {
   }
 }
 
+function ringGeometry() {
+  const incoming = document.getElementById('incoming')
+  const pill = document.getElementById('incoming-pill')
+  const marker = incoming.getBoundingClientRect()
+  const banner = document.getElementById('pwa-update-banner').getBoundingClientRect()
+  const overlap = (box, other) =>
+    box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top
+  const blocked = []
+  let nearest
+  for (const button of document.querySelectorAll('#ring button')) {
+    const action = button.dataset.action || button.className
+    const r = button.getBoundingClientRect()
+    const cx = r.left + r.width / 2
+    const cy = r.top + r.height / 2
+    const distance = Math.hypot(cx - marker.left - marker.width / 2, cy - marker.top - marker.height / 2)
+    if (button.dataset.action && (!nearest || distance < nearest.distance)) {
+      nearest = { action, distance, overlapsHiddenBox: overlap(r, marker) }
+    }
+    for (const el of [button, ...button.querySelectorAll('small')]) {
+      if (banner.width && overlap(el.getBoundingClientRect(), banner)) blocked.push({ action, by: 'banner' })
+    }
+    for (const x of [r.left + 2, cx, r.right - 2]) {
+      for (const y of [r.top + 2, cy, r.bottom - 2]) {
+        const hit = document.elementFromPoint(x, y)
+        if (hit?.closest('button') !== button) blocked.push({ action, x, y, hit: hit?.id || hit?.tagName })
+      }
+    }
+  }
+  return {
+    nearest,
+    blocked,
+    camp: document.querySelector('#ring [data-action="camp"]')?.getBoundingClientRect(),
+    fs: document.querySelector('#fullscreen-btn')?.getBoundingClientRect(),
+    hit381_48: document.elementFromPoint(381, 48)?.closest('button')?.id ?? null,
+    hidden: incoming.hidden,
+    visibility: getComputedStyle(incoming).visibility,
+    pill: getComputedStyle(pill).visibility,
+    banner: !!banner.width,
+  }
+}
+
+async function verifyEntranceRings(browser, url, report) {
+  for (const [width, height, insets, stageId] of [
+    [320, 568, { top: 20, bottom: 16 }, 'stage-02'],
+    [568, 320, { left: 47, right: 47, bottom: 34 }, 'stage-01'],
+    [641, 280, { left: 47, right: 47, bottom: 21 }, 'stage-01'],
+    [844, 390, { left: 47, right: 47, bottom: 21 }, 'stage-01'],
+  ]) {
+    for (const waiting of file ? [false] : [false, true]) {
+      const label = `ring-${width}x${height}-${waiting ? 'waiting' : 'plain'}`
+      const { context, page, errors } = await openContext(browser, url, width, height, insets, {
+        unlockAll: true,
+        mockSw: waiting ? 'waiting' : 'late',
+      })
+      const { tick, tap, field } = await enterStage(page, width, height, stageId)
+      const view = viewport(field.width, field.height, 2, insets)
+      const marker = await page.locator('#incoming').boundingBox()
+      const sites = stages[stageId].field.sites
+        .map((site) => {
+          const p = view.screen(site)
+          const x = field.x + p.x
+          const y = field.y + p.y
+          const distance = Math.hypot(x - marker.x - marker.width / 2, y - marker.y - marker.height / 2)
+          return { x, y, site, distance }
+        })
+        .sort((a, b) => a.distance - b.distance)
+      const records = {}
+      for (const { x, y, site } of sites.slice(0, 2)) {
+        const tag = `${label} ${site.id}`
+        await page.touchscreen.tap(x, y)
+        await tick(2)
+        assert.equal(await page.locator('#ring').getAttribute('aria-label'), `${site.name}塔位`, tag)
+        const { nearest, blocked, hidden, visibility, pill, banner } = await page.evaluate(ringGeometry)
+        assert.equal(visibility, 'hidden', tag)
+        assert.equal(pill, 'hidden', tag)
+        assert.equal(banner, waiting, tag)
+        assert.deepEqual(blocked, [], tag)
+        const selector = `#ring [data-action="${nearest.action}"]`
+        const cost = Number(await page.locator(`${selector} small`).textContent())
+        const before = await page.evaluate(waveControls)
+        assert.equal(before.bannerClear, waiting, tag)
+        await tap(selector)
+        await tick(1)
+        assert(await page.locator(`${selector}.confirm`).isVisible(), tag)
+        assert.equal(await page.locator('#incoming').getAttribute('aria-expanded'), 'false', tag)
+        assert.deepEqual((await page.evaluate(ringGeometry)).blocked, [], tag)
+        if (waiting && site.id === 'ford') {
+          await page.screenshot({ path: join(folder, `${label}-confirm.png`), animations: 'disabled' })
+        }
+        await tap(selector)
+        await tick(1)
+        const after = await page.evaluate(waveControls)
+        assert.equal(after.gold, before.gold - cost, tag)
+        assert.match(after.wave, /^0 \/ /, tag)
+        assert.equal(after.scout.width, 0, tag)
+        assert.equal(after.skipWaiting, 0, tag)
+        assert.equal(!!after.banner.width, waiting, tag)
+        assert.equal(after.bannerClear, waiting, tag)
+        assert(await page.locator('#ring').isHidden(), tag)
+        assert(await page.locator('#incoming').isVisible(), tag)
+        assert(await page.locator('#incoming-pill').isVisible(), tag)
+        records[site.id] = {
+          nearest, blocked, hidden, visibility, pill, banner, cost,
+          gold: after.gold, wave: after.wave, skipWaiting: after.skipWaiting,
+        }
+      }
+      await peekScout(page, tap, label)
+      report[label] = records
+      assert.deepEqual(errors, [])
+      await context.close()
+    }
+  }
+}
+
 async function verifyItem2(browser, url, report) {
   for (const [tag, insets] of [
     ['L47_B34', { left: 47, right: 47, bottom: 34 }],
@@ -426,31 +540,7 @@ async function verifyItem2(browser, url, report) {
     await tick(1)
     assert.equal(await page.locator('#ring').isVisible(), true, `${tag} pine did not open ring`)
 
-    const geom = await page.evaluate(() => {
-      const blocked = []
-      const buttons = [...document.querySelectorAll('#ring button')]
-      for (const b of buttons) {
-        const r = b.getBoundingClientRect()
-        const xs = [r.left + 2, (r.left + r.right) / 2, r.right - 2]
-        const ys = [r.top + 2, (r.top + r.bottom) / 2, r.bottom - 2]
-        for (const x of xs) {
-          for (const y of ys) {
-            const hit = document.elementFromPoint(x, y)
-            if (hit?.closest('button') !== b) {
-              blocked.push({ action: b.dataset.action || b.className, x, y, hit: hit?.id || hit?.tagName })
-            }
-          }
-        }
-      }
-      const camp = document.querySelector('#ring [data-action="camp"]')?.getBoundingClientRect()
-      const fs = document.querySelector('#fullscreen-btn')?.getBoundingClientRect()
-      return {
-        blocked,
-        camp,
-        fs,
-        hit381_48: document.elementFromPoint(381, 48)?.closest('button')?.id ?? null,
-      }
-    })
+    const geom = await page.evaluate(ringGeometry)
     assert.deepEqual(geom.blocked, [], `${tag} ring button blocked: ${JSON.stringify(geom.blocked)}`)
     assert.equal(geom.hit381_48, 'fullscreen-btn', `${tag} negative control (381,48) should hit #fullscreen-btn`)
 
@@ -466,19 +556,7 @@ async function verifyItem2(browser, url, report) {
     await tick(1)
     await page.touchscreen.tap(field.x + p.x, field.y + p.y)
     await tick(1)
-    const builtBlocked = await page.evaluate(() => {
-      const blocked = []
-      for (const b of document.querySelectorAll('#ring button')) {
-        const r = b.getBoundingClientRect()
-        for (const x of [r.left + 2, (r.left + r.right) / 2, r.right - 2]) {
-          for (const y of [r.top + 2, (r.top + r.bottom) / 2, r.bottom - 2]) {
-            const hit = document.elementFromPoint(x, y)
-            if (hit?.closest('button') !== b) blocked.push({ action: b.dataset.action || b.className, hit: hit?.id })
-          }
-        }
-      }
-      return blocked
-    })
+    const { blocked: builtBlocked } = await page.evaluate(ringGeometry)
     assert.deepEqual(builtBlocked, [], `${tag} built camp ring blocked`)
 
     // Negative control: real tap at (381, 48) hits #fullscreen-btn
@@ -763,6 +841,7 @@ const server = file ? null : await preview({ preview: { host: '127.0.0.1', port:
 const report = {}
 try {
   const url = file ? pathToFileURL(file).href : server.resolvedUrls.local[0]
+  await verifyEntranceRings(browser, url, report)
   await verifyScoutUpdates(browser, url, report)
   await verifyItem1(browser, url, report)
   await verifyItem2(browser, url, report)

@@ -112,6 +112,9 @@ export class Menu {
       '#fullscreen-btn',
       '#audio-toggle',
       '#pause',
+      // The output normally hides both via visibility, not the hidden attribute.
+      '#incoming',
+      '#incoming-pill',
       'output',
       '#pwa-update-banner',
     ]) {
