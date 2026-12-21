@@ -1,0 +1,626 @@
+// After building: node scripts/small-overlays.mjs [output/small-overlays] [path/to/offline.html]
+import assert from 'node:assert/strict'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { chromium } from 'playwright-core'
+import { preview } from 'vite'
+import { viewport } from '../src/world.ts'
+import { stages } from '../src/campaign/rules.ts'
+import { launchWave } from './wave-helpers.mjs'
+
+const folder = process.argv[2] ?? 'output/small-overlays'
+const file = process.argv[3]
+
+function controlsScript() {
+  const callbacks = new Map()
+  let serial = 0
+  let now = 0
+  window.requestAnimationFrame = (cb) => {
+    callbacks.set(++serial, cb)
+    return serial
+  }
+  window.cancelAnimationFrame = (id) => callbacks.delete(id)
+  window.tick = (count) => {
+    for (let i = 0; i < count; i++) {
+      now += 100
+      const batch = [...callbacks.values()]
+      callbacks.clear()
+      for (const cb of batch) cb(now)
+    }
+  }
+  const buttons = Array.from({ length: 17 }, () => ({ pressed: false, value: 0 }))
+  const pad = { buttons, axes: [0, 0, 0, 0], connected: true, index: 0, mapping: 'standard' }
+  Object.defineProperty(navigator, 'getGamepads', { value: () => [pad] })
+  window.press = (index) => {
+    buttons[index] = { pressed: true, value: 1 }
+    window.tick(2)
+    buttons[index] = { pressed: false, value: 0 }
+    window.tick(1)
+  }
+}
+
+function mockSwScript() {
+  window.__swMock = { skipWaitingCalls: 0 }
+  const waitingWorker = {
+    state: 'installed',
+    scriptURL: `${location.origin || 'http://127.0.0.1'}/sw.js`,
+    postMessage(msg) {
+      if (msg?.type === 'SKIP_WAITING') window.__swMock.skipWaitingCalls += 1
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  }
+  const reg = {
+    waiting: waitingWorker,
+    installing: null,
+    active: { state: 'activated', postMessage() {} },
+    scope: '/',
+    update: async () => {},
+    addEventListener() {},
+    removeEventListener() {},
+  }
+  Object.defineProperty(navigator, 'serviceWorker', {
+    configurable: true,
+    value: {
+      controller: { state: 'activated', postMessage() {} },
+      register: async () => reg,
+      getRegistration: async () => reg,
+      addEventListener() {},
+      removeEventListener() {},
+    },
+  })
+}
+
+async function openContext(browser, url, width, height, insets, options = {}) {
+  const dpr = options.dpr ?? 2
+  const context = await browser.newContext({
+    viewport: { width, height },
+    deviceScaleFactor: dpr,
+    isMobile: true,
+    hasTouch: true,
+    offline: !!file,
+  })
+  const page = await context.newPage()
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.on('requestfailed', (r) => errors.push(r.url()))
+  page.on('request', (r) => {
+    if (file && r.url() !== url) errors.push(r.url())
+  })
+  const cdp = await context.newCDPSession(page)
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets })
+  await page.addInitScript(controlsScript)
+  if (options.mockSw) await page.addInitScript(mockSwScript)
+  if (options.unlockAll) {
+    await page.addInitScript(() => {
+      localStorage.setItem(
+        'ember-bastion:campaign:v2',
+        JSON.stringify({
+          version: 2,
+          highestUnlocked: 'stage-06',
+          campaignStars: { 'stage-01': 3, 'stage-02': 3, 'stage-03': 3 },
+          endlessBest: {},
+        }),
+      )
+    })
+  }
+  await page.goto(url)
+  return { context, page, cdp, errors }
+}
+
+async function enterStage(page, width, height, stageId) {
+  const tick = (n) => page.evaluate((n) => window.tick(n), n)
+  const tap = async (selector) => {
+    const b = await page.locator(selector).boundingBox()
+    assert(b && b.width >= 44 && b.height >= 44, `${width}x${height} ${selector} touch target < 44`)
+    await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2)
+  }
+  await tick(2)
+  await page.touchscreen.tap(width / 2, height * 0.72)
+  await page.locator('#intro-splash').waitFor({ state: 'hidden', timeout: 3000 })
+  await tick(2)
+  for (const selector of ['#intro-skip', '#title-start', `[data-stage="${stageId}"]`, '#deploy']) {
+    await tap(selector)
+  }
+  await tick(2)
+  const field = await page.locator('main > canvas').boundingBox()
+  assert(field, `${width}x${height} canvas missing`)
+  return { tick, tap, field }
+}
+
+async function verifyItem1(browser, url, report) {
+  // 1a: 320x568@2 top:20 bottom:16 — stage-02 willow (near 137,467) & stage-03 elm (near 150,464)
+  for (const [stageId, focusSiteId, clue] of [
+    ['stage-02', 'willow', { x: 137, y: 467 }],
+    ['stage-03', 'elm', { x: 150, y: 464 }],
+  ]) {
+    const insets = { top: 20, bottom: 16 }
+    const { context, page, errors } = await openContext(browser, url, 320, 568, insets, { unlockAll: true })
+    const { tick, tap, field } = await enterStage(page, 320, 568, stageId)
+    const view = viewport(field.width, field.height, 2, insets)
+    const focusSite = stages[stageId].field.sites.find((s) => s.id === focusSiteId)
+    const p = view.screen(focusSite)
+    const inc = await page.locator('#incoming').boundingBox()
+    assert(inc, `320x568 ${stageId} #incoming missing`)
+    const padBox = { left: p.x - 22, top: p.y - 22, right: p.x + 22, bottom: p.y + 22 }
+    const overlap =
+      padBox.left < inc.x + inc.width &&
+      padBox.right > inc.x &&
+      padBox.top < inc.y + inc.height &&
+      padBox.bottom > inc.y
+    assert.equal(overlap, false, `320x568 ${stageId} ${focusSiteId} 44x44 hitbox overlaps #incoming`)
+
+    // Tap center and bottom-right 44x44 corner (closest to historical clue) -> opens ring, never launches wave
+    for (const [tag, tx, ty] of [
+      ['center', field.x + p.x, field.y + p.y],
+      ['corner-22', field.x + p.x + 20, field.y + p.y + 20],
+    ]) {
+      await page.touchscreen.tap(tx, ty)
+      await tick(1)
+      assert.equal(await page.locator('#ring').isVisible(), true, `320x568 ${stageId} ${focusSiteId} ${tag} did not open #ring`)
+      assert.equal(await page.locator('#scout').isVisible(), false, `320x568 ${stageId} ${focusSiteId} ${tag} opened #scout`)
+      assert.match(await page.locator('#wave').textContent(), /^0 \/ /, `320x568 ${stageId} ${focusSiteId} ${tag} launched wave`)
+      await page.touchscreen.tap(field.x + 16, field.y + 80)
+      await tick(1)
+    }
+
+    // Check #scout open/close, copy, and launch
+    await tap('#incoming')
+    await tick(1)
+    assert.equal(await page.locator('#scout').isVisible(), true, `320x568 ${stageId} #scout did not open`)
+    const readyCopy = await page.locator('#summon').textContent()
+    assert.equal(readyCopy.trim(), '迎战首波')
+    const scoutMetrics = await page.evaluate(() => {
+      const s = document.querySelector('#scout')
+      const r = s.getBoundingClientRect()
+      return {
+        x: r.x,
+        y: r.y,
+        right: r.right,
+        bottom: r.bottom,
+        scrollX: s.scrollWidth - s.clientWidth,
+        scrollY: s.scrollHeight - s.clientHeight,
+      }
+    })
+    assert.equal(scoutMetrics.scrollX, 0)
+    assert.equal(scoutMetrics.scrollY, 0)
+    assert(scoutMetrics.x >= 0 && scoutMetrics.right <= 320 && scoutMetrics.y >= 20 && scoutMetrics.bottom <= 552)
+
+    await page.touchscreen.tap(field.x + 16, field.y + 80)
+    await tick(1)
+    assert.equal(await page.locator('#scout').isVisible(), false)
+
+    // Hero selectable on canvas at deployment
+    const f = stages[stageId].field
+    const heroPt = view.screen(f.onRoad(f.routeLength * f.startFraction))
+    await page.touchscreen.tap(field.x + heroPt.x, field.y + heroPt.y - 14 * view.scale)
+    await tick(1)
+    assert.equal(await page.locator('#cancel').isVisible(), true, `320x568 ${stageId} hero tap did not enter move mode`)
+    await tap('#cancel')
+    await tick(1)
+
+    await launchWave(page, tap, { label: `320x568 ${stageId}` })
+    await tick(2)
+    assert.match(await page.locator('#wave').textContent(), /^1 \/ /)
+
+    // Check early-wave copy inside #scout if next wave marker appears
+    await tick(20)
+    if (await page.locator('#incoming').isVisible()) {
+      await tap('#incoming')
+      await tick(1)
+      const earlyCopy = (await page.locator('#summon').textContent()).trim()
+      assert(/召唤 \+\d+/.test(earlyCopy), `320x568 ${stageId} unexpected early copy: ${earlyCopy}`)
+      await page.touchscreen.tap(field.x + 16, field.y + 80)
+      await tick(1)
+    }
+
+    report[`item1_${stageId}_320x568`] = {
+      site: p,
+      clue,
+      incoming: inc,
+      scout: scoutMetrics,
+      readyCopy,
+    }
+    assert.deepEqual(errors, [])
+    await context.close()
+  }
+
+  // 1b: 568x320@2 left:24 right:24 bottom:12 — stage-02 quay (near 324,276)
+  {
+    const insets = { left: 24, right: 24, bottom: 12 }
+    const { context, page, errors } = await openContext(browser, url, 568, 320, insets, { unlockAll: true })
+    const { tick, tap, field } = await enterStage(page, 568, 320, 'stage-02')
+    const view = viewport(field.width, field.height, 2, insets)
+    const quay = stages['stage-02'].field.sites.find((s) => s.id === 'quay')
+    const p = view.screen(quay)
+    for (const [tag, tx, ty] of [
+      ['center', field.x + p.x, field.y + p.y],
+      ['corner-22', field.x + p.x - 20, field.y + p.y + 20],
+    ]) {
+      await page.touchscreen.tap(tx, ty)
+      await tick(1)
+      assert.equal(await page.locator('#ring').isVisible(), true, `568x320 quay ${tag} did not open #ring`)
+      assert.match(await page.locator('#wave').textContent(), /^0 \/ /, `568x320 quay ${tag} launched wave`)
+      await page.touchscreen.tap(field.x + 40, field.y + 80)
+      await tick(1)
+    }
+    await launchWave(page, tap, { label: '568x320 stage-02' })
+    await tick(2)
+    assert.match(await page.locator('#wave').textContent(), /^1 \/ /)
+    await tick(20)
+    if (await page.locator('#incoming').isVisible()) {
+      await tap('#incoming')
+      await tick(1)
+      const earlyCopy = (await page.locator('#summon').textContent()).trim()
+      assert(/召唤 \+\d+/.test(earlyCopy))
+      await page.touchscreen.tap(field.x + 40, field.y + 80)
+      await tick(1)
+    }
+    report.item1_stage02_568x320 = { quay: p }
+    assert.deepEqual(errors, [])
+    await context.close()
+  }
+}
+
+async function verifyItem2(browser, url, report) {
+  for (const [tag, insets] of [
+    ['L47_B34', { left: 47, right: 47, bottom: 34 }],
+    ['L47_B21', { left: 47, right: 47, bottom: 21 }],
+  ]) {
+    const { context, page, errors } = await openContext(browser, url, 568, 320, insets)
+    const { tick, field } = await enterStage(page, 568, 320, 'stage-01')
+    const view = viewport(field.width, field.height, 2, insets)
+    const pine = stages['stage-01'].field.sites.find((s) => s.id === 'pine')
+    const p = view.screen(pine)
+    await page.touchscreen.tap(field.x + p.x, field.y + p.y)
+    await tick(1)
+    assert.equal(await page.locator('#ring').isVisible(), true, `${tag} pine did not open ring`)
+
+    const geom = await page.evaluate(() => {
+      const blocked = []
+      const buttons = [...document.querySelectorAll('#ring button')]
+      for (const b of buttons) {
+        const r = b.getBoundingClientRect()
+        const xs = [r.left + 2, (r.left + r.right) / 2, r.right - 2]
+        const ys = [r.top + 2, (r.top + r.bottom) / 2, r.bottom - 2]
+        for (const x of xs) {
+          for (const y of ys) {
+            const hit = document.elementFromPoint(x, y)
+            if (hit?.closest('button') !== b) {
+              blocked.push({ action: b.dataset.action || b.className, x, y, hit: hit?.id || hit?.tagName })
+            }
+          }
+        }
+      }
+      const camp = document.querySelector('#ring [data-action="camp"]')?.getBoundingClientRect()
+      const fs = document.querySelector('#fullscreen-btn')?.getBoundingClientRect()
+      return {
+        blocked,
+        camp,
+        fs,
+        hit381_48: document.elementFromPoint(381, 48)?.closest('button')?.id ?? null,
+      }
+    })
+    assert.deepEqual(geom.blocked, [], `${tag} ring button blocked: ${JSON.stringify(geom.blocked)}`)
+    assert.equal(geom.hit381_48, 'fullscreen-btn', `${tag} negative control (381,48) should hit #fullscreen-btn`)
+
+    // Tap camp button -> arms confirm, never triggers fullscreen
+    const campBox = await page.locator('#ring [data-action="camp"]').boundingBox()
+    await page.touchscreen.tap(campBox.x + campBox.width / 2, campBox.y + campBox.height / 2)
+    await tick(1)
+    assert.equal(await page.evaluate(() => !!document.fullscreenElement), false, `${tag} camp tap opened fullscreen`)
+    assert.equal(await page.locator('#ring [data-action="camp"]').evaluate((el) => el.classList.contains('confirm')), true)
+
+    // Confirm build -> built camp ring also clear
+    await page.touchscreen.tap(campBox.x + campBox.width / 2, campBox.y + campBox.height / 2)
+    await tick(1)
+    await page.touchscreen.tap(field.x + p.x, field.y + p.y)
+    await tick(1)
+    const builtBlocked = await page.evaluate(() => {
+      const blocked = []
+      for (const b of document.querySelectorAll('#ring button')) {
+        const r = b.getBoundingClientRect()
+        for (const x of [r.left + 2, (r.left + r.right) / 2, r.right - 2]) {
+          for (const y of [r.top + 2, (r.top + r.bottom) / 2, r.bottom - 2]) {
+            const hit = document.elementFromPoint(x, y)
+            if (hit?.closest('button') !== b) blocked.push({ action: b.dataset.action || b.className, hit: hit?.id })
+          }
+        }
+      }
+      return blocked
+    })
+    assert.deepEqual(builtBlocked, [], `${tag} built camp ring blocked`)
+
+    // Negative control: real tap at (381, 48) hits #fullscreen-btn
+    if (await page.evaluate(() => document.fullscreenEnabled)) {
+      await page.touchscreen.tap(381, 48)
+      await page.waitForFunction(() => !!document.fullscreenElement, null, { polling: 40, timeout: 2000 })
+      await page.touchscreen.tap(381, 48)
+      await page.waitForFunction(() => !document.fullscreenElement, null, { polling: 40, timeout: 2000 })
+    }
+
+    report[`item2_${tag}`] = geom
+    assert.deepEqual(errors, [])
+    await context.close()
+  }
+}
+
+async function verifyItem3(browser, url, report) {
+  // 3a & 3b & 3c across 568x320 L24 B12, 320x568 T20 B16, 641x280 L47 B21
+  for (const [label, width, height, insets] of [
+    ['568x320_L24_B12', 568, 320, { left: 24, right: 24, bottom: 12 }],
+    ['320x568_T20_B16', 320, 568, { top: 20, bottom: 16 }],
+    ['641x280_L47_B21', 641, 280, { left: 47, right: 47, bottom: 21 }],
+  ]) {
+    const { context, page, errors } = await openContext(browser, url, width, height, insets, { mockSw: true })
+    const { tick, tap, field } = await enterStage(page, width, height, 'stage-01')
+    const view = viewport(field.width, field.height, 2, insets)
+
+    // Root/stage boundaries & contextmenu
+    const rootChecks = await page.evaluate(() => {
+      const html = getComputedStyle(document.documentElement)
+      const body = getComputedStyle(document.body)
+      const main = getComputedStyle(document.querySelector('main'))
+      const prevented = [document.documentElement, document.body, document.querySelector('main')].map((el) => {
+        const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+        el.dispatchEvent(ev)
+        return ev.defaultPrevented
+      })
+      return {
+        htmlOverflow: html.overflow,
+        bodyOverflow: body.overflow,
+        mainOverflow: main.overflow,
+        htmlTouchAction: html.touchAction,
+        bodyTouchAction: body.touchAction,
+        htmlUserSelect: html.userSelect || html.webkitUserSelect,
+        prevented,
+      }
+    })
+    assert.equal(rootChecks.htmlOverflow, 'hidden')
+    assert.equal(rootChecks.bodyOverflow, 'hidden')
+    assert.equal(rootChecks.mainOverflow, 'hidden')
+    assert.equal(rootChecks.htmlTouchAction, 'none')
+    assert.equal(rootChecks.bodyTouchAction, 'none')
+    assert.deepEqual(rootChecks.prevented, [true, true, true])
+
+    // Wheel scroll must not scroll document root
+    await page.mouse.move(width / 2, height / 2)
+    await page.mouse.wheel(0, 200)
+    assert.deepEqual(await page.evaluate(() => [window.scrollX, window.scrollY]), [0, 0])
+
+    // Isolated mock SW waiting update banner must NOT cover ford / pine in battle (skipped on file:// offline build)
+    let bannerBox = null
+    if (!file) {
+      await page.locator('#pwa-update-banner').waitFor({ state: 'visible', timeout: 3000 })
+      bannerBox = await page.locator('#pwa-update-banner').boundingBox()
+      const laterBox = await page.locator('#pwa-update-later').boundingBox()
+      const applyBox = await page.locator('#pwa-update-apply').boundingBox()
+      assert(laterBox.width >= 44 && laterBox.height >= 44, `${label} #pwa-update-later < 44`)
+      assert(applyBox.width >= 44 && applyBox.height >= 44, `${label} #pwa-update-apply < 44`)
+      assert(Math.abs(laterBox.height - applyBox.height) <= 1, `${label} banner buttons height mismatch`)
+
+      for (const siteId of ['ford', 'pine']) {
+        const site = stages['stage-01'].field.sites.find((s) => s.id === siteId)
+        const p = view.screen(site)
+        const hit = await page.evaluate(
+          ({ x, y }) => document.elementFromPoint(x, y)?.tagName,
+          { x: field.x + p.x, y: field.y + p.y },
+        )
+        assert.equal(hit, 'CANVAS', `${label} ${siteId} center occluded by ${hit}`)
+        await page.touchscreen.tap(field.x + p.x, field.y + p.y)
+        await tick(1)
+        assert.equal(await page.locator('#ring').isVisible(), true, `${label} ${siteId} failed to open ring with banner visible`)
+        await page.touchscreen.tap(field.x + 12, field.y + 80)
+        await tick(1)
+      }
+    }
+
+    // Audio panel: 3 sliders >= 44 CSS px, +/-20px hit & real tap without affecting adjacent sliders
+    // Tested while #pwa-update-banner is still visible to ensure #audio-panel z-index sits cleanly above it.
+    await tap('#audio-toggle')
+    await tick(1)
+    assert.equal(await page.locator('#audio-panel').isVisible(), true)
+    const sliderResults = []
+    for (const ch of ['master', 'music', 'sfx']) {
+      const locator = page.locator(`.audio-range[data-volume="${ch}"]`)
+      await locator.scrollIntoViewIfNeeded()
+      const info = await page.evaluate((channel) => {
+        const el = document.querySelector(`.audio-range[data-volume="${channel}"]`)
+        const r = el.getBoundingClientRect()
+        const cx = r.left + r.width * 0.35
+        const cy = r.top + r.height / 2
+        const hits = [-20, 0, 20].map((dy) => document.elementFromPoint(cx, cy + dy) === el)
+        const allVals = Object.fromEntries(
+          [...document.querySelectorAll('.audio-range')].map((x) => [x.dataset.volume, x.value]),
+        )
+        return { height: r.height, x: cx, y: cy, hits, allVals }
+      }, ch)
+      assert(info.height >= 44, `${label} ${ch} slider height ${info.height} < 44`)
+      assert.deepEqual(info.hits, [true, true, true], `${label} ${ch} +/-20px miss: ${info.hits}`)
+
+      const beforeAdj = { ...info.allVals }
+      await page.touchscreen.tap(info.x, info.y + 20)
+      await tick(1)
+      const afterPlus20 = await page.evaluate(() =>
+        Object.fromEntries([...document.querySelectorAll('.audio-range')].map((x) => [x.dataset.volume, x.value])),
+      )
+      assert.notEqual(afterPlus20[ch], beforeAdj[ch], `${label} ${ch} +20px tap did not change value`)
+      for (const other of ['master', 'music', 'sfx'].filter((o) => o !== ch)) {
+        assert.equal(afterPlus20[other], beforeAdj[other], `${label} ${ch} +20px tap affected ${other}`)
+      }
+      await page.touchscreen.tap(info.x + 28, info.y - 20)
+      await tick(1)
+      const afterMinus20 = await page.evaluate(() =>
+        Object.fromEntries([...document.querySelectorAll('.audio-range')].map((x) => [x.dataset.volume, x.value])),
+      )
+      assert.notEqual(afterMinus20[ch], afterPlus20[ch], `${label} ${ch} -20px tap did not change value`)
+      sliderResults.push({ ch, height: info.height, hits: info.hits })
+    }
+
+    // Inner scrollable containers still scroll on ultra-short 641x280
+    if (width === 641) {
+      const panelScroll = await page.evaluate(() => {
+        const panel = document.querySelector('#audio-panel')
+        panel.scrollTop = 40
+        return { scrollHeight: panel.scrollHeight, clientHeight: panel.clientHeight, scrollTop: panel.scrollTop }
+      })
+      assert(panelScroll.scrollHeight > panelScroll.clientHeight && panelScroll.scrollTop > 0, 'audio panel scroll broken')
+    }
+
+    await tap('#audio-toggle')
+
+    // Apply button works via mock SW without triggering real reload, then Later hides banner
+    if (!file) {
+      await tap('#pwa-update-apply')
+      await tick(1)
+      assert.equal(await page.evaluate(() => window.__swMock.skipWaitingCalls), 1)
+      await tap('#pwa-update-later')
+      await tick(1)
+      assert.equal(await page.locator('#pwa-update-banner').isVisible(), false)
+    }
+    report[`item3_${label}`] = { rootChecks, bannerBox, sliderResults }
+    assert.deepEqual(errors, [])
+    await context.close()
+  }
+
+  // Verify scrollable #hall-list and #fullscreen-tip .pwa-tip-card on 641x280
+  {
+    const insets = { left: 47, right: 47, bottom: 21 }
+    const { context, page, errors } = await openContext(browser, url, 641, 280, insets)
+    const tick = (n) => page.evaluate((n) => window.tick(n), n)
+    const tap = async (selector) => {
+      const b = await page.locator(selector).boundingBox()
+      await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2)
+    }
+    await tick(2)
+    await page.touchscreen.tap(320, 200)
+    await page.locator('#intro-splash').waitFor({ state: 'hidden', timeout: 3000 })
+    await tick(2)
+    await tap('#intro-skip')
+    await tap('#title-start')
+    await tap('#achievements-open')
+    await tick(1)
+    const hallScroll = await page.evaluate(() => {
+      const list = document.querySelector('#hall-list')
+      list.scrollTop = 40
+      return { sh: list.scrollHeight, ch: list.clientHeight, st: list.scrollTop }
+    })
+    assert(hallScroll.sh > hallScroll.ch && hallScroll.st > 0, '#hall-list failed to scroll')
+    await tap('#hall-close')
+
+    // Enter battle, force fallback fullscreen tip, verify tip card scroll
+    await tap('[data-stage="stage-01"]')
+    await tap('#deploy')
+    await tick(2)
+    await page.evaluate(() => {
+      for (const k of ['fullscreenEnabled', 'webkitFullscreenEnabled'])
+        Object.defineProperty(document, k, { value: false, configurable: true })
+    })
+    await tap('#fullscreen-btn')
+    await page.locator('#fullscreen-tip-close').waitFor({ state: 'visible', timeout: 2000 })
+    const tipScroll = await page.evaluate(() => {
+      const card = document.querySelector('#fullscreen-tip .pwa-tip-card')
+      card.scrollTop = 30
+      return { sh: card.scrollHeight, ch: card.clientHeight, st: card.scrollTop }
+    })
+    assert(tipScroll.sh > tipScroll.ch && tipScroll.st > 0, 'fullscreen tip card failed to scroll')
+    report.item3_scrollables_641x280 = { hallScroll, tipScroll }
+    assert.deepEqual(errors, [])
+    await context.close()
+  }
+}
+
+async function verifyItem4(browser, url, report) {
+  const ultraViews = [
+    [641, 280, { left: 47, right: 47, bottom: 21 }],
+    [640, 280, { left: 47, right: 47, bottom: 21 }],
+    [568, 280, { left: 24, right: 24, bottom: 12 }],
+    [641, 320, { left: 47, right: 47, bottom: 21 }],
+    [568, 320, { left: 24, right: 24, bottom: 12 }],
+  ]
+  for (const [width, height, insets] of ultraViews) {
+    const label = `${width}x${height}`
+    const { context, page, errors } = await openContext(browser, url, width, height, insets)
+    const { tick, tap } = await enterStage(page, width, height, 'stage-01')
+    await launchWave(page, tap, { label })
+    await tick(8)
+    await tap('#pause')
+
+    const modes = {}
+    for (const mode of ['touch', 'keys', 'gamepad']) {
+      if (mode === 'keys') {
+        await page.keyboard.press('Shift+Tab')
+        await page.keyboard.press('Tab')
+      } else if (mode === 'gamepad') {
+        await page.evaluate(() => window.press(14))
+        await page.evaluate(() => window.press(15))
+      }
+      const m = await page.evaluate(() => {
+        const dialog = document.querySelector('#battle-dialog')
+        const dr = dialog.getBoundingClientRect()
+        const hints = document.querySelector('#input-hints').getBoundingClientRect()
+        const btns = [...dialog.querySelectorAll('.dialog-actions button')]
+          .filter((el) => el.getClientRects().length)
+          .map((b) => {
+            const r = b.getBoundingClientRect()
+            return { id: b.id, x: r.x, y: r.y, w: r.width, h: r.height, bottom: r.bottom, midY: r.y + r.height / 2 }
+          })
+        const rows = new Map()
+        for (const b of btns) {
+          const k = Math.round(b.y)
+          rows.set(k, [...(rows.get(k) ?? []), b])
+        }
+        let maxRowDiff = 0
+        for (const list of rows.values()) {
+          if (list.length < 2) continue
+          for (const key of ['h', 'y', 'bottom', 'midY']) {
+            const vals = list.map((x) => x[key])
+            maxRowDiff = Math.max(maxRowDiff, Math.max(...vals) - Math.min(...vals))
+          }
+        }
+        return {
+          mode: document.querySelector('main').dataset.input,
+          focus: document.activeElement.id,
+          dialog: { y: dr.y, bottom: dr.bottom, h: dr.height },
+          hints: { y: hints.y, bottom: hints.bottom, h: hints.height },
+          scroll: [dialog.scrollWidth - dialog.clientWidth, dialog.scrollHeight - dialog.clientHeight],
+          minBtnH: Math.min(...btns.map((b) => b.h)),
+          maxRowDiff,
+        }
+      })
+      assert.equal(m.mode, mode)
+      assert.deepEqual(m.scroll, [0, 0], `${label} ${mode} dialog overflow`)
+      assert(m.dialog.y >= (insets.top ?? 0), `${label} ${mode} top clipped: ${m.dialog.y}`)
+      if (m.hints.h > 0) {
+        assert(m.hints.y >= m.dialog.bottom, `${label} ${mode} hints overlap`)
+        assert(m.hints.bottom <= height - (insets.bottom ?? 0), `${label} ${mode} hints bottom clipped`)
+      } else {
+        assert(m.dialog.bottom <= height - (insets.bottom ?? 0), `${label} ${mode} dialog bottom clipped`)
+      }
+      assert(m.minBtnH >= 44, `${label} ${mode} min button height ${m.minBtnH} < 44`)
+      assert(m.maxRowDiff <= 1, `${label} ${mode} row alignment diff ${m.maxRowDiff} > 1`)
+      modes[mode] = m
+    }
+    report[`item4_${label}`] = modes
+    assert.deepEqual(errors, [])
+    await context.close()
+  }
+}
+
+await mkdir(folder, { recursive: true })
+const browser = await chromium.launch({ headless: true, args: ['--mute-audio'] })
+const server = file ? null : await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
+const report = {}
+try {
+  const url = file ? pathToFileURL(file).href : server.resolvedUrls.local[0]
+  await verifyItem1(browser, url, report)
+  await verifyItem2(browser, url, report)
+  await verifyItem3(browser, url, report)
+  await verifyItem4(browser, url, report)
+  await writeFile(join(folder, 'report.json'), JSON.stringify(report, null, 2))
+  console.log('small-overlays verified:', Object.keys(report).length, 'suites')
+} finally {
+  await browser.close()
+  await server?.close()
+}

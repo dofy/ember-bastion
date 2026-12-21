@@ -31,8 +31,10 @@ import {
   point,
   scoutPanelLayout,
   siteAt,
+  updateBannerLayout,
   viewport,
   waveMarkerLayout,
+  type Rect,
   type ResolvedSafeInsets,
   type View,
   type WaveMarkerLayout,
@@ -185,10 +187,62 @@ function positionIncoming() {
   if (incoming.style.top !== top) incoming.style.top = top
   if (incoming.dataset.pill !== mark.pill) incoming.dataset.pill = mark.pill
   if (!scout.hidden) positionScout()
+  positionUpdateBanner()
 }
 const audio = createAudioEngine()
 const audioControl = mountAudioControl(audio, { container: main })
 const scenes = new Scenes()
+
+function positionUpdateBanner() {
+  const banner = pwa.updateBanner
+  if (banner.hidden) return
+  const textEl = banner.querySelector<HTMLElement>('.pwa-update-text')
+  const fullText = banner.dataset.fullText ?? textEl?.textContent ?? ''
+  if (!view || scenes.baseScreen !== 'battle') {
+    delete banner.dataset.layout
+    banner.style.left = ''
+    banner.style.top = ''
+    banner.style.maxWidth = ''
+    if (textEl && fullText) textEl.textContent = fullText
+    return
+  }
+  const extraObstacles: Rect[] = []
+  if (!scout.hidden) {
+    const r = scout.getBoundingClientRect()
+    if (r.width > 0 && r.height > 0) extraObstacles.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom })
+  }
+  const avoidance = markerAvoidance(view, game.field)
+  const opts = {
+    ...avoidance,
+    obstacles: [...(avoidance.obstacles ?? []), ...extraObstacles],
+    ...(lastIncomingLayout ? { incoming: lastIncomingLayout } : {}),
+  }
+  const apply = (p: ReturnType<typeof updateBannerLayout>) => {
+    if (banner.dataset.layout !== p.mode) banner.dataset.layout = p.mode
+    banner.style.left = p.left + 'px'
+    banner.style.top = p.top + 'px'
+    banner.style.maxWidth = p.width + 'px'
+    if (textEl) {
+      if (p.mode === 'compact-stack' || p.mode === 'compact-row') {
+        textEl.textContent = banner.dataset.mode === 'battle' ? '新版本就绪' : '发现新版本'
+      } else if (fullText) {
+        textEl.textContent = fullText
+      }
+    }
+  }
+  let placed = updateBannerLayout(view, game.field.sites, opts)
+  apply(placed)
+  const actualW = banner.offsetWidth
+  const actualH = banner.offsetHeight
+  if (actualW > placed.width + 0.5 || actualH > placed.height + 0.5) {
+    placed = updateBannerLayout(view, game.field.sites, {
+      ...opts,
+      size: { width: actualW, height: actualH, mode: placed.mode },
+    })
+    apply(placed)
+  }
+  if (menu.active >= 0) menu.position(view, game)
+}
 // The fullscreen guide is a non-native modal. Isolate its keyboard focus, too.
 const behindTip: HTMLElement[] = []
 let tipReturnFocus: HTMLElement | null = null
@@ -199,6 +253,7 @@ const pwa = mountPwaControls({
   // A visit to the map can still return to a paused battle.
   isBattleActive: () => scenes.baseScreen === 'battle' && game.wave > 0 && !game.ended,
   onPlayUiSound: (sfx) => audio.play(sfx),
+  onBannerLayout: () => positionUpdateBanner(),
   onBeforeTipOpen: () => {
     closeScout()
     menu.close()
@@ -522,12 +577,14 @@ const sceneGate = createSceneGate({
     main.dataset.scene = scene
     canvas.tabIndex = scene === 'battle' ? 0 : -1
     pwa.notifyBattleStateChange()
+    positionUpdateBanner()
     input.sync()
   },
 })
 
 function resizeActiveScene() {
   resize()
+  positionUpdateBanner()
   if (introSplash.isVisible()) introSplash.resize()
   if (introCinematic.isActive()) introCinematic.resize()
   if (titleScreen.isVisible()) titleScreen.resize()

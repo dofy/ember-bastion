@@ -10,6 +10,7 @@ export type PwaUiOptions = {
   onPlayUiSound?: (sfx: SfxId) => void
   onBeforeTipOpen?: () => void
   onTipClose?: () => void
+  onBannerLayout?: (banner: HTMLDivElement, state: SwUpdateState) => void
   swUrl?: string
   baseUrl?: string
 }
@@ -218,13 +219,14 @@ export function mountPwaControls(options: PwaUiOptions): PwaUiHandle {
     updateBanner.hidden = !state.visible
     if (!state.visible) return
     updateBanner.dataset.mode = state.inBattle ? 'battle' : 'idle'
-    if (state.inBattle) {
-      updateText.textContent = '新版本已就绪（当前对局不受影响）'
-    } else if (state.postBattleReminder) {
-      updateText.textContent = '新版本已就绪，可立即刷新体验'
-    } else {
-      updateText.textContent = '发现新版本'
-    }
+    const fullText = state.inBattle
+      ? '新版本已就绪（当前对局不受影响）'
+      : state.postBattleReminder
+        ? '新版本已就绪，可立即刷新体验'
+        : '发现新版本'
+    updateBanner.dataset.fullText = fullText
+    updateText.textContent = fullText
+    options.onBannerLayout?.(updateBanner, state)
   }
 
   const sw = registerServiceWorker({

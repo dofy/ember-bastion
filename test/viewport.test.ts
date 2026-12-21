@@ -12,13 +12,16 @@ import {
   defaultHudObstacles,
   distance,
   point,
+  ringMenuLayout,
   scoutPanelLayout,
   sites,
   spawn,
+  updateBannerLayout,
   viewport,
   waveMarker,
   waveMarkerLayout,
   type Rect,
+  type RingButtonSlot,
   type SafeInsets,
 } from '../src/world.ts'
 import { stages } from '../src/campaign/rules.ts'
@@ -220,6 +223,21 @@ test('CSS stage is full-bleed inset:0 with dual single-side probes, unified --sa
   ok(splashContent.includes('var(--safe-right)'), '.splash-content must apply --safe-right padding')
   ok(audioCss.includes('var(--safe-left)'), 'audio panel must use unified --safe-left')
   ok(pwaCss.includes('var(--vv-top, 0px) + var(--safe-top) + 16px'), 'fullscreen-tip must pad by --vv-* + --safe-*')
+
+  // Root & stage overflow/scroll/touch-callout boundaries while preserving scrollable modals
+  const htmlBodyBlock = styleCss.match(/html,\s*body\s*\{[^}]*\}/)?.[0] ?? ''
+  ok(htmlBodyBlock.includes('overflow: hidden;'), 'html,body must enforce overflow: hidden')
+  ok(htmlBodyBlock.includes('overscroll-behavior: none;'), 'html,body must enforce overscroll-behavior: none')
+  ok(htmlBodyBlock.includes('touch-action: none;'), 'html,body must enforce touch-action: none')
+  ok(htmlBodyBlock.includes('user-select: none;'), 'html,body must enforce user-select: none')
+  ok(htmlBodyBlock.includes('-webkit-touch-callout: none;'), 'html,body must enforce -webkit-touch-callout: none')
+  ok(mainBlock.includes('overflow: hidden;'), 'main must enforce overflow: hidden')
+  ok(audioCss.includes('touch-action: pan-y;'), '#audio-panel must keep touch-action: pan-y for scrolling')
+  ok(pwaCss.includes('touch-action: pan-y;'), '#fullscreen-tip card must keep touch-action: pan-y for scrolling')
+  ok(briefingCss.includes('touch-action: pan-y;'), '#battle-dialog must keep touch-action: pan-y for scrolling')
+  ok(/\.audio-range\s*\{[^}]*height:\s*44px;/s.test(audioCss), '.audio-range must be >= 44px tall')
+  const pointerTs = await readFile('src/input/pointer.ts', 'utf8')
+  ok(pointerTs.includes('root.ownerDocument ?? root'), 'contextmenu prevention must cover root document')
 })
 
 test('visualViewport sync tracks Safari toolbar, sets compact flags, and resizes viewport without rebuilding Battle', () => {
@@ -338,6 +356,7 @@ test('visualViewport sync tracks Safari toolbar, sets compact flags, and resizes
   vvTarget.dispatch('scroll')
   equal(resizes, 2)
   equal(props.get('--vv-bottom-gap'), '104px')
+  equal(attrs.get('data-vv-ultra-short'), 'true')
   equal(attrs.get('data-vv-short'), 'true')
   equal(attrs.get('data-vv-compact-h'), 'true')
 
@@ -963,5 +982,129 @@ test('#15+#19 integration: asymmetric safe areas and side swaps align entrance(v
     game.update(step)
     equal(game.awaitingFirstEnemy, false, `${c.name}: should activate on first combat tick after marchTicks`)
     ok(game.enemies[0]!.pos.x >= entryX - 1e-6, `${c.name}: first active enemy crossed x=74`)
+  }
+})
+
+test('ringMenuLayout keeps all action buttons and price tags inside safe area and clear of HUD obstacles across all 6 stages and tight viewports', () => {
+  const configs: readonly { name: string; w: number; h: number; dpr: number; insets?: SafeInsets }[] = [
+    { name: '568x320-L47-B34', w: 568, h: 320, dpr: 2, insets: { left: 47, right: 47, bottom: 34 } },
+    { name: '568x320-L47-B21', w: 568, h: 320, dpr: 2, insets: { left: 47, right: 47, bottom: 21 } },
+    { name: '568x320-L24-B12', w: 568, h: 320, dpr: 2, insets: { left: 24, right: 24, bottom: 12 } },
+    { name: '320x568-T20-B16', w: 320, h: 568, dpr: 2, insets: { top: 20, bottom: 16 } },
+    { name: '641x280-L47-B21', w: 641, h: 280, dpr: 2, insets: { left: 47, right: 47, bottom: 21 } },
+    { name: '844x390-L47-B21', w: 844, h: 390, dpr: 2, insets: { left: 47, right: 47, bottom: 21 } },
+    { name: '390x844-T47-B34', w: 390, h: 844, dpr: 2, insets: { top: 47, bottom: 34 } },
+    { name: '1280x720', w: 1280, h: 720, dpr: 1 },
+  ]
+  const slotSets: readonly { label: string; slots: (compact: boolean) => RingButtonSlot[] }[] = [
+    {
+      label: 'empty',
+      slots: () => [
+        { leftPct: 11.5, topPct: 11.5, hasPriceTag: true },
+        { leftPct: 88.5, topPct: 11.5, hasPriceTag: true },
+        { leftPct: 11.5, topPct: 88.5, hasPriceTag: true },
+        { leftPct: 88.5, topPct: 88.5, hasPriceTag: true },
+      ],
+    },
+    {
+      label: 'lv1-camp',
+      slots: (compact) => [
+        { leftPct: 50, topPct: -3, hasPriceTag: true },
+        { leftPct: compact ? -3 : 50, topPct: compact ? 67 : 103, hasPriceTag: true },
+        { leftPct: 103, topPct: compact ? 67 : 50, hasPriceTag: true },
+      ],
+    },
+    {
+      label: 'lv3-camp',
+      slots: (compact) => [
+        { leftPct: 11.5, topPct: 11.5, hasPriceTag: true },
+        { leftPct: 88.5, topPct: 11.5, hasPriceTag: true },
+        { leftPct: compact ? -3 : 50, topPct: compact ? 67 : 103, hasPriceTag: true },
+        { leftPct: 103, topPct: 67, hasPriceTag: true },
+      ],
+    },
+  ]
+
+  for (const c of configs) {
+    const view = viewport(c.w, c.h, c.dpr, c.insets)
+    const { header, utility } = defaultHudObstacles(view)
+    for (const [stageId, stage] of Object.entries(stages)) {
+      for (const site of stage.field.sites) {
+        const center = view.screen(site)
+        const compact = view.safe.height < 430 || center.y > view.safe.bottom - 160
+        for (const set of slotSets) {
+          const layout = ringMenuLayout(view, center, {
+            compact,
+            slots: set.slots(compact),
+            obstacles: [header, utility],
+          })
+          for (const rect of layout.buttonRects) {
+            ok(
+              rect.left >= view.safe.left - 0.1 &&
+                rect.right <= view.safe.right + 0.1 &&
+                rect.top >= view.safe.top - 0.1 &&
+                rect.bottom <= view.safe.bottom + 0.1,
+              `${c.name} ${stageId} ${site.id} ${set.label}: ring button outside safe area`,
+            )
+            equal(
+              rectsOverlap(rect, header),
+              false,
+              `${c.name} ${stageId} ${site.id} ${set.label}: ring overlaps header`,
+            )
+            equal(
+              rectsOverlap(rect, utility),
+              false,
+              `${c.name} ${stageId} ${site.id} ${set.label}: ring overlaps utility buttons`,
+            )
+          }
+        }
+      }
+    }
+  }
+})
+
+test('updateBannerLayout keeps waiting banner clear of all tower pads, hero, landmarks, and HUD across all 6 stages and compact viewports', () => {
+  const configs: readonly { name: string; w: number; h: number; dpr: number; insets?: SafeInsets }[] = [
+    { name: '568x320-L24-B12', w: 568, h: 320, dpr: 2, insets: { left: 24, right: 24, bottom: 12 } },
+    { name: '568x320-L47-B34', w: 568, h: 320, dpr: 2, insets: { left: 47, right: 47, bottom: 34 } },
+    { name: '641x280-L47-B21', w: 641, h: 280, dpr: 2, insets: { left: 47, right: 47, bottom: 21 } },
+    { name: '320x568-T20-B16', w: 320, h: 568, dpr: 2, insets: { top: 20, bottom: 16 } },
+    { name: '844x390-L47-B21', w: 844, h: 390, dpr: 2, insets: { left: 47, right: 47, bottom: 21 } },
+    { name: '1280x720', w: 1280, h: 720, dpr: 1 },
+  ]
+
+  for (const c of configs) {
+    const view = viewport(c.w, c.h, c.dpr, c.insets)
+    const { header, utility, powers } = defaultHudObstacles(view)
+    for (const [stageId, stage] of Object.entries(stages)) {
+      const avoid = markerAvoidance(view, stage.field)
+      const incoming = waveMarkerLayout(view, stage.field.sites, avoid)
+      const banner = updateBannerLayout(view, stage.field.sites, { ...avoid, incoming })
+      ok(
+        banner.bounds.left >= view.safe.left - 0.1 &&
+          banner.bounds.right <= view.safe.right + 0.1 &&
+          banner.bounds.top >= view.safe.top - 0.1 &&
+          banner.bounds.bottom <= view.safe.bottom + 0.1,
+        `${c.name} ${stageId}: banner outside safe area`,
+      )
+      for (const [name, obs] of [
+        ['header', header],
+        ['utility', utility],
+        ['powers', powers],
+        ['incoming-badge', incoming.badge],
+        ['incoming-pill', incoming.pillBox],
+      ] as const) {
+        equal(rectsOverlap(banner.bounds, obs), false, `${c.name} ${stageId}: banner overlaps ${name}`)
+      }
+      for (const site of stage.field.sites) {
+        const p = view.screen(site)
+        const pad44: Rect = { left: p.x - 22, top: p.y - 22, right: p.x + 22, bottom: p.y + 22 }
+        equal(
+          rectsOverlap(banner.bounds, pad44),
+          false,
+          `${c.name} ${stageId} ${site.id}: banner overlaps 44x44 pad`,
+        )
+      }
+    }
   }
 })

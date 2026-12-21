@@ -333,6 +333,28 @@
   font-size: 12px;
   line-height: 1.25;
 }
+@media (max-height: 305px) {
+  #battle-dialog {
+    padding: 7px 14px;
+  }
+  #battle-dialog .dialog-actions {
+    gap: 6px;
+  }
+  #battle-dialog[open] .dialog-body .dialog-actions > button {
+    min-height: 44px;
+    padding: 4px 9px;
+  }
+}
+:root[data-vv-ultra-short='true'] #battle-dialog {
+  padding: 7px 14px;
+}
+:root[data-vv-ultra-short='true'] #battle-dialog .dialog-actions {
+  gap: 6px;
+}
+:root[data-vv-ultra-short='true'] #battle-dialog[open] .dialog-body .dialog-actions > button {
+  min-height: 44px;
+  padding: 4px 9px;
+}
 #whisper {
   pointer-events: none;
   background: #f7ecd4;

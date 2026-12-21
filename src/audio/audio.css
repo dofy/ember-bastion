@@ -2,7 +2,7 @@
   position: absolute;
   top: var(--top, 14px);
   right: calc(var(--right, 17px) + 52px);
-  z-index: 20;
+  z-index: 26;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -63,6 +63,7 @@
   max-height: calc(var(--vv-height, 100dvh) - var(--safe-top) - var(--pad-top, 14px) - var(--safe-bottom) - 60px);
   overflow-y: auto;
   overscroll-behavior: contain;
+  touch-action: pan-y;
   padding: 12px 14px 14px;
   color: #ffefcf;
   text-shadow: 0 2px 1px #160d0a;
@@ -74,7 +75,7 @@
     0 0 0 3px #1e1714,
     0 10px 22px #0b1012aa;
   pointer-events: auto;
-  z-index: 21;
+  z-index: 26;
 }
 
 #audio-panel[hidden] {
@@ -188,7 +189,7 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 0;
 }
 
 .audio-slider-meta {
@@ -227,7 +228,8 @@
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 28px;
+  height: 44px;
+  min-height: 44px;
   margin: 0;
   background: transparent;
   cursor: pointer;
@@ -321,23 +323,23 @@
     padding: 8px 11px 10px;
   }
   .audio-panel-head {
-    margin-bottom: 6px;
-    padding-bottom: 5px;
+    margin-bottom: 4px;
+    padding-bottom: 4px;
   }
   .audio-rows {
-    gap: 6px;
+    gap: 2px;
   }
 }
 
 :root[data-vv-short='true'] #audio-panel {
-  top: calc(100% + 4px);
-  max-height: calc(var(--vv-height, 100dvh) - var(--safe-top) - var(--pad-top, 9px) - var(--safe-bottom) - 56px);
-  padding: 6px 10px 8px;
+  top: calc(100% + 2px);
+  max-height: calc(var(--vv-height, 100dvh) - var(--safe-top) - var(--pad-top, 9px) - var(--safe-bottom) - 52px);
+  padding: 4px 10px 6px;
 }
 :root[data-vv-short='true'] .audio-panel-head {
-  margin-bottom: 4px;
-  padding-bottom: 4px;
+  margin-bottom: 2px;
+  padding-bottom: 3px;
 }
 :root[data-vv-short='true'] .audio-rows {
-  gap: 4px;
+  gap: 2px;
 }

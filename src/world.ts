@@ -767,6 +767,377 @@ export function scoutPanelLayout(
   )
 }
 
+export type BannerLayoutMode = 'row' | 'compact-row' | 'compact-stack'
+
+export type UpdateBannerOptions = WaveMarkerOptions & {
+  incoming?: WaveMarkerLayout
+  size?: { width: number; height: number; mode?: BannerLayoutMode }
+}
+
+export type UpdateBannerLayout = {
+  left: number
+  top: number
+  width: number
+  height: number
+  mode: BannerLayoutMode
+  bounds: Rect
+}
+
+/**
+ * Single-source deterministic placement for #pwa-update-banner during active battle.
+ * Keeps the banner inside view.safe and clear of every tower pad 44x44 hitbox,
+ * Kaelen hero, landmarks, #incoming, #powers, #scout, and top-bar chrome.
+ */
+export function updateBannerLayout(
+  view: View,
+  pads: readonly Site[] = sites,
+  options?: UpdateBannerOptions,
+): UpdateBannerLayout {
+  const { header, utility, powers } = defaultHudObstacles(view)
+  const mark = options?.incoming ?? waveMarkerLayout(view, pads, options)
+  const compactEdge = view.width <= 850 || view.height <= 480
+  const padTop = compactEdge ? 9 : 14
+
+  const forbidden: Rect[] = [header, utility, powers, mark.badge, mark.pillBox]
+  for (const pad of pads) {
+    const p = view.screen(pad)
+    forbidden.push({ left: p.x - 22.5, top: p.y - 22.5, right: p.x + 22.5, bottom: p.y + 22.5 })
+  }
+  for (const w of options?.avoidWorld ?? []) {
+    const p = view.screen(w)
+    forbidden.push({ left: p.x - 22.5, top: p.y - 22.5, right: p.x + 22.5, bottom: p.y + 22.5 })
+  }
+  for (const s of options?.avoidScreen ?? []) {
+    forbidden.push({ left: s.x - 22.5, top: s.y - 22.5, right: s.x + 22.5, bottom: s.y + 22.5 })
+  }
+  for (const obs of options?.obstacles ?? []) {
+    if (obs.right > obs.left && obs.bottom > obs.top) forbidden.push(obs)
+  }
+
+  const maxAvailW = Math.max(136, view.safe.width - 4)
+  const variants: { mode: BannerLayoutMode; width: number; height: number }[] = options?.size
+    ? [
+        {
+          mode: options.size.mode ?? (options.size.height > 62 ? 'compact-stack' : 'compact-row'),
+          width: Math.min(maxAvailW, Math.ceil(options.size.width)),
+          height: Math.ceil(options.size.height),
+        },
+      ]
+    : [
+        { mode: 'row', width: Math.min(maxAvailW, 330), height: 52 },
+        { mode: 'compact-row', width: Math.min(maxAvailW, 214), height: 50 },
+        { mode: 'compact-stack', width: Math.min(maxAvailW, 174), height: 74 },
+        { mode: 'compact-stack', width: Math.min(maxAvailW, 146), height: 74 },
+        { mode: 'compact-stack', width: Math.min(maxAvailW, 120), height: 72 },
+      ]
+
+  const minX = view.safe.left + 2
+  const maxRight = view.safe.right - 2
+  const maxBottom = view.safe.bottom - 2
+  const safeMidX = (view.safe.left + view.safe.right) / 2
+  const prefBelowY = header.bottom + 4
+
+  const tryPlace = (
+    left: number,
+    top: number,
+    v: { mode: BannerLayoutMode; width: number; height: number },
+  ): UpdateBannerLayout | null => {
+    const right = left + v.width
+    const bottom = top + v.height
+    if (
+      left < view.safe.left ||
+      top < view.safe.top ||
+      right > view.safe.right ||
+      bottom > view.safe.bottom
+    ) {
+      return null
+    }
+    const bounds: Rect = { left, top, right, bottom }
+    for (const f of forbidden) {
+      if (rectsOverlap(bounds, f)) return null
+    }
+    return { left, top, width: v.width, height: v.height, mode: v.mode, bounds }
+  }
+
+  const gapLeft = header.right + 8
+  const gapRight = utility.left - 8
+  if (gapRight > gapLeft) {
+    const gapMid = (gapLeft + gapRight) / 2
+    for (const v of variants) {
+      if (v.mode === 'compact-stack' && !options?.size) continue
+      if (v.width > gapRight - gapLeft) continue
+      const barCenterY = Math.max(view.safe.top, Math.round((header.top + header.bottom - v.height) / 2))
+      for (const y of [barCenterY, view.safe.top + padTop, view.safe.top]) {
+        const centered = Math.max(gapLeft, Math.min(gapRight - v.width, gapMid - v.width / 2))
+        const direct = tryPlace(centered, y, v)
+        if (direct) return direct
+        for (let dx = 4; dx <= gapRight - gapLeft; dx += 4) {
+          for (const x of [centered - dx, centered + dx]) {
+            if (x < gapLeft || x + v.width > gapRight) continue
+            const hit = tryPlace(x, y, v)
+            if (hit) return hit
+          }
+        }
+      }
+    }
+  }
+
+  for (const v of variants) {
+    const cx = Math.max(minX, Math.min(maxRight - v.width, safeMidX - v.width / 2))
+    const direct = tryPlace(cx, prefBelowY, v)
+    if (direct) return direct
+  }
+
+  for (const v of variants) {
+    let best: UpdateBannerLayout | null = null
+    let bestScore = Infinity
+    const maxL = maxRight - v.width
+    const maxT = maxBottom - v.height
+    if (maxL < view.safe.left || maxT < view.safe.top) continue
+    for (const stepPx of [6, 2]) {
+      for (let y = view.safe.top; y <= view.safe.bottom - v.height + 0.5; y += stepPx) {
+        const cy = Math.min(y, view.safe.bottom - v.height)
+        for (let x = view.safe.left; x <= view.safe.right - v.width + 0.5; x += stepPx) {
+          const cx = Math.min(x, view.safe.right - v.width)
+          const hit = tryPlace(cx, cy, v)
+          if (!hit) continue
+          const centerX = cx + v.width / 2
+          const score = Math.abs(centerX - safeMidX) * 0.6 + Math.abs(cy - prefBelowY)
+          if (score < bestScore) {
+            bestScore = score
+            best = hit
+          }
+        }
+      }
+      if (best) return best
+    }
+  }
+
+  const fallbackVariant = variants.at(-1)!
+  let bestFallback: UpdateBannerLayout | null = null
+  let minOverlap = Infinity
+  const maxL = Math.max(view.safe.left, view.safe.right - fallbackVariant.width)
+  const maxT = Math.max(view.safe.top, view.safe.bottom - fallbackVariant.height)
+  for (let y = view.safe.top; y <= maxT + 0.5; y += 6) {
+    const cy = Math.min(y, maxT)
+    for (let x = view.safe.left; x <= maxL + 0.5; x += 6) {
+      const cx = Math.min(x, maxL)
+      const bounds: Rect = {
+        left: cx,
+        top: cy,
+        right: cx + fallbackVariant.width,
+        bottom: cy + fallbackVariant.height,
+      }
+      let area = 0
+      for (const f of forbidden) area += overlapArea(bounds, f)
+      if (area < minOverlap) {
+        minOverlap = area
+        bestFallback = {
+          left: cx,
+          top: cy,
+          width: fallbackVariant.width,
+          height: fallbackVariant.height,
+          mode: fallbackVariant.mode,
+          bounds,
+        }
+      }
+    }
+  }
+  return (
+    bestFallback ?? {
+      left: view.safe.left,
+      top: view.safe.top,
+      width: fallbackVariant.width,
+      height: fallbackVariant.height,
+      mode: fallbackVariant.mode,
+      bounds: {
+        left: view.safe.left,
+        top: view.safe.top,
+        right: view.safe.left + fallbackVariant.width,
+        bottom: view.safe.top + fallbackVariant.height,
+      },
+    }
+  )
+}
+
+export type RingButtonSlot = {
+  leftPct: number
+  topPct: number
+  hasPriceTag?: boolean
+}
+
+export type RingMenuLayoutOptions = {
+  compact?: boolean
+  desktopSize?: boolean
+  slots?: readonly RingButtonSlot[]
+  obstacles?: readonly Rect[]
+}
+
+export type RingMenuLayout = {
+  x: number
+  y: number
+  compact: boolean
+  buttonRects: Rect[]
+}
+
+/**
+ * Deterministic placement for #ring (136x136) so its outer action buttons
+ * (including ::before touch expansion and <small> price tags) stay within view.safe
+ * and never overlap fixed HUD buttons.
+ */
+export function ringMenuLayout(
+  view: View,
+  center: Point,
+  options?: RingMenuLayoutOptions,
+): RingMenuLayout {
+  const { safe } = view
+  const compact = options?.compact ?? (safe.height < 430 || center.y > safe.bottom - 160)
+  const desktopSize = options?.desktopSize ?? !(view.width <= 850 || view.height <= 480)
+  const btnSize = desktopSize ? 51 : 48
+  // Include 2px ::before hit expansion + 1px safety margin against 9-point subpixel hit checks.
+  const hitHalf = btnSize / 2 + 3
+  const ringPx = 136
+  const slots: readonly RingButtonSlot[] = options?.slots?.length
+    ? options.slots
+    : [
+        { leftPct: 11.5, topPct: 11.5, hasPriceTag: true },
+        { leftPct: 88.5, topPct: 11.5, hasPriceTag: true },
+        { leftPct: 11.5, topPct: 88.5, hasPriceTag: true },
+        { leftPct: 88.5, topPct: 88.5, hasPriceTag: true },
+      ]
+
+  const relBoxes: Rect[] = [{ left: -24, top: -24, right: 24, bottom: 24 }]
+  for (const s of slots) {
+    const dx = ((s.leftPct - 50) / 100) * ringPx
+    const dy = ((s.topPct - 50) / 100) * ringPx
+    const bottomReach = s.hasPriceTag ? Math.max(hitHalf, btnSize / 2 + 12) : hitHalf
+    relBoxes.push({
+      left: dx - hitHalf,
+      top: dy - hitHalf,
+      right: dx + hitHalf,
+      bottom: dy + bottomReach,
+    })
+  }
+
+  const relMinX = Math.min(...relBoxes.map((b) => b.left))
+  const relMaxX = Math.max(...relBoxes.map((b) => b.right))
+  const relMinY = Math.min(...relBoxes.map((b) => b.top))
+  const relMaxY = Math.max(...relBoxes.map((b) => b.bottom))
+
+  const minRx = safe.left + 2 - relMinX
+  const maxRx = safe.right - 2 - relMaxX
+  const minRy = safe.top + 2 - relMinY
+  const maxRy = safe.bottom - 2 - relMaxY
+
+  const obstacles: Rect[] = options?.obstacles
+    ? [...options.obstacles]
+    : (() => {
+        const { header, utility } = defaultHudObstacles(view)
+        const compactEdge = view.width <= 850 || view.height <= 480
+        const padBottom = compactEdge ? 10 : 16
+        const safeMidX = (safe.left + safe.right) / 2
+        const outHalfW = Math.min(180, (safe.width - 20) / 2)
+        const outputBox: Rect = {
+          left: safeMidX - outHalfW,
+          top: safe.bottom - padBottom - 36,
+          right: safeMidX + outHalfW,
+          bottom: safe.bottom,
+        }
+        return [header, utility, outputBox]
+      })()
+
+  const boxesAt = (rx: number, ry: number): Rect[] =>
+    relBoxes.map((b) => ({
+      left: rx + b.left,
+      top: ry + b.top,
+      right: rx + b.right,
+      bottom: ry + b.bottom,
+    }))
+
+  const isValid = (rx: number, ry: number): boolean => {
+    if (rx < minRx - 0.1 || rx > maxRx + 0.1 || ry < minRy - 0.1 || ry > maxRy + 0.1) return false
+    for (const box of boxesAt(rx, ry)) {
+      for (const obs of obstacles) {
+        if (rectsOverlap(box, obs)) return false
+      }
+    }
+    return true
+  }
+
+  const clamp = (n: number, low: number, high: number) =>
+    low <= high ? Math.max(low, Math.min(high, n)) : (low + high) / 2
+
+  const prefX = clamp(center.x, Math.max(minRx, safe.left + 106), Math.min(maxRx, safe.right - 106))
+  const prefY = clamp(
+    center.y,
+    Math.max(minRy, safe.top + Math.min(146, safe.height * 0.42)),
+    Math.min(maxRy, safe.bottom - (compact ? 132 : 166)),
+  )
+
+  if (isValid(prefX, prefY)) {
+    return { x: prefX, y: prefY, compact, buttonRects: boxesAt(prefX, prefY) }
+  }
+
+  let bestX = prefX
+  let bestY = prefY
+  let bestDist = Infinity
+
+  if (minRx <= maxRx && minRy <= maxRy) {
+    for (let y = minRy; y <= maxRy + 0.5; y += 4) {
+      const cy = Math.min(y, maxRy)
+      for (let x = minRx; x <= maxRx + 0.5; x += 4) {
+        const cx = Math.min(x, maxRx)
+        if (!isValid(cx, cy)) continue
+        const d = Math.hypot(cx - center.x, cy - center.y)
+        if (d < bestDist) {
+          bestDist = d
+          bestX = cx
+          bestY = cy
+        }
+      }
+    }
+    if (Number.isFinite(bestDist)) {
+      for (let y = Math.max(minRy, bestY - 4); y <= Math.min(maxRy, bestY + 4); y += 1) {
+        for (let x = Math.max(minRx, bestX - 4); x <= Math.min(maxRx, bestX + 4); x += 1) {
+          if (!isValid(x, y)) continue
+          const d = Math.hypot(x - center.x, y - center.y)
+          if (d < bestDist) {
+            bestDist = d
+            bestX = x
+            bestY = y
+          }
+        }
+      }
+      return { x: bestX, y: bestY, compact, buttonRects: boxesAt(bestX, bestY) }
+    }
+  }
+
+  let minArea = Infinity
+  let fallbackDist = Infinity
+  const loX = Math.min(minRx, maxRx)
+  const hiX = Math.max(minRx, maxRx)
+  const loY = Math.min(minRy, maxRy)
+  const hiY = Math.max(minRy, maxRy)
+  for (let y = loY; y <= hiY + 0.5; y += 4) {
+    const cy = Math.min(y, hiY)
+    for (let x = loX; x <= hiX + 0.5; x += 4) {
+      const cx = Math.min(x, hiX)
+      let area = 0
+      for (const box of boxesAt(cx, cy)) {
+        for (const obs of obstacles) area += overlapArea(box, obs)
+      }
+      const d = Math.hypot(cx - center.x, cy - center.y)
+      if (area < minArea - 0.5 || (Math.abs(area - minArea) <= 0.5 && d < fallbackDist)) {
+        minArea = area
+        fallbackDist = d
+        bestX = cx
+        bestY = cy
+      }
+    }
+  }
+  return { x: bestX, y: bestY, compact, buttonRects: boxesAt(bestX, bestY) }
+}
+
 export function siteAt(view: View, p: Point, pads: readonly Site[] = sites) {
   // Square hit areas keep all four corners reachable after scaling.
   let nearest = Math.max(39 * view.scale, 23)
