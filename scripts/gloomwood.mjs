@@ -10,6 +10,7 @@ import { towerKinds } from '../src/battle/roster.ts'
 import { purchases } from '../test/gloomwood-plans.ts'
 import { viewport } from '../src/world.ts'
 import { launchWave } from './wave-helpers.mjs'
+import { openCampaign, reloadCampaign } from './campaign-fixture.mjs'
 
 const saveKey = 'ember-bastion:campaign:v2'
 const fileArg = process.argv[2]
@@ -96,7 +97,7 @@ async function checkRowAlignment(page, selector, label, maxErr = 1) {
   }
 }
 
-async function openContext(w, h, dpr, insets = {}, seedSave = null) {
+async function openContext(w, h, dpr, insets, seedSave) {
   const context = await browser.newContext({
     viewport: { width: w, height: h },
     deviceScaleFactor: dpr,
@@ -107,28 +108,13 @@ async function openContext(w, h, dpr, insets = {}, seedSave = null) {
     serviceWorkers: 'block',
   })
   await context.addInitScript(installRafClock)
-  await context.addInitScript((s) => {
-    try {
-      if (!sessionStorage.getItem('seeded')) {
-        localStorage.setItem('ember-bastion:intro-seen:v1', '1')
-        if (s) localStorage.setItem('ember-bastion:campaign:v2', JSON.stringify(s))
-        sessionStorage.setItem('seeded', '1')
-      }
-      window.writes = 0
-      const set = Storage.prototype.setItem
-      Storage.prototype.setItem = function (k, v) {
-        if (k.startsWith('ember-bastion:campaign:')) window.writes++
-        set.call(this, k, v)
-      }
-    } catch {}
-  }, seedSave)
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', (e) => errors.push(String(e)))
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(m.text())
   })
-  await page.goto(baseUrl, { waitUntil: 'domcontentloaded' })
+  await openCampaign(page, baseUrl, saveKey, { raw: JSON.stringify(seedSave) }, { waitUntil: 'domcontentloaded' })
   assert.equal(await page.evaluate(() => navigator.onLine), !fileArg)
   if (insets.top || insets.right || insets.bottom || insets.left) {
     await page.evaluate((ins) => {
@@ -352,11 +338,10 @@ async function runFullCampaign(w, h, dpr) {
   assert(beforeReload.unlocked['ach.prog.upgrades_25'])
 
   // Read-only reload verification
-  await page.reload({ waitUntil: 'domcontentloaded' })
-  await frames(4)
+  await reloadCampaign(page, saveKey, frames, { waitUntil: 'domcontentloaded' })
   const afterReload = await readSave(page)
   assert.deepEqual(afterReload, beforeReload)
-  assert.equal(await page.evaluate(() => window.writes), 0)
+  assert.equal(await page.evaluate(() => navigator.onLine), !fileArg)
   assert.equal(
     Object.values(afterReload.campaignStars).reduce((a, b) => a + b, 0),
     27,

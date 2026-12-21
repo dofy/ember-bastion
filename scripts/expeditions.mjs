@@ -15,6 +15,8 @@ import { fresh, mainEggIds, secretUnlocks } from '../src/save/schema.ts'
 import { viewport } from '../src/world.ts'
 import { purchases } from '../test/expedition-plans.ts'
 import { launchWave } from './wave-helpers.mjs'
+import { openCampaign, reloadCampaign } from './campaign-fixture.mjs'
+import pkg from '../package.json' with { type: 'json' }
 
 const file = process.argv[2]
 const fixtures = process.argv[3]
@@ -46,19 +48,7 @@ const prepared = () => {
   return save
 }
 
-function install({ raw, backup, key }) {
-  if (!sessionStorage.getItem('seeded')) {
-    sessionStorage.setItem('seeded', '1')
-    localStorage.setItem('ember-bastion:intro-seen:v1', '1')
-    localStorage.setItem(key, raw)
-    if (backup) localStorage.setItem(key + ':backup', backup)
-  }
-  window.writes = 0
-  const write = Storage.prototype.setItem
-  Storage.prototype.setItem = function (k, v) {
-    if (k.startsWith(key)) window.writes++
-    write.call(this, k, v)
-  }
+function install() {
   const queue = new Map()
   let id = 0, clock = 0
   window.requestAnimationFrame = (cb) => {
@@ -148,7 +138,7 @@ async function run(offline, size, seed, task, backup) {
       page.on('request', (r) => { if (/^https?:/.test(r.url())) errors++ })
     }
     const raw = typeof seed === 'string' ? seed : JSON.stringify(seed)
-    await page.addInitScript(install, { raw, backup, key: saveKey })
+    await page.addInitScript(install)
     const frames = (n = 2) => page.evaluate((count) => window.advance(count), n)
     const read = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key)), saveKey)
     const writes = () => page.evaluate(() => window.writes)
@@ -169,18 +159,17 @@ async function run(offline, size, seed, task, backup) {
     }
     const reload = async () => {
       const before = await read()
-      await page.reload()
-      await frames(4)
+      await reloadCampaign(page, saveKey, frames)
       assert.equal(await page.evaluate(() => navigator.onLine), !offline)
-      assert.equal(await writes(), 0)
       assert(JSON.stringify(before) === JSON.stringify(await read()))
       assert(!await visible('#achievement-toast'))
       totals.reloads++
     }
-    await page.goto(offline ? pathToFileURL(file).href : server.resolvedUrls.local[0])
+    const url = offline ? pathToFileURL(file).href : server.resolvedUrls.local[0]
+    await openCampaign(page, url, saveKey, { raw, backup })
     await frames(4)
     assert.equal(await page.evaluate(() => navigator.onLine), !offline)
-    assert((await text('#title-footer')).includes(`v0.5.0 · ${sha}`))
+    assert((await text('#title-footer')).includes(`v${pkg.version} · ${sha}`))
     const view = viewport(width, height, deviceScaleFactor, insets)
     await task({ page, cdp, label, view, read, writes, reload, pad, tap, touch, text, visible, check, frames })
     assert.equal(errors, 0, label)
