@@ -1078,20 +1078,28 @@ async function run(width, height, dpr, insets) {
       await touch('#fullscreen-tip-close')
       assert.equal(await page.locator('dialog').isVisible(), paused)
       if (paused) {
+        const activeAtlasControl = () =>
+          page.evaluate(() => document.activeElement?.dataset.stage || document.activeElement?.id)
         await frames(30)
         assert(frozen === (await still()))
         await touch('#map-open')
         await page.keyboard.press('ArrowLeft')
-        assert.equal(await page.evaluate(() => document.activeElement.dataset.stage), 'stage-01')
-        await page.keyboard.press('Tab')
-        assert.equal(await page.evaluate(() => document.activeElement.id), 'talents-open')
-        await page.keyboard.press('Tab')
-        assert.equal(await page.evaluate(() => document.activeElement.id), 'map-back')
+        assert.equal(await activeAtlasControl(), 'stage-01')
+        for (const expected of ['achievements-open', 'talents-open', 'map-back', 'stage-01']) {
+          await page.keyboard.press('Tab')
+          assert.equal(await activeAtlasControl(), expected)
+        }
+        for (const expected of ['map-back', 'talents-open', 'achievements-open', 'stage-01']) {
+          await page.keyboard.press('Shift+Tab')
+          assert.equal(await activeAtlasControl(), expected)
+        }
+        await page.keyboard.press('Shift+Tab')
+        assert.equal(await activeAtlasControl(), 'map-back')
         await page.keyboard.press('Alt+f')
         assert(await page.locator('#fullscreen-tip').isVisible())
         await frames(20)
         await touch('#fullscreen-tip-close')
-        assert.equal(await page.evaluate(() => document.activeElement.id), 'map-back')
+        assert.equal(await activeAtlasControl(), 'map-back')
         assert(frozen === (await still()))
         await touch('#map-back')
         await touch('#resume')
