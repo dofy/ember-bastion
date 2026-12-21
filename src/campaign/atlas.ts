@@ -58,9 +58,7 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     return button
   })
   let painted = ''
-<<<<<<< HEAD
   let lastInsetsKey = ''
-=======
   let holdClearance = false
   root?.addEventListener(
     'pointerdown',
@@ -116,7 +114,6 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     else talentsOpen.style.removeProperty('--talents-open-clear')
     reclamp(false)
   }
->>>>>>> 96daf1e (fix(talents): drop camp behavior text and clear short-landscape map hints)
   function readInsets() {
     const tl = document.getElementById('safe-probe-tl')
     const br = document.getElementById('safe-probe-br')
