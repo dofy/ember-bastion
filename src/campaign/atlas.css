@@ -309,6 +309,11 @@ html[data-standalone='true'] #battle-dialog:has(#atlas:not([hidden])) {
   background: linear-gradient(#284c45, #122624);
   border-color: #96d9be;
 }
+#atlas[data-chapter='3'] h2,
+#battle-dialog #atlas[data-chapter='3'] [data-stage] strong {
+  background: linear-gradient(#793f30, #32232c);
+  border-color: #ffad60;
+}
 
 @media (prefers-reduced-motion: no-preference) {
   #atlas [data-stage]:not(:disabled, .cleared) > svg {

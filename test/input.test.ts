@@ -755,7 +755,7 @@ test('multi-chapter top-bar [data-chapter-turn="-1"/"1"] navigates strictly prev
   }
 })
 
-test('gamepad LB/RB chapter turns step cleanly across 3 unlocked chapters and stop at Ch1/Ch3 boundaries', () => {
+test('gamepad LB/RB turns across four unlocked chapters and stops at both boundaries', () => {
   const prevDoc = globalThis.document
   const { fakeDoc } = createFakeDom()
   Object.defineProperty(globalThis, 'document', { value: fakeDoc, configurable: true })
@@ -793,11 +793,12 @@ test('gamepad LB/RB chapter turns step cleanly across 3 unlocked chapters and st
       ['stage-01', 'stage-02', 'stage-03'],
       ['stage-04', 'stage-05', 'stage-06'],
       ['stage-07', 'stage-08', 'stage-09'],
+      ['stage-10', 'stage-11', 'stage-12'],
     ] as const
     let page = 0
     const sync = () => {
       prevBtn.hidden = page <= 0
-      nextBtn.hidden = page >= 2
+      nextBtn.hidden = page >= 3
       stageBtns.forEach((btn, i) => btn.setAttribute('data-stage', chapterStages[page]![i]!))
       stageBtns[0]!.focus()
     }
@@ -806,7 +807,7 @@ test('gamepad LB/RB chapter turns step cleanly across 3 unlocked chapters and st
       sync()
     })
     nextBtn.addEventListener('click', () => {
-      if (page < 2) page++
+      if (page < 3) page++
       sync()
     })
     sync()
@@ -843,8 +844,14 @@ test('gamepad LB/RB chapter turns step cleanly across 3 unlocked chapters and st
     equal(page, 2)
     equal(fakeDoc.activeElement?.getAttribute('data-stage'), 'stage-07')
 
-    // Ch3 RB boundary no-op
+    equal(router.dispatch({ type: 'skill.cycle', delta: 1 }, 'gamepad'), true)
+    equal(page, 3)
+    equal(fakeDoc.activeElement?.getAttribute('data-stage'), 'stage-10')
+    // Ch4 RB boundary no-op
     equal(router.dispatch({ type: 'skill.cycle', delta: 1 }, 'gamepad'), false)
+    equal(page, 3)
+    equal(fakeDoc.activeElement?.getAttribute('data-stage'), 'stage-10')
+    equal(router.dispatch({ type: 'speed.toggle' }, 'gamepad'), true)
     equal(page, 2)
     equal(fakeDoc.activeElement?.getAttribute('data-stage'), 'stage-07')
 

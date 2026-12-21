@@ -32,6 +32,13 @@ const clues = {
   spider: ['egg.s08.tiny_spider', 4, '今天这份外卖太硬核了！'],
   mirror: ['egg.s09.mirror_basin', 5, '镜中所见，未必尽是既定命运。'],
   basket: ['egg.s09.elven_bread', 5, '三块入库，一块收租！'],
+  sign: ['egg.s10.walk_sign', 5, '新鞋试走，鞋底保熟！'],
+  fisher: ['egg.s10.lava_fish', 5, '今天又只能啃硬干粮了！'],
+  eagles: ['egg.s11.great_eagles', 3, '加急件，请趁热拆！'],
+  anvil: ['egg.s11.anvil_sparks', 6, '好钢得趁热敲！'],
+  fissure: ['egg.s12.fiery_farewell', 6, '王座歇业，花圃开张！'],
+  shutter: ['egg.s12.sore_eye', 8, '灰尘太多，风箱请假！'],
+  banner: ['egg.s12.horn_banner', 3, '今日并非落幕之时！'],
 } as const
 const fires = ['west', 'middle', 'east'] as const
 const chimes = ['m1', 'm2', 'm3', 'm4'] as const
@@ -106,6 +113,18 @@ export function landmarks(view: View, theme: Field['theme']) {
     return view.portrait
       ? [at('mirror', 250, 146), at('basket', 1114, 592)]
       : [at('mirror', 210, 148), at('basket', 1128, 560)]
+  if (theme === 'cinderrock')
+    return view.portrait
+      ? [at('sign', 1100, 134), at('fisher', 403, 660)]
+      : [at('sign', 1190, 289), at('fisher', 170, 493)]
+  if (theme === 'forgegate')
+    return view.portrait
+      ? [at('eagles', 1110, 611), at('anvil', 412, 641)]
+      : [at('eagles', 1035, view.scale < 0.45 ? 224 : 166), at('anvil', 151, 496)]
+  if (theme === 'throne')
+    return view.portrait
+      ? [at('fissure', 1149, 608), at('shutter', 1164, 313), at('banner', 1090, 157)]
+      : [at('fissure', 919, view.scale < 0.45 ? 220 : 167), at('shutter', 1088, 223), at('banner', 1198, 353)]
   const barn = millFoot(view)
   if (theme === 'windmill')
     return [
@@ -144,7 +163,10 @@ export class Discoveries {
   private readonly played = new Map<Key, number>()
   active: Key | null = null
   get age() {
-    return this.active ? this.elapsed - this.played.get(this.active)! : Infinity
+    return this.active ? this.ageOf(this.active) : Infinity
+  }
+  ageOf(key: Key) {
+    return this.elapsed - (this.played.get(key) ?? -Infinity)
   }
   progress(key: Key, now: number) {
     if (beacon(key)) return this.chain === 'west' && fires.slice(0, this.count).some((k) => k === key) ? 1 : 0
@@ -160,6 +182,8 @@ export class Discoveries {
     const token: Key = isBeacon ? 'west' : isChime ? 'm1' : isMarsh ? 'wisp1' : key
     const previous = this.played.get(token)
     if (game.ended || (previous !== undefined && this.elapsed - previous < 8)) return
+    if (key === 'eagles' && game.wave < 4) return
+    if (key === 'banner' && !game.valkornEntered) return
     if (key === 'tally') {
       const kinds = new Set([...game.built.values()].map((tower) => tower.kind))
       if (!kinds.has('bow') || !kinds.has('camp') || game.patrolKills < 20) return

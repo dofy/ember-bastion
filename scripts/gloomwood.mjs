@@ -212,7 +212,13 @@ async function runFullCampaign(w, h, dpr) {
     for (const mode of ['campaign', 'heroic', 'iron']) {
       if (!(await visible('#atlas'))) {
         await tapEl(page, '#map-open', isTouch)
-        while ((await text('#chapter-title')) !== '幽影林海') await tapEl(page, '#chapter-next', isTouch)
+        if (stage === 'stage-09' && mode === 'heroic') {
+          assert.equal(await text('#chapter-title'), '黑曜焦土')
+          assert.equal(await page.evaluate(() => document.activeElement.dataset.stage), 'stage-10')
+          assert(await page.locator('[data-stage="stage-10"]').isEnabled())
+          await tapEl(page, '#chapter-prev', isTouch)
+        }
+        assert.equal(await text('#chapter-title'), '幽影林海')
       }
       await tapEl(page, `[data-stage="${stage}"]`, isTouch)
       assert.equal(await text('#stage-name'), spec.name)
@@ -372,7 +378,7 @@ async function captureScreenshots() {
     assert(await page.locator('#atlas').isVisible(), `shot-${tag} title CTA should open world map`)
     // Chapter 2 bilateral nav
     while ((await page.locator('#chapter-title').textContent()) !== '霜脊隘口') {
-      if (await page.locator('#chapter-next').isVisible()) await tapEl(page, '#chapter-next', isTouch)
+      if ((await page.locator('#chapter-title').textContent()) === '翠谷古道') await tapEl(page, '#chapter-next', isTouch)
       else await tapEl(page, '#chapter-prev', isTouch)
     }
     await checkRowAlignment(page, '#chapter-title, #chapter-prev, #chapter-next', `shot-ch2-${tag}-top`)

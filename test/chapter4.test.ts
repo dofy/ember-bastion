@@ -1,5 +1,5 @@
 import { test } from 'node:test'
-import { deepEqual, equal, ok, throws } from 'node:assert/strict'
+import { deepEqual, equal, ok } from 'node:assert/strict'
 import { bookProgress } from '../src/achievements/engine.ts'
 import { chartPalette, resolveChartTheme } from '../src/art/chart.ts'
 import { fire } from '../src/battle/arsenal.ts'
@@ -49,14 +49,14 @@ function encounter(kind: FoeKind, anotherWave = false) {
   return { game, enemy, events, store, reload: () => new CampaignStore(open).data }
 }
 
-test('obsidian is a chart theme, not a playable chapter; tower limits default to four across all existing modes', () => {
+test('obsidian completes the campaign; tower limits default to four across all prior chapters', () => {
   equal(resolveChartTheme(3), 'obsidian')
   equal(resolveChartTheme('obsidian'), 'obsidian')
   equal(new Set(Object.values(chartPalette).map((p) => p.paper[0])).size, 4)
   deepEqual(chartPalette.obsidian.landmarks, ['焦岩前哨', '熔炉关隘', '余烬王座'])
-  equal(chapters.length, 3)
-  deepEqual(chapters.flatMap((c) => c.stages), storyIds.slice(0, 9))
-  deepEqual(Object.keys(stages), storyIds.slice(0, 9))
+  equal(chapters.length, 4)
+  deepEqual(chapters.flatMap((c) => c.stages), storyIds)
+  deepEqual(Object.keys(stages), storyIds)
   const progress = { heroXp: 90, campaignStars: Object.fromEntries(storyIds.map((id) => [id, 3])) }
   for (const stage of storyIds.slice(0, 9))
     for (const mode of ['campaign', 'heroic', 'iron'] as const) {
@@ -65,39 +65,30 @@ test('obsidian is a chart theme, not a playable chapter; tower limits default to
       for (const wave of mission.waves)
         ok(wave.units.every((k) => !['beetle', 'golem', 'shard', 'boss_valkorn'].includes(k)))
     }
-  for (const stage of storyIds.slice(9)) throws(() => prepare({ ...first, stage }, progress), /unavailable/)
+  for (const stage of storyIds.slice(9)) equal(prepare({ ...first, stage }, progress).levelCap, 10)
 })
 
-test('isolated stage-12 heroic permits all four towers through Lv3 only, independently of Lv10 Kaelen', () => {
-  const base = stages['stage-09']!
-  stages['stage-12'] = {
-    ...base, levelCap: 10,
-    heroic: { ...base.heroic, gold: 4000, towers: towerKinds, maxTowerLevel: 3 },
-  }
-  try {
-    const order = { ...first, stage: 'stage-12' } as const
-    const progress = { heroXp: 90, campaignStars: { 'stage-11': 1, 'stage-12': 3 } }
-    for (const mode of ['campaign', 'iron'] as const) equal(prepare({ ...order, mode }, progress).maxTowerLevel, 4)
-    const events: BattleEvent[] = []
-    const game = new Battle((e) => events.push(e), { ...order, mode: 'heroic' }, progress)
-    equal(game.mission.maxTowerLevel, 3)
-    equal(game.hero.level, 10)
-    for (const [index, kind] of towerKinds.entries()) {
-      const { id } = game.field.sites[index]!
-      ok(game.build(id, kind) && game.upgrade(id) && game.upgrade(id))
-      const tower = game.built.get(id)!
-      const before = [game.gold, tower.spent, events.length]
-      for (const action of ['upgrade', 'a', 'b'] as const) {
-        equal(game.upgradeOffer(tower, action), undefined)
-        equal(game.upgrade(id, action), false)
-      }
-      deepEqual([game.gold, tower.spent, events.length], before)
-      equal(tower.form, forms[kind][2])
-      if (kind === 'camp') ok(game.moveRally(id, tower.rally))
-      ok(game.sell(id))
+test('stage-12 heroic permits all four towers through Lv3 only, independently of Lv10 Kaelen', () => {
+  const order = { ...first, stage: 'stage-12' } as const
+  const progress = { heroXp: 90, campaignStars: { 'stage-11': 1, 'stage-12': 3 } }
+  for (const mode of ['campaign', 'iron'] as const) equal(prepare({ ...order, mode }, progress).maxTowerLevel, 4)
+  const events: BattleEvent[] = []
+  const game = new Battle((e) => events.push(e), { ...order, mode: 'heroic' }, progress)
+  equal(game.mission.maxTowerLevel, 3)
+  equal(game.hero.level, 10)
+  for (const [index, kind] of towerKinds.entries()) {
+    const { id } = game.field.sites[index]!
+    ok(game.build(id, kind) && game.upgrade(id) && game.upgrade(id))
+    const tower = game.built.get(id)!
+    const before = [game.gold, tower.spent, events.length]
+    for (const action of ['upgrade', 'a', 'b'] as const) {
+      equal(game.upgradeOffer(tower, action), undefined)
+      equal(game.upgrade(id, action), false)
     }
-  } finally {
-    delete stages['stage-12']
+    deepEqual([game.gold, tower.spent, events.length], before)
+    equal(tower.form, forms[kind][2])
+    if (kind === 'camp') ok(game.moveRally(id, tower.rally))
+    ok(game.sell(id))
   }
 })
 

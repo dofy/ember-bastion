@@ -2,6 +2,7 @@ import { towerKinds, waves, type FoeKind, type TowerKind } from '../battle/roste
 import { millField, jadeField, wheatField, type Field } from './fields.ts'
 import { frostStages } from './frost.ts'
 import { gloomwoodStages } from './gloomwood.ts'
+import { obsidianStages } from './obsidian.ts'
 import type { Form } from '../battle/growth.ts'
 import type { Power } from '../battle/hero.ts'
 import type { Talents } from './talents.ts'
@@ -42,6 +43,7 @@ export type Stage = {
   field: Field
   gold: number
   name: string
+  briefing?: string
   levelCap: number
   campaign: readonly Wave[]
   heroic: Encounter
@@ -203,11 +205,13 @@ export const stages: Partial<Record<StageId, Stage>> = {
   },
   ...frostStages,
   ...gloomwoodStages,
+  ...obsidianStages,
 }
 export const chapters = [
   { title: '翠谷古道', stages: ['stage-01', 'stage-02', 'stage-03'] },
   { title: '霜脊隘口', stages: ['stage-04', 'stage-05', 'stage-06'] },
   { title: '幽影林海', stages: ['stage-07', 'stage-08', 'stage-09'] },
+  { title: '黑曜焦土', stages: ['stage-10', 'stage-11', 'stage-12'] },
 ] satisfies { title: string; stages: StageId[] }[]
 export function chapterOf(stage: StageId) {
   return chapters.findIndex((chapter) => chapter.stages.some((id) => id === stage))

@@ -4,6 +4,7 @@ import { landmarks, markerAvoidance, millFoot } from '../campaign/discoveries.ts
 import { stoneSpan, grainField, tor } from './greenvale.ts'
 import { winter, frostGrove, iceSpan, snow, snowfield } from './frost.ts'
 import { gloomwood, gloomwoodFloor, gloomwoodGrove, fireflies } from './gloomwood.ts'
+import { caldera, calderaFloor, calderaRim, sparks } from './caldera.ts'
 import { Brush, random, type Context } from './brush.ts'
 import { bridge, creek, flowerPatch, meadow, trail } from './ground.ts'
 import { frostCrossing, jadeCrossing, rotmireCrossing, rotmireSpan, timberCrossing } from './bridges.ts'
@@ -151,6 +152,7 @@ export function landscape(c: Context, view: View, field: Field) {
   const reach = Math.max(view.width, view.height) / view.scale + 320
   if (winter(field)) snowfield(b, field, reach, view.visible.left)
   else if (gloomwood(field)) gloomwoodFloor(b, field, reach, view.visible.left)
+  else if (caldera(field)) calderaFloor(b, field, reach, view.visible.left)
   else {
     meadow(b, reach, reach)
     if (theme !== 'windmill') {
@@ -194,6 +196,7 @@ export function landscape(c: Context, view: View, field: Field) {
   }
   if (winter(field)) frostGrove(b, view, field)
   else if (gloomwood(field)) gloomwoodGrove(b, view, field)
+  else if (caldera(field)) calderaRim(b, view, field)
   else grove(b, view, field)
   if (!view.portrait && theme === 'windmill') {
     b.at(54, 370, 0.9, () => marker(b))
@@ -221,6 +224,10 @@ export function motion(c: Context, view: View, t: number, field: Field) {
   const { gate, stream, bridge: bridgeCenter } = field
   const b = new Brush(c)
   const door = view.project(gate)
+  if (caldera(field)) {
+    for (const s of [-1, 1]) b.at(door.x + s * 61, door.y - 41, 0.78, () => flame(b, t + s + 1))
+    return sparks(b, view, field, t)
+  }
   for (const side of [-1, 1]) {
     b.at(door.x + side * 59, door.y - 31, 0.89, () => flame(b, t + side + 1))
     b.at(door.x + side * 89, door.y - 176, 0.89, () => pennant(b, t + side + 1))

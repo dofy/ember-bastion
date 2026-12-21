@@ -745,6 +745,17 @@ dialog button {
   }
 }
 @media (max-width: 430px) {
+  .long-campaign header {
+    gap: 5px;
+    padding: 0 6px;
+  }
+  .long-campaign header div {
+    gap: 2px;
+    font-size: 13px;
+  }
+  .long-campaign header svg {
+    width: 18px;
+  }
   #scout:not([data-layout]) {
     flex-wrap: wrap;
     padding: 6px 8px;
