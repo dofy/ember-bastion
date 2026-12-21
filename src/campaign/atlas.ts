@@ -2,6 +2,7 @@ import { drawChart } from '../art/chart.ts'
 import { DRAG_THRESHOLD_PX } from '../input/pointer.ts'
 import { point, type Point } from '../world.ts'
 import { available, chapters, chapterOf, first, stages, type StageId } from './rules.ts'
+import { computeAtlasPanClamp, computeAtlasPanRange, type AtlasRect } from './atlas-clamp.ts'
 import type { CampaignStore } from '../save/campaign.ts'
 import './atlas.css'
 
@@ -23,10 +24,23 @@ const symbols = `<svg viewBox="0 0 70 78" aria-hidden="true">
 export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) {
   let pan = point(0, 0)
   let limits = point(0, 0)
+  let pannable = false
   let drag: { id: number; start: Point; origin: Point } | undefined
   let moved = false
   const turn = byId('chapter-turn')
   let page = 0
+  function clearDrag(markMoved = false) {
+    if (drag && markMoved) moved = true
+    drag = undefined
+    delete chart.dataset.dragging
+  }
+  function measureLimits() {
+    // Compare in CSS pixels before rounding. The inset is symmetric on each axis.
+    const map = chart.getBoundingClientRect()
+    const frame = panel.getBoundingClientRect()
+    const reach = (overflow: number) => (overflow > 1 ? overflow / 2 : 0)
+    return point(reach(map.width - frame.width), reach(map.height - frame.height))
+  }
   const flags = chapters[0]!.stages.map((_, index) => {
     const button = document.createElement('button')
     button.onclick = (event) => {
@@ -39,25 +53,104 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     return button
   })
   let painted = ''
+  function readInsets() {
+    const tl = document.getElementById('safe-probe-tl')
+    const br = document.getElementById('safe-probe-br')
+    const sTL = tl ? getComputedStyle(tl) : null
+    const sBR = br ? getComputedStyle(br) : null
+    return {
+      left: sTL ? parseFloat(sTL.width) || 0 : 0,
+      top: sTL ? parseFloat(sTL.height) || 0 : 0,
+      right: sBR ? parseFloat(sBR.width) || 0 : 0,
+      bottom: sBR ? parseFloat(sBR.height) || 0 : 0,
+    }
+  }
+  function flagBounds(flag: HTMLButtonElement) {
+    const b = flag.getBoundingClientRect()
+    let left = b.left
+    let top = b.top
+    let right = b.right
+    let bottom = b.bottom
+    for (const child of flag.children) {
+      const cb = child.getBoundingClientRect()
+      if (cb.width <= 0 || cb.height <= 0) continue
+      if (cb.left < left) left = cb.left
+      if (cb.top < top) top = cb.top
+      if (cb.right > right) right = cb.right
+      if (cb.bottom > bottom) bottom = cb.bottom
+    }
+    return {
+      left: left - pan.x,
+      top: top - pan.y,
+      right: right - pan.x,
+      bottom: bottom - pan.y,
+    }
+  }
+  function visibleBox(el: HTMLElement): AtlasRect | null {
+    if (el.hidden) return null
+    const b = el.getBoundingClientRect()
+    return b.width > 0 && b.height > 0
+      ? { left: b.left, top: b.top, right: b.right, bottom: b.bottom }
+      : null
+  }
+  function panContext() {
+    const rect = panel.getBoundingClientRect()
+    const insets = readInsets()
+    const safeRect: AtlasRect = {
+      left: rect.left + insets.left,
+      top: rect.top + insets.top,
+      right: rect.right - insets.right,
+      bottom: rect.bottom - insets.bottom,
+    }
+    const avoidBoxes: AtlasRect[] = []
+    for (const el of [byId('map-back'), turn]) {
+      const box = visibleBox(el)
+      if (box) avoidBoxes.push(box)
+    }
+    return { safeRect, markers: flags.map(flagBounds), avoidBoxes }
+  }
+  function clampPan(next: Point): Point {
+    const { safeRect, markers, avoidBoxes } = panContext()
+    return computeAtlasPanClamp(next, limits, safeRect, markers, avoidBoxes)
+  }
+  function reclamp() {
+    if (panel.hidden || !panel.clientWidth) return
+    limits = measureLimits()
+    const { safeRect, markers, avoidBoxes } = panContext()
+    const range = computeAtlasPanRange(limits, safeRect, markers, avoidBoxes)
+    pannable = range.pannable
+    chart.dataset.pannable = String(pannable)
+    if (!pannable && drag) clearDrag(true)
+    const next = computeAtlasPanClamp(pan, limits, safeRect, markers, avoidBoxes)
+    if (next.x !== pan.x || next.y !== pan.y) {
+      if (drag) clearDrag(true)
+      pan = next
+      chart.style.transform = pan.x || pan.y ? 'translate(' + pan.x + 'px,' + pan.y + 'px)' : ''
+    }
+  }
   function layout() {
     if (panel.hidden || !panel.clientWidth) return
     const { clientWidth: w, clientHeight: h } = chart
-    // Compare in CSS pixels before rounding. The inset is symmetric on each axis.
-    const map = chart.getBoundingClientRect()
-    const frame = panel.getBoundingClientRect()
-    const reach = (overflow: number) => (overflow > 1 ? overflow / 2 : 0)
-    limits = point(reach(map.width - frame.width), reach(map.height - frame.height))
-    chart.dataset.pannable = String(limits.x > 0 || limits.y > 0)
-    // Leave room for the stars, chapter control and input hints at full pan.
-    const low = turn.hidden ? 0.74 : Math.max(0.6, Math.min(0.74, (panel.clientHeight - 173) / h))
+    limits = measureLimits()
+    // Leave room for the stars, chapter control, safe bottom and input hints at full pan.
+    const panelRect = panel.getBoundingClientRect()
+    const turnBox = visibleBox(turn)
+    const bottomReserve =
+      turnBox && turnBox.top > panelRect.top + panelRect.height * 0.5
+        ? Math.ceil(panelRect.bottom - turnBox.top) + 86
+        : 173 + readInsets().bottom
+    const low = turn.hidden
+      ? 0.74
+      : Math.max(0.58, Math.min(0.74, (panel.clientHeight - bottomReserve) / h))
     const pins =
       panel.clientHeight > panel.clientWidth
         ? [point(0.32, low), point(0.69, (low + 0.28) / 2), point(0.32, 0.28)]
-        : [point(0.2, 0.58), point(0.5, 0.42), point(0.8, h < 320 ? 0.5 : 0.59)]
+        : panel.clientHeight <= 360
+          ? [point(0.2, 0.54), point(0.5, 0.4), point(0.8, 0.52)]
+          : [point(0.2, 0.58), point(0.5, 0.42), point(0.8, h < 320 ? 0.5 : 0.59)]
     const key = [w, h, devicePixelRatio, page, low, limits.x, limits.y].join('/')
     if (painted !== key) {
-      if (drag) moved = true
-      drag = undefined
+      clearDrag(true)
       pan = point(0, 0)
       chart.style.transform = ''
       chart.style.backgroundImage = 'url(' + drawChart(w, h, pins, page === 1) + ')'
@@ -68,6 +161,7 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
       flag.style.left = p.x * 100 + '%'
       flag.style.top = p.y * 100 + '%'
     })
+    reclamp()
   }
   const resize = new ResizeObserver(layout)
   resize.observe(panel)
@@ -76,6 +170,8 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
   chart.onpointerdown = (e) => {
     moved = !e.isPrimary
     drag = e.isPrimary ? { id: e.pointerId, start: point(e.clientX, e.clientY), origin: pan } : undefined
+    if (drag && pannable) chart.dataset.dragging = 'true'
+    else delete chart.dataset.dragging
   }
   chart.onpointermove = (e) => {
     if (!drag || e.pointerId !== drag.id) return
@@ -84,9 +180,9 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     if (!moved && Math.hypot(dx, dy) <= DRAG_THRESHOLD_PX) return
     // A drag must never activate a flag, even when the entire chart fits.
     moved = true
-    if (!limits.x && !limits.y) return
-    const clamp = (value: number, limit: number) => Math.max(-limit, Math.min(limit, value))
-    pan = point(clamp(drag.origin.x + dx, limits.x), clamp(drag.origin.y + dy, limits.y))
+    if (!pannable) return
+    chart.dataset.dragging = 'true'
+    pan = clampPan(point(drag.origin.x + dx, drag.origin.y + dy))
     chart.style.transform = 'translate(' + pan.x + 'px,' + pan.y + 'px)'
   }
   // The chart owns a pan. Consume its native scrolling gesture so the next
@@ -100,10 +196,9 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
   )
   function endDrag(e: PointerEvent) {
     if (e.pointerId !== drag?.id) return
-    if (e.type === 'pointercancel') moved = true
-    drag = undefined
+    clearDrag(e.type === 'pointercancel')
   }
-  chart.onpointerup = chart.onpointercancel = chart.onpointerleave = endDrag
+  chart.onpointerup = chart.onpointercancel = chart.onpointerleave = chart.onlostpointercapture = endDrag
   function show(current: StageId) {
     page = chapterOf(current)
     const { title, stages: chapter } = chapters[page]!
@@ -156,8 +251,9 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
   return {
     show,
     hide() {
-      drag = undefined
+      clearDrag()
       panel.hidden = true
     },
+    reclamp,
   }
 }

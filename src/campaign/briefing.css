@@ -24,11 +24,13 @@
 }
 #battle-dialog {
   width: 468px;
-  max-width: calc(100vw - env(safe-area-inset-left) - env(safe-area-inset-right) - 26px);
-  max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px);
+  max-width: calc(var(--vv-width, 100vw) - var(--safe-left) - var(--safe-right) - 26px);
+  max-height: calc(var(--vv-height, 100dvh) - var(--safe-top) - var(--safe-bottom) - 16px);
   margin: auto;
-  inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
-    env(safe-area-inset-left);
+  inset: calc(var(--vv-top, 0px) + var(--safe-top))
+    calc(var(--vv-right-gap, 0px) + var(--safe-right))
+    calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom))
+    calc(var(--vv-left, 0px) + var(--safe-left));
   overflow: auto;
   overscroll-behavior: contain;
   touch-action: pan-y;
@@ -299,6 +301,37 @@
   border: 2px solid #c5aa7c;
   border-radius: 6px;
   background: #362517;
+}
+:root[data-vv-short='true'] #battle-dialog {
+  padding: 10px 14px;
+}
+:root[data-vv-short='true'] #battle-dialog h1 {
+  font-size: 20px;
+  margin: 2px auto;
+}
+:root[data-vv-short='true'] #battle-dialog p {
+  margin-bottom: 4px;
+  font-size: 13px;
+}
+:root[data-vv-short='true'] #battle-dialog button {
+  margin: 3px;
+  padding: 4px 9px;
+}
+:root[data-vv-short='true'] #briefing {
+  gap: 5px;
+  row-gap: 5px;
+}
+:root[data-vv-short='true'] #briefing .banner svg {
+  width: 32px;
+  height: 32px;
+}
+:root[data-vv-short='true'] #briefing h2 {
+  font-size: 18px;
+}
+:root[data-vv-short='true'] #briefing .parchment {
+  padding: 4px 6px;
+  font-size: 12px;
+  line-height: 1.25;
 }
 #whisper {
   pointer-events: none;

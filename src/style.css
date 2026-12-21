@@ -5,28 +5,64 @@
   --ink: #1e1714;
   --brass: #ac8142;
   --gold: #ffda78;
-  --top: 14px;
-  --bottom: 16px;
-  --left: 17px;
-  --right: 17px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --pad-top: 14px;
+  --pad-bottom: 16px;
+  --pad-left: 17px;
+  --pad-right: 17px;
+  --top: calc(var(--safe-top) + var(--pad-top));
+  --bottom: calc(var(--safe-bottom) + var(--pad-bottom));
+  --left: calc(var(--safe-left) + var(--pad-left));
+  --right: calc(var(--safe-right) + var(--pad-right));
 }
+html,
 body {
   margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 100dvh;
+  overflow: hidden;
+  background: #140e0e;
+  overscroll-behavior: none;
+}
+body {
   color: #fff5dd;
-  background: #172d31;
   font:
     700 16px/1.25 system-ui,
     sans-serif;
 }
 main {
   position: fixed;
-  inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
-    env(safe-area-inset-left);
+  inset: 0;
+  top: var(--vv-top, 0px);
+  left: var(--vv-left, 0px);
+  width: var(--vv-width, 100%);
+  height: var(--vv-height, 100%);
   user-select: none;
   overscroll-behavior: none;
   touch-action: none;
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
+}
+#safe-probe-tl,
+#safe-probe-br {
+  position: fixed;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  visibility: hidden;
+}
+#safe-probe-tl {
+  width: var(--safe-left);
+  height: var(--safe-top);
+}
+#safe-probe-br {
+  width: var(--safe-right);
+  height: var(--safe-bottom);
 }
 main[data-input='touch'] :focus {
   outline: none;
@@ -34,9 +70,22 @@ main[data-input='touch'] :focus {
 main[data-input='keys'] #ring {
   outline: 3px solid #ffe787;
 }
-main[data-input='keys'] #summon::before {
-  content: '[Space] ';
-  position: static;
+main[data-input='keys'] #incoming::after {
+  content: 'Space';
+  position: absolute;
+  top: -8px;
+  left: -8px;
+  padding: 1px 4px;
+  border-radius: 5px;
+  background: var(--ink);
+  border: 1.5px solid #d4b369;
+  color: #ffe787;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 2;
 }
 main[data-input='keys'] #ring button:not(.close)::after {
   content: attr(data-key);
@@ -60,7 +109,7 @@ main[data-input='keys'] #ring .close::after {
   right: var(--right);
   padding: 0 12px;
 }
-main:has(#cancel:not([hidden])) :is(#summon, #level) {
+main:has(#cancel:not([hidden])) #level {
   display: none;
 }
 main:has(#cancel:not([hidden])) output {
@@ -175,14 +224,108 @@ dialog button:hover {
   width: 46px;
   height: 46px;
   border-radius: 50%;
+  overflow: visible;
+  z-index: 5;
   background: conic-gradient(#ffd866 var(--time, 100%), #56372b 0);
   box-shadow:
     0 0 0 2px var(--ink),
     0 4px 0 2px #25150675;
 }
+#incoming[data-wave='ready'] {
+  box-shadow:
+    0 0 0 2px var(--ink),
+    0 0 0 4px #ffd866,
+    0 4px 0 2px #25150675;
+}
+#incoming[aria-expanded='true'] {
+  box-shadow:
+    0 0 0 2px var(--ink),
+    0 0 0 4.5px #ffe787,
+    0 0 18px 4px rgba(255, 224, 110, 0.72);
+  animation: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #incoming[data-wave='ready']:not([aria-expanded='true']) {
+    animation: incoming-ready-pulse 1.6s ease-in-out infinite;
+  }
+  @keyframes incoming-ready-pulse {
+    0%,
+    100% {
+      box-shadow:
+        0 0 0 2px var(--ink),
+        0 0 0 3.5px #e8793e,
+        0 0 10px 2px rgba(255, 198, 92, 0.45),
+        0 4px 0 2px #25150675;
+    }
+    50% {
+      box-shadow:
+        0 0 0 2px var(--ink),
+        0 0 0 5px #ffe37e,
+        0 0 18px 5px rgba(240, 128, 56, 0.72),
+        0 4px 0 2px #25150675;
+    }
+  }
+}
 #incoming svg {
   width: 100%;
   padding: 3px;
+}
+#incoming-pill {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  min-width: 34px;
+  max-width: 52px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--ink);
+  border: 1.5px solid #e5a93b;
+  box-shadow:
+    0 0 0 1.5px #1e1714,
+    0 2px 4px rgba(0, 0, 0, 0.55);
+  color: #ffe787;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+#incoming[data-wave='ready'] #incoming-pill {
+  background: linear-gradient(#9b2b1e, #5e1712);
+  border-color: #ffd866;
+  color: #fff6c2;
+}
+#incoming[aria-expanded='true'] #incoming-pill {
+  background: #2d1e15;
+  border-color: #fff3b0;
+  color: #fff6c2;
+}
+#incoming[data-pill='above'] #incoming-pill {
+  top: auto;
+  bottom: calc(100% + 2px);
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+}
+#incoming[data-pill='right'] #incoming-pill {
+  top: 50%;
+  bottom: auto;
+  left: calc(100% + 4px);
+  right: auto;
+  transform: translateY(-50%);
+}
+#incoming[data-pill='left'] #incoming-pill {
+  top: 50%;
+  bottom: auto;
+  left: auto;
+  right: calc(100% + 4px);
+  transform: translateY(-50%);
 }
 @media (hover: hover) {
   main:not([data-input='touch']) #incoming:hover svg {
@@ -190,25 +333,81 @@ dialog button:hover {
   }
 }
 #scout {
-  left: 50%;
-  top: var(--top);
+  left: calc(50% + (var(--safe-left) - var(--safe-right)) / 2);
+  top: calc(var(--top) + 52px);
   transform: translateX(-50%);
-  padding: 8px 14px;
-  max-width: 94%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 4px 6px 4px 10px;
+  max-width: calc(var(--vv-width, 100%) - var(--safe-left) - var(--safe-right) - 16px);
+  max-height: calc(var(--vv-height, 100%) - var(--safe-top) - var(--safe-bottom) - 12px);
   pointer-events: none;
-  display: none;
+  z-index: 6;
 }
-#incoming[aria-expanded='true'] + #scout {
-  display: block;
+#scout[data-layout] {
+  transform: none;
 }
-@media (hover: hover) {
-  main:not([data-input='touch']) #incoming:hover + #scout {
-    display: block;
-  }
+#scout[data-layout='row'] {
+  flex-direction: row;
+  flex-wrap: nowrap;
+  padding: 1px 4px 1px 10px;
+  gap: 6px;
+}
+#scout[data-layout='compact-row'] {
+  flex-direction: row;
+  flex-wrap: nowrap;
+  padding: 0 2px 0 6px;
+  gap: 4px;
+}
+#scout[data-layout='stack'] {
+  flex-direction: column;
+  align-items: stretch;
+  padding: 5px 7px;
+  gap: 4px;
+  text-align: center;
+}
+#scout[data-layout='compact-stack'] {
+  flex-direction: column;
+  align-items: stretch;
+  padding: 2px 4px;
+  gap: 2px;
+  text-align: center;
+}
+#scout-info {
+  font-size: 13px;
+  line-height: 1.2;
+  color: #ffefcf;
+  text-wrap: balance;
+  min-width: 0;
+}
+#scout:is([data-layout='row'], [data-layout='compact-row']) #scout-info {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+#scout:is([data-layout='compact-row'], [data-layout='compact-stack']) #scout-info {
+  font-size: 11px;
+  line-height: 1.12;
+}
+#scout[data-layout='compact-stack'] #scout-info {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#scout:is([data-layout='compact-row'], [data-layout='compact-stack']) #summon {
+  font-size: 12px;
+  padding: 0 6px;
+  letter-spacing: 0;
+}
+#scout:is([data-layout='compact-row'], [data-layout='compact-stack']) #summon::after {
+  margin-left: 3px;
 }
 #level {
   bottom: var(--bottom);
-  left: 50%;
+  left: calc(50% + (var(--safe-left) - var(--safe-right)) / 2);
   transform: translateX(-50%);
   font-family: 'Songti SC', serif;
   letter-spacing: 0.16em;
@@ -232,15 +431,24 @@ dialog button {
   letter-spacing: 0.06em;
   white-space: nowrap;
 }
-#summon {
-  bottom: var(--bottom);
-  right: var(--right);
+#scout #summon {
+  pointer-events: auto;
+  flex-shrink: 0;
+  min-width: 44px;
+  min-height: 44px;
+  height: 44px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  letter-spacing: 0.03em;
 }
 #summon::after {
   content: '▶';
   font-size: 0.8em;
   color: #ffda78;
-  margin-left: 8px;
+  margin-left: 6px;
 }
 #ring {
   width: 136px;
@@ -311,14 +519,14 @@ dialog button {
 }
 output {
   bottom: var(--bottom);
-  left: 50%;
+  left: calc(50% + (var(--safe-left) - var(--safe-right)) / 2);
   transform: translateX(-50%);
   text-align: center;
   color: #ffefcf;
   padding: 9px 15px;
   pointer-events: none;
   width: max-content;
-  max-width: 95%;
+  max-width: calc(95% - var(--safe-left) - var(--safe-right));
   font-size: 14px;
   line-height: 1.5;
   text-wrap: balance;
@@ -331,8 +539,8 @@ dialog.panel {
   color: #ffe5b2;
   padding: 27px;
   text-align: center;
-  max-width: calc(94vw - env(safe-area-inset-left) - env(safe-area-inset-right));
-  max-height: calc(96dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  max-width: calc(var(--vv-width, 94vw) - var(--safe-left) - var(--safe-right));
+  max-height: calc(var(--vv-height, 96dvh) - var(--safe-top) - var(--safe-bottom));
   background: linear-gradient(#513a2e, #291c1a);
 }
 dialog::backdrop {
@@ -391,7 +599,20 @@ dialog button {
   }
   main:is([data-input='keys'], [data-input='gamepad'])
     #battle-dialog:has(#atlas[hidden]):has(#briefing[hidden]) {
-    bottom: calc(env(safe-area-inset-bottom) + 36px);
+    bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 36px);
+  }
+}
+@media (min-width: 480px) {
+  :root[data-vv-compact-h='true'] #battle-dialog .dialog-body {
+    grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
+  }
+  :root[data-vv-compact-h='true'] #battle-dialog .dialog-summary p {
+    font-size: 13px;
+  }
+  :root[data-vv-compact-h='true']
+    main:is([data-input='keys'], [data-input='gamepad'])
+    #battle-dialog:has(#atlas[hidden]):has(#briefing[hidden]) {
+    bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 36px);
   }
 }
 .sr {
@@ -402,10 +623,10 @@ dialog button {
 }
 @media (max-width: 850px), (max-height: 480px) {
   :root {
-    --top: 9px;
-    --bottom: 10px;
-    --left: 10px;
-    --right: 10px;
+    --pad-top: 9px;
+    --pad-bottom: 10px;
+    --pad-left: 10px;
+    --pad-right: 10px;
   }
   header {
     gap: 10px;
@@ -422,20 +643,21 @@ dialog button {
   #pause svg {
     width: 23px;
   }
-  #summon,
   #level {
     font-size: 14px;
     padding: 8px 11px;
   }
-  #incoming {
-    width: 44px;
-    height: 44px;
-  }
   #scout {
-    top: auto;
-    bottom: 64px;
+    gap: 6px;
+    padding: 3px 5px 3px 9px;
+  }
+  #scout-info {
+    font-size: 12px;
+    line-height: 1.18;
+  }
+  #scout #summon {
     font-size: 13px;
-    width: max-content;
+    padding: 0 10px;
   }
   output {
     font-size: 12px;
@@ -443,9 +665,6 @@ dialog button {
   }
   output strong {
     margin-right: 6px;
-  }
-  main:has(output:not(:empty)) :is(#level, #summon) {
-    display: none;
   }
   #ring button {
     width: 48px;
@@ -480,22 +699,28 @@ dialog button {
   header svg {
     width: 18px;
   }
+  #scout {
+    max-width: min(calc(var(--vv-width, 100%) - var(--safe-left) - var(--safe-right) - 120px), 420px);
+  }
 }
 @media (max-width: 430px) {
-  #summon {
+  #scout:not([data-layout]) {
+    flex-wrap: wrap;
+    padding: 6px 8px;
+    gap: 6px;
+    text-align: center;
+  }
+  #scout-info {
+    font-size: 12px;
+    line-height: 1.18;
+  }
+  #scout #summon {
     font-size: 13px;
     letter-spacing: normal;
-    padding-inline: 8px;
+    padding: 0 9px;
   }
   #summon::after {
     margin-left: 4px;
-  }
-  main[data-input='keys'] #summon::before {
-    display: block;
-    font-size: 11px;
-  }
-  main[data-input='keys']:has(#summon:not([hidden])) #level {
-    display: none;
   }
   main:has(#cancel:not([hidden])) output strong {
     display: none;
@@ -509,17 +734,14 @@ dialog button {
     letter-spacing: 0.08em;
   }
 }
-@media (orientation: portrait) and (max-width: 850px) {
-  #scout {
-    bottom: 8px;
-    padding-block: 4px;
-    line-height: 1.15;
-    text-align: center;
-    text-wrap: balance;
-  }
-  #incoming[aria-expanded='true'] ~ :is(#level, #summon, #powers) {
-    display: none;
-  }
+:root[data-vv-compact-h='true'] #scout-info,
+:root[data-vv-short='true'] #scout-info {
+  font-size: 12px;
+}
+:root[data-vv-compact-h='true'] #scout #summon,
+:root[data-vv-short='true'] #scout #summon {
+  font-size: 13px;
+  padding: 0 9px;
 }
 @media (prefers-reduced-motion: no-preference) {
   #ring {
@@ -635,7 +857,7 @@ main[data-input='keys'] #powers kbd {
   font-size: 12px;
   z-index: 2;
 }
-main:has(#ring:not([hidden])) :is(#powers, #level, #summon),
+main:has(#ring:not([hidden])) :is(#powers, #level),
 main:has(output:not(:empty)) #level,
 main:has(#ring[hidden]) #powers[data-active='rally'],
 main:has(#cancel:not([hidden])) #powers[data-active=''] {
@@ -644,7 +866,7 @@ main:has(#cancel:not([hidden])) #powers[data-active=''] {
 main:has(#cancel:not([hidden])) output {
   left: calc(var(--left) + 327px);
   transform: none;
-  max-width: calc(100% - 460px);
+  max-width: calc(100% - 460px - var(--safe-left) - var(--safe-right));
 }
 @media (max-width: 950px), (max-height: 480px) {
   #level {
@@ -663,7 +885,7 @@ main:has(#cancel:not([hidden])) output {
   }
   main:has(#cancel:not([hidden])) output {
     left: calc(var(--left) + 281px);
-    max-width: calc(100% - 391px);
+    max-width: calc(100% - 391px - var(--safe-left) - var(--safe-right));
   }
 }
 @media (max-width: 640px) {
@@ -674,14 +896,14 @@ main:has(#cancel:not([hidden])) output {
     display: none;
   }
   main:has(#cancel:not([hidden])) output {
-    left: 176px;
-    max-width: calc(100% - 280px);
+    left: calc(var(--safe-left) + 176px);
+    max-width: calc(100% - 280px - var(--safe-left) - var(--safe-right));
     padding-block: 4px;
   }
 }
 @media (orientation: portrait) and (max-width: 640px) {
   main:has(#cancel:not([hidden])) output {
-    bottom: 72px;
+    bottom: calc(var(--safe-bottom) + 72px);
     left: var(--left);
     max-width: 43%;
     line-height: 1.25;
@@ -694,8 +916,8 @@ main:has(#cancel:not([hidden])) output {
 @media (max-width: 365px), (max-height: 340px), (orientation: portrait) and (max-height: 705px) {
   #powers {
     gap: 4px;
-    left: 7px;
-    bottom: 4px;
+    left: calc(var(--safe-left) + 7px);
+    bottom: calc(var(--safe-bottom) + 4px);
   }
   #powers button,
   #powers button[data-power='move'] {
@@ -707,23 +929,40 @@ main:has(#cancel:not([hidden])) output {
     bottom: -1px;
   }
   main:has(#cancel:not([hidden])) output {
-    bottom: 58px;
+    bottom: calc(var(--safe-bottom) + 58px);
   }
+}
+
+:root[data-vv-portrait-compact='true'] #powers,
+:root[data-vv-short='true'] #powers,
+main[data-safe-compact='true'] #powers {
+  gap: 4px;
+  left: calc(var(--safe-left) + 7px);
+  bottom: calc(var(--safe-bottom) + 4px);
+}
+:root[data-vv-portrait-compact='true'] #powers :is(button, button[data-power='move']),
+:root[data-vv-short='true'] #powers :is(button, button[data-power='move']),
+main[data-safe-compact='true'] #powers :is(button, button[data-power='move']) {
+  width: 44px;
+  height: 44px;
+}
+:root[data-vv-portrait-compact='true'] #powers b:not(:empty),
+:root[data-vv-short='true'] #powers b:not(:empty),
+main[data-safe-compact='true'] #powers b:not(:empty) {
+  font-size: 10px;
+  bottom: -1px;
+}
+:root[data-vv-portrait-compact='true'] main:has(#cancel:not([hidden])) output,
+:root[data-vv-short='true'] main:has(#cancel:not([hidden])) output,
+main[data-safe-compact='true']:has(#cancel:not([hidden])) output {
+  bottom: calc(var(--safe-bottom) + 58px);
 }
 
 @media (orientation: landscape) and (max-height: 340px) {
   main:has(#cancel:not([hidden])) output {
-    bottom: 5px;
-    left: 160px;
-    max-width: calc(100% - 265px);
-  }
-  #summon {
-    left: 52%;
-    right: auto;
-    transform: translateX(-50%);
-    font-size: 13px;
-    bottom: 5px;
-    padding-inline: 8px;
+    bottom: calc(var(--safe-bottom) + 5px);
+    left: calc(var(--safe-left) + 160px);
+    max-width: calc(100% - 265px - var(--safe-left) - var(--safe-right));
   }
 }
 

@@ -109,9 +109,10 @@ export class Menu {
     if (!site) return
     const center = view.screen(site)
     const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n))
-    this.compact = view.height < 430 || center.y > view.height - 160
-    const x = clamp(center.x, 106, view.width - 106)
-    const y = clamp(center.y, Math.min(146, view.height * 0.42), view.height - (this.compact ? 132 : 166))
+    const { safe } = view
+    this.compact = safe.height < 430 || center.y > safe.bottom - 160
+    const x = clamp(center.x, safe.left + 106, safe.right - 106)
+    const y = clamp(center.y, safe.top + Math.min(146, safe.height * 0.42), safe.bottom - (this.compact ? 132 : 166))
     ring.style.left = x + 'px'
     ring.style.top = y + 'px'
     ring.classList.toggle('compact', this.compact)

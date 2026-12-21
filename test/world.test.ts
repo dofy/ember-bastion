@@ -13,6 +13,8 @@ import {
   sites,
   stream,
   viewport,
+  waveMarker,
+  type SafeInsets,
 } from '../src/world.ts'
 
 test('fixed-step time is independent of presentation frequency', () => {
@@ -130,5 +132,56 @@ test('1280×720 logical stage reserves the HUD and footer, independent of DPR', 
       const { x, y } = view.screen(p)
       ok(x >= 72 && x <= 1208 && y >= 84 && y <= 610)
     }
+  }
+})
+
+test('full-bleed viewport preserves safe playable area and exposes exact physical visible bounds', () => {
+  const cases: readonly { w: number; h: number; dpr: number; insets?: SafeInsets }[] = [
+    { w: 390, h: 844, dpr: 2, insets: { top: 59, bottom: 34 } },
+    { w: 844, h: 390, dpr: 2, insets: { left: 59, right: 59, bottom: 21 } },
+    { w: 320, h: 568, dpr: 2, insets: { top: 20, bottom: 16 } },
+    { w: 568, h: 320, dpr: 2, insets: { left: 24, right: 24, bottom: 12 } },
+    { w: 390, h: 664, dpr: 2, insets: { top: 0, bottom: 0 } },
+    { w: 1280, h: 720, dpr: 2 },
+  ]
+
+  for (const c of cases) {
+    const view = viewport(c.w, c.h, c.dpr, c.insets)
+    equal(view.width, c.w)
+    equal(view.height, c.h)
+    const top = c.insets?.top ?? 0
+    const right = c.insets?.right ?? 0
+    const bottom = c.insets?.bottom ?? 0
+    const left = c.insets?.left ?? 0
+    deepEqual(view.safe, {
+      left,
+      top,
+      right: c.w - right,
+      bottom: c.h - bottom,
+      width: c.w - left - right,
+      height: c.h - top - bottom,
+    })
+
+    // All playable sites and the wave marker stay strictly within the safe area
+    for (const [i, site] of sites.entries()) {
+      const pos = view.screen(site)
+      ok(pos.x >= view.safe.left + 23 && pos.x <= view.safe.right - 23, `${c.w}x${c.h} ${site.id} x`)
+      ok(pos.y >= view.safe.top + 23 && pos.y <= view.safe.bottom - 23, `${c.w}x${c.h} ${site.id} y`)
+      ok(distance(site, view.world(pos)) < 1e-8)
+      equal(siteAt(view, pos), i)
+    }
+    const mark = waveMarker(view)
+    ok(mark.x >= view.safe.left + 22 && mark.x <= view.safe.right - 22, `${c.w}x${c.h} waveMarker x`)
+    ok(mark.y >= view.safe.top + 22 && mark.y <= view.safe.bottom - 22, `${c.w}x${c.h} waveMarker y`)
+
+    // Physical visible bounds in world coordinates map exactly to the four full-canvas edges
+    const tl = view.screen(point(view.visible.left, view.visible.top))
+    const br = view.screen(point(view.visible.right, view.visible.bottom))
+    const xs = [tl.x, br.x].sort((a, b) => a - b)
+    const ys = [tl.y, br.y].sort((a, b) => a - b)
+    ok(Math.abs(xs[0]! - 0) < 1e-6, `${c.w}x${c.h} visible min screen x`)
+    ok(Math.abs(xs[1]! - c.w) < 1e-6, `${c.w}x${c.h} visible max screen x`)
+    ok(Math.abs(ys[0]! - 0) < 1e-6, `${c.w}x${c.h} visible min screen y`)
+    ok(Math.abs(ys[1]! - c.h) < 1e-6, `${c.w}x${c.h} visible max screen y`)
   }
 })

@@ -59,7 +59,10 @@
   position: absolute;
   top: calc(100% + 8px);
   right: -52px;
-  width: min(278px, calc(100vw - 20px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  width: min(278px, calc(var(--vv-width, 100vw) - 20px - var(--safe-left) - var(--safe-right)));
+  max-height: calc(var(--vv-height, 100dvh) - var(--top, 14px) - var(--safe-bottom) - 60px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 12px 14px 14px;
   color: #ffefcf;
   text-shadow: 0 2px 1px #160d0a;
@@ -324,4 +327,17 @@
   .audio-rows {
     gap: 6px;
   }
+}
+
+:root[data-vv-short='true'] #audio-panel {
+  top: calc(100% + 4px);
+  max-height: calc(var(--vv-height, 100dvh) - var(--top, 9px) - var(--safe-bottom) - 56px);
+  padding: 6px 10px 8px;
+}
+:root[data-vv-short='true'] .audio-panel-head {
+  margin-bottom: 4px;
+  padding-bottom: 4px;
+}
+:root[data-vv-short='true'] .audio-rows {
+  gap: 4px;
 }

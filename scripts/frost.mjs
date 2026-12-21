@@ -4,6 +4,7 @@ import { frostStages } from '../src/campaign/frost.ts'
 import { purchases } from '../test/frost-plans.ts'
 import { towerKinds } from '../src/battle/roster.ts'
 import { viewport } from '../src/world.ts'
+import { launchWave, peekScout } from './wave-helpers.mjs'
 
 const flag = (stage) => '#chart [data-stage="' + stage + '"]'
 const ids = Object.keys(frostStages)
@@ -118,16 +119,15 @@ export async function crossPass({
           await action(order)
           assert.equal(await gold(), funds - cost)
         }
-        if (await visible('#summon')) {
+        if (await visible('#incoming')) {
           if (stage === 'stage-06' && mode === 'campaign' && (await text('#wave')) === '8 / 9') {
-            await touch('#incoming')
+            await peekScout(page, touch, label)
             assert((await text('#scout')).includes('斯卡格'))
             await checkButtons()
             await capture('skarg-scout')
-            await touch('#incoming')
             boss = t
           }
-          await touch('#summon')
+          await launchWave(page, touch, { label })
         }
         const impact = boss >= 0 && throws.get(t - boss)
         if (impact) {
@@ -246,14 +246,14 @@ export async function crossPass({
         await action(order)
       }
       for (const order of ['bow', 'upgrade', 'upgrade', 'b']) await buy(1, order)
-      await touch('#summon')
+      await launchWave(page, touch, { label })
       await frames(60)
       await touchSpot('tally')
       assert(!(await visible('#whisper')))
       await buy(2, 'camp')
       await touchSpot('tally')
       assert(!(await visible('#whisper')))
-      await touch('#summon')
+      await launchWave(page, touch, { label })
       await frames(65)
       await touchSpot('tally')
       await found()

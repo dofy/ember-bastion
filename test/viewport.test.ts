@@ -1,0 +1,744 @@
+import { deepEqual, equal, ok, throws } from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { test } from 'node:test'
+import { Battle } from '../src/battle/game.ts'
+import {
+  createFullscreenController,
+  syncVisualViewport,
+  type FullscreenDocumentLike,
+  type FullscreenWindowLike,
+} from '../src/pwa/index.ts'
+import {
+  defaultHudObstacles,
+  distance,
+  point,
+  scoutPanelLayout,
+  sites,
+  spawn,
+  viewport,
+  waveMarker,
+  waveMarkerLayout,
+  type Rect,
+  type SafeInsets,
+} from '../src/world.ts'
+import { stages } from '../src/campaign/rules.ts'
+import { landmarks, markerAvoidance } from '../src/campaign/discoveries.ts'
+import { computeAtlasPanClamp, computeAtlasPanRange } from '../src/campaign/atlas-clamp.ts'
+import { WaveScoutState } from '../src/wave-scout.ts'
+import { approachOuterX } from '../src/art/ground.ts'
+import { entrance, entryProgress, entryX, unitScale } from '../src/battle/path.ts'
+import { foes, type FoeKind } from '../src/battle/roster.ts'
+import { step } from '../src/clock.ts'
+import { marchTicks, waitForContact } from './entry-steps.ts'
+import { inspectFullBleedImage } from '../scripts/fullbleed-check.mjs'
+
+class FakeTarget {
+  private listeners = new Map<string, Set<() => void>>()
+  addEventListener(type: string, fn: () => void) {
+    let set = this.listeners.get(type)
+    if (!set) {
+      set = new Set()
+      this.listeners.set(type, set)
+    }
+    set.add(fn)
+  }
+  removeEventListener(type: string, fn: () => void) {
+    this.listeners.get(type)?.delete(fn)
+  }
+  dispatch(type: string) {
+    for (const fn of Array.from(this.listeners.get(type) ?? [])) fn()
+  }
+}
+
+test('index.html declares iPhone full-bleed viewport-fit=cover and black-translucent PWA status bar', async () => {
+  const html = await readFile('index.html', 'utf8')
+  ok(
+    /<meta\s+name="viewport"\s+content="[^"]*viewport-fit=cover[^"]*"/i.test(html),
+    'index.html must include viewport-fit=cover',
+  )
+  ok(
+    /<meta\s+name="apple-mobile-web-app-capable"\s+content="yes"/i.test(html),
+    'index.html must declare apple-mobile-web-app-capable=yes',
+  )
+  ok(
+    /<meta\s+name="mobile-web-app-capable"\s+content="yes"/i.test(html),
+    'index.html must declare mobile-web-app-capable=yes',
+  )
+  ok(
+    /<meta\s+name="apple-mobile-web-app-status-bar-style"\s+content="black-translucent"/i.test(html),
+    'index.html must set apple-mobile-web-app-status-bar-style to black-translucent',
+  )
+})
+
+test('CSS stage is full-bleed inset:0 with dual single-side probes, unified --safe-* variables, and zero double-deduction', async () => {
+  const [styleCss, introCss, inputCss, atlasCss, audioCss, pwaCss, briefingCss] = await Promise.all([
+    readFile('src/style.css', 'utf8'),
+    readFile('src/intro/intro.css', 'utf8'),
+    readFile('src/input/input.css', 'utf8'),
+    readFile('src/campaign/atlas.css', 'utf8'),
+    readFile('src/audio/audio.css', 'utf8'),
+    readFile('src/pwa/pwa.css', 'utf8'),
+    readFile('src/campaign/briefing.css', 'utf8'),
+  ])
+
+  // Root fallback color and full-viewport height
+  ok(styleCss.includes('min-height: 100dvh;'), 'html/body must declare min-height: 100dvh')
+  ok(styleCss.includes('background: #140e0e;'), 'root fallback must be #140e0e')
+  equal(styleCss.includes('#172d31'), false, 'old teal fallback #172d31 must be removed')
+
+  // Dual independent single-side probes so same-sum left/right swaps trigger ResizeObserver
+  ok(styleCss.includes('#safe-probe-tl'), 'missing #safe-probe-tl')
+  ok(styleCss.includes('#safe-probe-br'), 'missing #safe-probe-br')
+
+  // --safe-* folded into --top/--right/--bottom/--left
+  for (const side of ['top', 'right', 'bottom', 'left']) {
+    ok(styleCss.includes(`--safe-${side}: env(safe-area-inset-${side}, 0px);`), `missing --safe-${side}`)
+    ok(
+      styleCss.includes(`--${side}: calc(var(--safe-${side}) + var(--pad-${side}));`),
+      `missing --${side} composition`,
+    )
+  }
+  equal(
+    (styleCss.match(/env\(safe-area-inset-/g) ?? []).length,
+    4,
+    'only the 4 :root --safe-* declarations may reference env(safe-area-inset-*)',
+  )
+
+  // <main> must be full-bleed inset: 0, never shrunk by safe-area-inset-*
+  const mainBlock = styleCss.match(/main\s*\{[^}]*\}/)?.[0] ?? ''
+  ok(mainBlock.includes('inset: 0;'), 'main must be full-bleed inset: 0')
+  equal(mainBlock.includes('safe-area-inset'), false, 'main must not be inset by safe-area-inset-*')
+
+  // #summon moved inside #scout; fragile sibling selectors and floating bottom #summon removed
+  const html = await readFile('index.html', 'utf8')
+  ok(/<div id="scout"[^>]*>[\s\S]*?<button id="summon"/.test(html), '#summon must live inside #scout')
+  ok(html.includes('id="incoming-pill"'), '#incoming must include #incoming-pill')
+  equal(styleCss.includes('left: 52%;'), false, '#summon must not anchor to full-screen 52%')
+  equal(styleCss.includes('#incoming[aria-expanded=\'true\'] + #scout'), false, 'fragile sibling selector must be removed')
+  equal(styleCss.includes('#incoming:hover + #scout'), false, 'fragile hover sibling selector must be removed')
+  const scoutBlock = styleCss.match(/^#scout\s*\{[^}]*\}/m)?.[0] ?? ''
+  ok(
+    scoutBlock.includes('pointer-events: none;'),
+    '#scout container must pass non-button pointer events through to canvas',
+  )
+  ok(
+    /#scout #summon\s*\{[^}]*pointer-events:\s*auto;/s.test(styleCss),
+    '#scout #summon button must remain interactive',
+  )
+  ok(
+    /#incoming\[data-pill='right'\] #incoming-pill\s*\{[^}]*left:\s*calc\(100%\s*\+\s*4px\)/s.test(styleCss),
+    'right micro-pill must leave 4px clearance from #incoming countdown ring',
+  )
+
+  // World map dialog must be full-bleed
+  const atlasDialog = atlasCss.match(/#battle-dialog:has\(#atlas:not\(\[hidden\]\)\)\s*\{[^}]*\}/)?.[0] ?? ''
+  ok(atlasDialog.includes('max-width: none;'), 'atlas dialog must allow full-bleed width')
+  ok(atlasDialog.includes('max-height: none;'), 'atlas dialog must allow full-bleed height')
+  ok(atlasCss.includes('calc(var(--safe-top) + 12px)'), 'atlas header must respect --safe-top')
+  ok(atlasCss.includes('calc(var(--safe-bottom) + 16px)'), 'atlas back button must respect --safe-bottom')
+  ok(
+    atlasCss.includes("#chart[data-pannable='true'][data-dragging='true']"),
+    'atlas grabbing cursor must bind to active drag state (not :active pseudo-class)',
+  )
+  equal(atlasCss.includes("#chart[data-pannable='true']:active"), false, 'remove :active grabbing cursor')
+
+  // Visual viewport anchoring for overlays
+  ok(inputCss.includes('--vv-bottom-gap'), '#input-hints popover must anchor to --vv-bottom-gap')
+  ok(briefingCss.includes('--vv-height'), '#battle-dialog must constrain max-height to --vv-height')
+  ok(audioCss.includes('--vv-height'), '#audio-panel must constrain max-height to --vv-height')
+
+  // Anti-double-deduction checks across modules
+  equal(
+    inputCss.includes('calc(var(--bottom, 16px) + env(safe-area-inset-bottom'),
+    false,
+    '#input-hints popover must not double-add safe-area-inset-bottom on top of --bottom',
+  )
+  ok(introCss.includes('calc(var(--safe-top) +'), 'title/splash content must add --safe-top padding')
+  ok(introCss.includes('calc(var(--safe-bottom) +'), 'title/splash content must add --safe-bottom padding')
+  const splashContent = introCss.match(/\.splash-content\s*\{[^}]*\}/)?.[0] ?? ''
+  ok(splashContent.includes('var(--safe-top)'), '.splash-content must apply --safe-top padding')
+  ok(splashContent.includes('var(--safe-bottom)'), '.splash-content must apply --safe-bottom padding')
+  ok(splashContent.includes('var(--safe-left)'), '.splash-content must apply --safe-left padding')
+  ok(splashContent.includes('var(--safe-right)'), '.splash-content must apply --safe-right padding')
+  ok(audioCss.includes('var(--safe-left)'), 'audio panel must use unified --safe-left')
+  ok(pwaCss.includes('calc(var(--safe-top) + 16px)'), 'fullscreen-tip must pad by --safe-*')
+})
+
+test('visualViewport sync tracks Safari toolbar, sets compact flags, and resizes viewport without rebuilding Battle', () => {
+  const props = new Map<string, string>()
+  const attrs = new Map<string, string>()
+  const docTarget = new FakeTarget()
+  const winTarget = new FakeTarget()
+  const vvTarget = new FakeTarget()
+
+  const vv = {
+    width: 390,
+    height: 844,
+    offsetTop: 0,
+    offsetLeft: 0,
+    scale: 1,
+    addEventListener: (t: string, fn: () => void) => vvTarget.addEventListener(t, fn),
+    removeEventListener: (t: string, fn: () => void) => vvTarget.removeEventListener(t, fn),
+  }
+
+  const doc: FullscreenDocumentLike = {
+    documentElement: {
+      style: {
+        setProperty: (k: string, v: string) => {
+          props.set(k, v)
+        },
+        removeProperty: (k: string) => {
+          props.delete(k)
+        },
+      },
+      setAttribute: (k: string, v: string) => {
+        attrs.set(k, v)
+      },
+      removeAttribute: (k: string) => {
+        attrs.delete(k)
+      },
+    },
+    addEventListener: (t, fn) => docTarget.addEventListener(t, fn),
+    removeEventListener: (t, fn) => docTarget.removeEventListener(t, fn),
+  }
+
+  const win: FullscreenWindowLike = {
+    innerWidth: 390,
+    innerHeight: 844,
+    visualViewport: vv,
+    addEventListener: (t, fn) => winTarget.addEventListener(t, fn),
+    removeEventListener: (t, fn) => winTarget.removeEventListener(t, fn),
+  }
+
+  // Wire a live Battle + viewport resize handler to prove resize never rebuilds Battle
+  const battle = new Battle()
+  let view = viewport(390, 844, 2, { top: 59, bottom: 34 })
+  battle.setView(view)
+  ok(battle.build('ford', 'bow'))
+  ok(battle.launch())
+  waitForContact(battle)
+  for (let i = 0; i < 5; i++) battle.update(0.1)
+  const timeBeforeResize = battle.time
+  ok(timeBeforeResize > 0)
+  const battleRef = battle
+  let resizes = 0
+  let lastLayout = waveMarkerLayout(view)
+
+  const controller = createFullscreenController({
+    doc,
+    win,
+    onResize: () => {
+      resizes++
+      view = viewport(vv.width, vv.height, 2, { top: 0, bottom: 0 })
+      battle.setView(view)
+      lastLayout = waveMarkerLayout(view)
+      // Verify live battle towers still map cleanly into the resized viewport
+      for (const site of sites) {
+        const sp = view.screen(site)
+        ok(sp.x >= 0 && sp.x <= view.width && sp.y >= 0 && sp.y <= view.height)
+      }
+      equal(battle, battleRef)
+    },
+  })
+
+  equal(props.size, 0)
+  equal(attrs.has('data-vv-portrait-compact'), false)
+
+  // Simulate Safari toolbar expanding (390x844 layout -> vv 390x664, offsetTop 12)
+  vv.height = 664
+  vv.offsetTop = 12
+  vvTarget.dispatch('resize')
+  equal(resizes, 1)
+  deepEqual(Object.fromEntries(props), {
+    '--vv-width': '390px',
+    '--vv-height': '664px',
+    '--vv-top': '12px',
+    '--vv-left': '0px',
+    '--vv-right-gap': '0px',
+    '--vv-bottom-gap': '168px',
+  })
+  equal(attrs.get('data-vv-portrait-compact'), 'true')
+  equal(view.height, 664)
+  ok(lastLayout.bounds.bottom <= 664)
+  const hud664 = defaultHudObstacles(view)
+  equal(
+    rectsOverlap(lastLayout.badge, {
+      left: hud664.powers.left - 8,
+      top: hud664.powers.top - 8,
+      right: hud664.powers.right + 8,
+      bottom: hud664.powers.bottom + 8,
+    }),
+    false,
+  )
+
+  // Simulate short landscape visualViewport (844x390 layout -> vv 844x280, offsetTop 6)
+  win.innerWidth = 844
+  win.innerHeight = 390
+  vv.width = 844
+  vv.height = 280
+  vv.offsetTop = 6
+  vvTarget.dispatch('scroll')
+  equal(resizes, 2)
+  equal(props.get('--vv-bottom-gap'), '104px')
+  equal(attrs.get('data-vv-short'), 'true')
+  equal(attrs.get('data-vv-compact-h'), 'true')
+
+  // Pinch-zoom clears --vv-* and flags
+  vv.scale = 1.5
+  syncVisualViewport({ doc, win })
+  equal(props.size, 0)
+  equal(attrs.size, 0)
+
+  // Battle instance & simulation state intact across all viewport changes
+  equal(battle, battleRef)
+  equal(battle.wave, 1)
+  ok(battle.gold >= 180)
+  ok(battle.built.has('ford'))
+  battle.update(0.5)
+  ok(battle.time >= timeBeforeResize + 0.49)
+  controller.destroy()
+})
+
+test('inspectFullBleedImage rejects 5px root border, 24px single-side black bar, and flat monochrome canvas', () => {
+  const w = 120
+  const h = 200
+  const makeRich = () => {
+    const pixels = new Uint8Array(w * h * 4)
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4
+        pixels[i] = 40 + ((x * 3 + y) % 140)
+        pixels[i + 1] = 80 + ((x + y * 2) % 120)
+        pixels[i + 2] = 50 + ((x * 2 + y * 3) % 130)
+        pixels[i + 3] = 255
+      }
+    }
+    return { width: w, height: h, pixels }
+  }
+  const paintRect = (img: { width: number; height: number; pixels: Uint8Array }, x0: number, y0: number, x1: number, y1: number, rgb: [number, number, number]) => {
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const i = (y * img.width + x) * 4
+        img.pixels[i] = rgb[0]
+        img.pixels[i + 1] = rgb[1]
+        img.pixels[i + 2] = rgb[2]
+      }
+    }
+  }
+
+  // Positive control passes even with zero insets
+  const rich = makeRich()
+  const stats = inspectFullBleedImage(rich, { width: w, height: h, insets: { top: 0, bottom: 0 }, scene: 'battle', label: 'pos' })
+  ok(stats.interior.uniqueBins >= 12)
+
+  // Negative 1: 5px root obsidian border around all 4 sides
+  const border5 = makeRich()
+  paintRect(border5, 0, 0, w, 5, [0x14, 0x0e, 0x0e])
+  paintRect(border5, 0, h - 5, w, h, [0x14, 0x0e, 0x0e])
+  paintRect(border5, 0, 0, 5, h, [0x14, 0x0e, 0x0e])
+  paintRect(border5, w - 5, 0, w, h, [0x14, 0x0e, 0x0e])
+  throws(() => inspectFullBleedImage(border5, { width: w, height: h, insets: { top: 20, bottom: 16 }, scene: 'battle', label: 'neg-5px' }))
+
+  // Negative 2: 24px black bar only on left side (even with left inset = 0)
+  const leftBar = makeRich()
+  paintRect(leftBar, 0, 0, 24, h, [0, 0, 0])
+  throws(() => inspectFullBleedImage(leftBar, { width: w, height: h, insets: { top: 20, bottom: 16 }, scene: 'battle', label: 'neg-left24' }))
+
+  // Negative 3: flat all-gray canvas (non-fallback color)
+  const flatGray = makeRich()
+  paintRect(flatGray, 0, 0, w, h, [77, 77, 77])
+  throws(() => inspectFullBleedImage(flatGray, { width: w, height: h, insets: { top: 20, bottom: 16 }, scene: 'battle', label: 'neg-gray' }))
+})
+
+test('computeAtlasPanClamp immediately reclamps panned markers when safe area swaps from right:47 to left:47', () => {
+  // 568x320 with inset:-4% -> chart headroom x=22.72, y=12.8
+  const chartLimit = { x: 22.72, y: 12.8 }
+  const markers = [
+    { left: 60.19, top: 130, right: 139.75, bottom: 220 }, // stage-01
+    { left: 244, top: 86, right: 324, bottom: 176 }, // stage-02
+    { left: 428.25, top: 124, right: 507.81, bottom: 214 }, // stage-03
+  ]
+  const backRight = { left: 443, top: 245, right: 511, bottom: 289 }
+
+  // 1. Under right:47, bottom:21, drag to bottom-left extreme (-22.72, +12.8)
+  const safeRightOnly = { left: 0, top: 0, right: 521, bottom: 299 }
+  const panned = computeAtlasPanClamp({ x: -145, y: 87 }, chartLimit, safeRightOnly, markers, backRight)
+  ok(panned.x < -20, 'under left:0, panning left reaches chart headroom')
+  ok(markers[0]!.left + panned.x < 47, 'pre-swap marker sits in 0..47 left zone')
+
+  // 2. Swap safe area to left:47, bottom:21 (same total width, no resize, no further drag)
+  const safeLeftOnly = { left: 47, top: 0, right: 568, bottom: 299 }
+  const backLeft = { left: 490, top: 245, right: 558, bottom: 289 }
+  const reclamped = computeAtlasPanClamp(panned, chartLimit, safeLeftOnly, markers, backLeft)
+  for (const m of markers) {
+    ok(m.left + reclamped.x >= 47 - 1e-6, `marker left ${m.left + reclamped.x} must be >= 47`)
+    ok(m.right + reclamped.x <= 568 + 1e-6, `marker right ${m.right + reclamped.x} must be <= 568`)
+    ok(m.bottom + reclamped.y <= 299 + 1e-6, `marker bottom ${m.bottom + reclamped.y} must be <= 299`)
+  }
+
+  // 3. computeAtlasPanRange reports pannable=false when safe area eliminates effective movable span
+  const pannableRange = computeAtlasPanRange(chartLimit, safeLeftOnly, markers, backLeft)
+  equal(pannableRange.pannable, true, 'pan headroom with markers inside safe area is pannable')
+  const zeroRange = computeAtlasPanRange(
+    { x: 0, y: 0 },
+    { left: 0, top: 0, right: 1280, bottom: 720 },
+    markers,
+    null,
+  )
+  equal(zeroRange.pannable, false, 'fit-to-viewport chart is not pannable')
+  const squeezedRange = computeAtlasPanRange(
+    { x: 20, y: 0 },
+    { left: 60, top: 0, right: 508, bottom: 320 },
+    markers,
+    null,
+  )
+  equal(squeezedRange.pannable, false, 'safe area squeezing markers to <= 1px span disables panning')
+
+  // 4. Portrait 390x844 (top:59, bottom:34) keeps stage-01/04 star bar strictly above visible bottom-left #chapter-turn
+  const portraitSafe = { left: 0, top: 59, right: 390, bottom: 810 }
+  const portraitMarkers = [
+    { left: 68.67, top: 612, right: 138.48, bottom: 696 }, // stage-01/04 with star bar at rest
+    { left: 230, top: 430, right: 300, bottom: 514 },
+    { left: 85, top: 220, right: 155, bottom: 304 },
+  ]
+  const chapterTurn = { left: 17, top: 712, right: 104.72, bottom: 756 }
+  const mapBack = { left: 306, top: 712, right: 374, bottom: 756 }
+  const dragged = computeAtlasPanClamp(
+    { x: -85, y: 85 },
+    { x: 15.6, y: 33.76 },
+    portraitSafe,
+    portraitMarkers,
+    [mapBack, chapterTurn],
+  )
+  ok(
+    portraitMarkers[0]!.bottom + dragged.y <= chapterTurn.top - 4 + 1e-6,
+    `star bar bottom ${portraitMarkers[0]!.bottom + dragged.y} must stay >= 4px above #chapter-turn top ${chapterTurn.top}`,
+  )
+})
+
+function rectsOverlap(a: Rect, b: Rect): boolean {
+  return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+}
+
+test('waveMarkerLayout maintains 0 overlap with all 4 classes across all 6 stages (43 sites) and dense viewport/safe-area matrix', () => {
+  const cases: readonly { name: string; w: number; h: number; dpr: number; insets?: SafeInsets }[] = [
+    { name: '320x568-0', w: 320, h: 568, dpr: 2 },
+    { name: '320x568-safe', w: 320, h: 568, dpr: 2, insets: { top: 20, bottom: 16 } },
+    { name: '320x568-notch', w: 320, h: 568, dpr: 2, insets: { top: 44, bottom: 34 } },
+    { name: '390x844-0', w: 390, h: 844, dpr: 2 },
+    { name: '390x844-safe', w: 390, h: 844, dpr: 2, insets: { top: 59, bottom: 34 } },
+    { name: '390x664-0', w: 390, h: 664, dpr: 2 },
+    { name: '390x664-safe', w: 390, h: 664, dpr: 2, insets: { top: 59, bottom: 34 } },
+    { name: '568x280-0', w: 568, h: 280, dpr: 2 },
+    { name: '568x280-sym47', w: 568, h: 280, dpr: 2, insets: { left: 47, right: 47, bottom: 21 } },
+    { name: '568x280-r47', w: 568, h: 280, dpr: 2, insets: { right: 47, bottom: 21 } },
+    { name: '568x280-l47', w: 568, h: 280, dpr: 2, insets: { left: 47, bottom: 21 } },
+    { name: '568x320-0', w: 568, h: 320, dpr: 2 },
+    { name: '568x320-24', w: 568, h: 320, dpr: 2, insets: { left: 24, right: 24, bottom: 12 } },
+    { name: '568x320-sym47', w: 568, h: 320, dpr: 2, insets: { left: 47, right: 47, bottom: 21 } },
+    { name: '568x320-r47', w: 568, h: 320, dpr: 2, insets: { right: 47, bottom: 21 } },
+    { name: '568x320-l47', w: 568, h: 320, dpr: 2, insets: { left: 47, bottom: 21 } },
+    { name: '640x280-0', w: 640, h: 280, dpr: 2 },
+    { name: '640x280-sym47', w: 640, h: 280, dpr: 2, insets: { left: 47, right: 47, bottom: 21 } },
+    { name: '640x280-r47', w: 640, h: 280, dpr: 2, insets: { right: 47, bottom: 21 } },
+    { name: '640x280-l47', w: 640, h: 280, dpr: 2, insets: { left: 47, bottom: 21 } },
+    { name: '640x320-0', w: 640, h: 320, dpr: 2 },
+    { name: '640x320-sym47', w: 640, h: 320, dpr: 2, insets: { left: 47, right: 47, bottom: 21 } },
+    { name: '640x320-r47', w: 640, h: 320, dpr: 2, insets: { right: 47, bottom: 21 } },
+    { name: '640x320-l47', w: 640, h: 320, dpr: 2, insets: { left: 47, bottom: 21 } },
+    { name: '641x280-0', w: 641, h: 280, dpr: 2 },
+    { name: '641x280-sym47', w: 641, h: 280, dpr: 2, insets: { left: 47, right: 47, bottom: 21 } },
+    { name: '641x280-r47', w: 641, h: 280, dpr: 2, insets: { right: 47, bottom: 21 } },
+    { name: '641x280-l47', w: 641, h: 280, dpr: 2, insets: { left: 47, bottom: 21 } },
+    { name: '641x320-0', w: 641, h: 320, dpr: 2 },
+    { name: '641x320-sym47', w: 641, h: 320, dpr: 2, insets: { left: 47, right: 47, bottom: 21 } },
+    { name: '641x320-r47', w: 641, h: 320, dpr: 2, insets: { right: 47, bottom: 21 } },
+    { name: '641x320-l47', w: 641, h: 320, dpr: 2, insets: { left: 47, bottom: 21 } },
+    { name: '667x320-0', w: 667, h: 320, dpr: 2 },
+    { name: '667x320-sym47', w: 667, h: 320, dpr: 2, insets: { left: 47, right: 47, bottom: 21 } },
+    { name: '667x320-r47', w: 667, h: 320, dpr: 2, insets: { right: 47, bottom: 21 } },
+    { name: '667x320-l47', w: 667, h: 320, dpr: 2, insets: { left: 47, bottom: 21 } },
+    { name: '844x320-0', w: 844, h: 320, dpr: 2 },
+    { name: '844x320-sym47', w: 844, h: 320, dpr: 2, insets: { left: 47, right: 47, bottom: 21 } },
+    { name: '844x320-r47', w: 844, h: 320, dpr: 2, insets: { right: 47, bottom: 21 } },
+    { name: '844x320-l47', w: 844, h: 320, dpr: 2, insets: { left: 47, bottom: 21 } },
+    { name: '844x320-sym59', w: 844, h: 320, dpr: 2, insets: { left: 59, right: 59, bottom: 21 } },
+    { name: '844x390-0', w: 844, h: 390, dpr: 2 },
+    { name: '844x390-sym47', w: 844, h: 390, dpr: 2, insets: { left: 47, right: 47, bottom: 21 } },
+    { name: '844x390-r47', w: 844, h: 390, dpr: 2, insets: { right: 47, bottom: 21 } },
+    { name: '844x390-l47', w: 844, h: 390, dpr: 2, insets: { left: 47, bottom: 21 } },
+    { name: '844x390-sym59', w: 844, h: 390, dpr: 2, insets: { left: 59, right: 59, bottom: 21 } },
+    { name: '768x1024-0', w: 768, h: 1024, dpr: 2 },
+    { name: '768x1024-safe', w: 768, h: 1024, dpr: 2, insets: { top: 24, bottom: 20 } },
+    { name: '1280x720-0', w: 1280, h: 720, dpr: 1 },
+  ]
+
+  const stageEntries = (['stage-01', 'stage-02', 'stage-03', 'stage-04', 'stage-05', 'stage-06'] as const).map(
+    (id) => [id, stages[id]!.field] as const,
+  )
+  equal(
+    stageEntries.reduce((sum, [, f]) => sum + f.sites.length, 0),
+    43,
+    'expected 43 total tower sites across all 6 stages',
+  )
+  let checked = 0
+
+  for (const [stageId, field] of stageEntries) {
+    for (const c of cases) {
+      checked++
+      const view = viewport(c.w, c.h, c.dpr, c.insets)
+      const opts = markerAvoidance(view, field)
+      const layout = waveMarkerLayout(view, field.sites, opts)
+      const markerPt = waveMarker(view, field.sites, opts)
+      const tag = `${stageId}@${c.name}`
+
+      // Single coordinate source: waveMarker delegates directly to waveMarkerLayout
+      equal(markerPt.x, layout.x, `${tag} waveMarker x matches waveMarkerLayout`)
+      equal(markerPt.y, layout.y, `${tag} waveMarker y matches waveMarkerLayout`)
+
+      // a) Joint bounds strictly inside view.safe and 0 overlap with header & top-right utility
+      ok(layout.bounds.left >= view.safe.left - 1e-6, `${tag} bounds.left ${layout.bounds.left} < safe.left ${view.safe.left}`)
+      ok(layout.bounds.top >= view.safe.top - 1e-6, `${tag} bounds.top ${layout.bounds.top} < safe.top ${view.safe.top}`)
+      ok(layout.bounds.right <= view.safe.right + 1e-6, `${tag} bounds.right ${layout.bounds.right} > safe.right ${view.safe.right}`)
+      ok(layout.bounds.bottom <= view.safe.bottom + 1e-6, `${tag} bounds.bottom ${layout.bounds.bottom} > safe.bottom ${view.safe.bottom}`)
+
+      const overlapsMarker = (r: Rect) => rectsOverlap(layout.badge, r) || rectsOverlap(layout.pillBox, r)
+      const hud = defaultHudObstacles(view)
+      equal(overlapsMarker(hud.header), false, `${tag} overlaps header`)
+      equal(overlapsMarker(hud.utility), false, `${tag} overlaps utility medallions`)
+
+      // b) >= 8px clearance from bottom-left #powers
+      const powersPadded: Rect = {
+        left: hud.powers.left - 8,
+        top: hud.powers.top - 8,
+        right: hud.powers.right + 8,
+        bottom: hud.powers.bottom + 8,
+      }
+      equal(overlapsMarker(powersPadded), false, `${tag} violates 8px clearance from #powers`)
+
+      // c) 0 overlap with all stage tower pads' 44x44 hitboxes
+      for (const site of field.sites) {
+        const sp = view.screen(site)
+        const siteBox: Rect = { left: sp.x - 22, top: sp.y - 22, right: sp.x + 22, bottom: sp.y + 22 }
+        equal(overlapsMarker(siteBox), false, `${tag} overlaps tower pad ${site.id}`)
+      }
+
+      // d) 0 overlap with Kaelen initial spawn 44x44 (foot & hit-center y - 14*scale) & all stage landmarks 44x44
+      const heroStart = view.screen(field.onRoad(field.routeLength * field.startFraction))
+      for (const [label, cy] of [
+        ['foot', heroStart.y],
+        ['hit-center', heroStart.y - 14 * view.scale],
+      ] as const) {
+        const heroBox: Rect = {
+          left: heroStart.x - 22,
+          top: cy - 22,
+          right: heroStart.x + 22,
+          bottom: cy + 22,
+        }
+        equal(overlapsMarker(heroBox), false, `${tag} overlaps Kaelen initial ${label}`)
+      }
+
+      for (const spot of landmarks(view, field.theme)) {
+        const lmBox: Rect = {
+          left: spot.screen.x - 22,
+          top: spot.screen.y - 22,
+          right: spot.screen.x + 22,
+          bottom: spot.screen.y + 22,
+        }
+        equal(overlapsMarker(lmBox), false, `${tag} overlaps landmark ${spot.key}`)
+      }
+
+      // e) 0 overlap with combat-line foe path (x=74..85, y=413) & hero stationed at approach start (85, 413)
+      // Enforced across all viewports with feasible approach corridor (including 568x320-l47/r47, 640/641x280, 844x320, 844x390, all portraits).
+      if (c.name === '568x320-l47' || c.name === '568x320-r47' || c.w >= 640 || view.portrait) {
+        const lineR = Math.max(8, 20 * view.scale)
+        for (const wx of [74, 80, 85]) {
+          const rp = view.screen(point(wx, spawn.y))
+          const foeBox: Rect = { left: rp.x - lineR, top: rp.y - lineR, right: rp.x + lineR, bottom: rp.y + lineR }
+          equal(overlapsMarker(foeBox), false, `${tag} overlaps combat line x=${wx}`)
+        }
+        const entryHero = view.screen(point(spawn.x, spawn.y))
+        const entryHeroBox: Rect = {
+          left: entryHero.x - 22,
+          top: entryHero.y - 14 * view.scale - 22,
+          right: entryHero.x + 22,
+          bottom: entryHero.y - 14 * view.scale + 22,
+        }
+        equal(overlapsMarker(entryHeroBox), false, `${tag} overlaps hero stationed at approach start (85, 413)`)
+      }
+
+      // Dry-bank & approach side invariants
+      ok(view.world(point(layout.x, layout.y)).x < spawn.x, `${tag} must stay on approach side (< spawn.x)`)
+      for (const s of field.stream) {
+        const bank = 72 * s.widthScale * view.scale
+        ok(distance(point(layout.x, layout.y), view.screen(s)) > 23 + bank, `${tag} must stay dry of creek`)
+      }
+
+      // Expanded #scout panel (both ready & early variants) maintains strict 0 overlap with all 4 classes & #incoming
+      for (const variant of ['ready', 'early'] as const) {
+        const scout = scoutPanelLayout(view, field.sites, { ...opts, incoming: layout, variant })
+        const stag = `${tag}[scout:${variant}]`
+        ok(scout.bounds.left >= view.safe.left - 1e-6, `${stag} left outside safe`)
+        ok(scout.bounds.top >= view.safe.top - 1e-6, `${stag} top outside safe`)
+        ok(scout.bounds.right <= view.safe.right + 1e-6, `${stag} right outside safe`)
+        ok(scout.bounds.bottom <= view.safe.bottom + 1e-6, `${stag} bottom outside safe`)
+        equal(rectsOverlap(scout.bounds, hud.header), false, `${stag} overlaps header`)
+        equal(rectsOverlap(scout.bounds, hud.utility), false, `${stag} overlaps utility`)
+        equal(rectsOverlap(scout.bounds, hud.powers), false, `${stag} overlaps #powers`)
+        equal(rectsOverlap(scout.bounds, layout.badge), false, `${stag} overlaps #incoming badge`)
+        equal(rectsOverlap(scout.bounds, layout.pillBox), false, `${stag} overlaps #incoming pill`)
+        for (const site of field.sites) {
+          const sp = view.screen(site)
+          const siteBox: Rect = { left: sp.x - 22, top: sp.y - 22, right: sp.x + 22, bottom: sp.y + 22 }
+          equal(rectsOverlap(scout.bounds, siteBox), false, `${stag} overlaps tower pad ${site.id}`)
+        }
+        for (const [label, cy] of [
+          ['foot', heroStart.y],
+          ['hit-center', heroStart.y - 14 * view.scale],
+        ] as const) {
+          const heroBox: Rect = { left: heroStart.x - 22, top: cy - 22, right: heroStart.x + 22, bottom: cy + 22 }
+          equal(rectsOverlap(scout.bounds, heroBox), false, `${stag} overlaps Kaelen ${label}`)
+        }
+        for (const spot of landmarks(view, field.theme)) {
+          const lmBox: Rect = {
+            left: spot.screen.x - 22,
+            top: spot.screen.y - 22,
+            right: spot.screen.x + 22,
+            bottom: spot.screen.y + 22,
+          }
+          equal(rectsOverlap(scout.bounds, lmBox), false, `${stag} overlaps landmark ${spot.key}`)
+        }
+      }
+    }
+  }
+  equal(checked, stageEntries.length * cases.length)
+})
+
+test('WaveScoutState enforces touch 2-step arming (including after mouse hover & #speed dismiss), non-launching dismiss, and direct mouse/keys launch', () => {
+  const s = new WaveScoutState()
+
+  // Touch: 1st tap opens & arms (never launches), outside dismiss closes without launch
+  equal(s.clickIncoming('touch', 'touch'), 'open')
+  equal(s.open, true)
+  equal(s.armed, true)
+  equal(s.dismiss(), true)
+  equal(s.open, false)
+  equal(s.armed, false)
+  equal(s.dismiss(), false)
+
+  // P1 regression: mouse hover opens unarmed (open=true, armed=false) -> 1st touch tap MUST arm without launching!
+  equal(s.hoverEnter('mouse'), true)
+  equal(s.open, true)
+  equal(s.armed, false)
+  equal(s.clickIncoming('touch', 'touch'), 'open')
+  equal(s.open, true)
+  equal(s.armed, true)
+  // 2nd touch tap now launches
+  equal(s.clickIncoming('touch', 'touch'), 'launch')
+  equal(s.open, false)
+  equal(s.armed, false)
+
+  // P2 regression: dismiss (e.g. clicking #speed while armed) disarms so next touch tap only re-arms
+  equal(s.clickIncoming('touch', 'touch'), 'open')
+  equal(s.armed, true)
+  equal(s.dismiss(), true)
+  equal(s.armed, false)
+  equal(s.clickIncoming('touch', 'touch'), 'open')
+  equal(s.armed, true)
+  equal(s.clickIncoming('touch', 'touch'), 'launch')
+
+  // Touch: 1st tap opens -> tap #summon inside #scout launches & closes
+  equal(s.clickIncoming('touch', 'touch'), 'open')
+  equal(s.clickSummon(), 'launch')
+  equal(s.open, false)
+  equal(s.armed, false)
+
+  // Touch hover events are ignored
+  equal(s.hoverEnter('touch'), false)
+  equal(s.open, false)
+
+  // Mouse: hover opens unarmed, leave closes; direct click launches immediately
+  equal(s.hoverEnter('mouse'), true)
+  equal(s.open, true)
+  equal(s.armed, false)
+  equal(s.hoverLeave('mouse'), true)
+  equal(s.open, false)
+  equal(s.hoverEnter('mouse'), true)
+  equal(s.clickIncoming('mouse', 'mouse'), 'launch')
+  equal(s.open, false)
+
+  // Keys/gamepad fallback launches directly
+  equal(s.clickIncoming('', 'keys'), 'launch')
+  equal(s.clickIncoming('', 'gamepad'), 'launch')
+})
+
+test('#15+#19 integration: asymmetric safe areas and side swaps align entrance(view) to physical visible.left, keep constant enemy speed, and extend approach road past furthest spawn', () => {
+  const configs: readonly { name: string; w: number; h: number; dpr: number; insets?: SafeInsets }[] = [
+    { name: 'ultrawide-2400x320-l120', w: 2400, h: 320, dpr: 2, insets: { left: 120, right: 0, bottom: 21 } },
+    { name: 'ultrawide-2400x320-r120', w: 2400, h: 320, dpr: 2, insets: { left: 0, right: 120, bottom: 21 } },
+    { name: 'ultrawide-2400x320-sym120', w: 2400, h: 320, dpr: 2, insets: { left: 120, right: 120, bottom: 21 } },
+    { name: 'landscape-844x390-sym59', w: 844, h: 390, dpr: 2, insets: { left: 59, right: 59, bottom: 21 } },
+    { name: 'landscape-844x320-r47', w: 844, h: 320, dpr: 2, insets: { left: 0, right: 47, bottom: 21 } },
+    { name: 'landscape-844x320-l47', w: 844, h: 320, dpr: 2, insets: { left: 47, right: 0, bottom: 21 } },
+    { name: 'portrait-390x844-safe', w: 390, h: 844, dpr: 2, insets: { top: 59, bottom: 34 } },
+    { name: 'portrait-320x568-safe', w: 320, h: 568, dpr: 2, insets: { top: 20, bottom: 16 } },
+    { name: 'tall-320x2400-safe', w: 320, h: 2400, dpr: 2, insets: { top: 59, bottom: 90 } },
+  ]
+  const allKinds = Object.keys(foes) as FoeKind[]
+
+  for (const c of configs) {
+    const view = viewport(c.w, c.h, c.dpr, c.insets)
+    const reach = Math.max(view.width, view.height) / view.scale + 320
+    const outerX = approachOuterX(reach, view.visible.left)
+    const startOf = entrance(view)
+
+    // Physical canvas outer edge aligns exactly with view.visible.left (never double-deducting safe insets)
+    const physicalEdgeWorldX = view.world(point(0, view.height)).x
+    ok(
+      Math.abs(physicalEdgeWorldX - view.visible.left) < 1e-6,
+      `${c.name}: physical edge ${physicalEdgeWorldX} != visible.left ${view.visible.left}`,
+    )
+
+    // Approach road extends at least to view.visible.left - 40 AND covers furthest boss offscreen spawn
+    ok(
+      outerX <= view.visible.left - 40 + 1e-6,
+      `${c.name}: approachOuterX ${outerX} must be <= visible.left - 40 (${view.visible.left - 40})`,
+    )
+    const furthestSpawnWorldX = Math.min(...allKinds.map((k) => spawn.x + startOf(k)))
+    ok(
+      outerX <= furthestSpawnWorldX + 1e-6,
+      `${c.name}: approachOuterX ${outerX} must cover furthest boss spawn ${furthestSpawnWorldX}`,
+    )
+
+    // Fixed x = 74 (entryProgress = -11) combat line, world/screen roundtrip, and normal per-kind constant march speed
+    equal(entryX, 74)
+    equal(entryProgress, -11)
+    const entry = stages['stage-01']!.field.onRoad(entryProgress)
+    ok(distance(view.world(view.screen(entry)), entry) < 1e-8, `${c.name}: view.world(view.screen(entry)) roundtrip`)
+    for (const kind of allKinds) {
+      const p0 = startOf(kind)
+      const worldStartX = spawn.x + p0
+      ok(
+        worldStartX < view.visible.left - 1 / view.scale + 1e-6,
+        `${c.name} ${kind}: spawn ${worldStartX} must start beyond physical visible.left ${view.visible.left}`,
+      )
+      const ticks = marchTicks(kind, view)
+      const stride = foes[kind].speed * step
+      ok(p0 + (ticks - 1) * stride < entryProgress, `${c.name} ${kind}: crosses early`)
+      ok(p0 + ticks * stride >= entryProgress, `${c.name} ${kind}: fails to cross at marchTicks`)
+      ok(unitScale(view) >= 1 && unitScale(view) <= 1.44)
+    }
+
+    // Battle respects awaitingFirstEnemy until the tick after the final approach stride reaches entryX = 74
+    const game = new Battle()
+    game.setView(view)
+    ok(game.launch())
+    const impTicks = marchTicks('imp', view)
+    for (let i = 0; i < impTicks; i++) game.update(step)
+    equal(game.awaitingFirstEnemy, true, `${c.name}: should stay awaiting during opening approach strides`)
+    equal(game.time, 0, `${c.name}: combat clock stays 0 during opening march`)
+    game.update(step)
+    equal(game.awaitingFirstEnemy, false, `${c.name}: should activate on first combat tick after marchTicks`)
+    ok(game.enemies[0]!.pos.x >= entryX - 1e-6, `${c.name}: first active enemy crossed x=74`)
+  }
+})

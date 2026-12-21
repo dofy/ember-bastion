@@ -4,6 +4,7 @@ export {
   isFullscreenSupported,
   isIOS,
   isStandalone,
+  syncVisualViewport,
   toggleFullscreen,
   type FullscreenController,
   type FullscreenControllerOptions,
