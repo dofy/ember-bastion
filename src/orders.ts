@@ -13,7 +13,7 @@ export type BattleOrder =
   | { type: 'tower.upgrade'; choice: Upgrade }
   | { type: 'target.confirm'; point: Point }
 
-const images: Record<Power, string> = {
+const images: Record<typeof powersOrder[number], string> = {
   move: '<path d="M0 40Q1 27 13 26H28Q37 28 40 40" fill="#3a9662"/><path d="M6 26Q5 1 20 3Q35 4 35 27L27 32L12 30Z" fill="#89412b"/><path d="M10 18L11 12L28 11L31 20Q29 30 20 31Q11 28 10 18Z" fill="#ffce91"/><path d="M6 21Q6 0 23 4Q37 5 33 22L27 13L19 17L21 12L10 20L8 29Z" fill="#a95328"/><path d="M12 11L20 6L27 8" stroke="#ee9645" fill="none"/><path d="M14 20L18 21M23 21L27 19" stroke-width="3.5"/><path d="M9 28L20 33L31 27L26 38H12Z" fill="#2f9951"/><path d="M20 30L24 34L20 39L16 34Z" fill="#ffd759"/>',
   rain: '<path d="M4 25L11 10L13 16L30 2L25 13L37 7L27 29Q16 42 4 32Z" fill="#ff5627"/><path d="M8 27L22 13L19 22L30 15L22 31Z" fill="#ffe478" stroke="none"/><path d="M5 27L12 21L21 23L23 31L16 37L8 35Z" fill="#733531"/><path d="M7 27L12 25L14 31L21 30" fill="none" stroke="#ff9c42"/>',
   aid: '<path d="M5 10L20 4L35 10L32 26L20 37L8 26Z" fill="#aecce4"/><path d="M10 13L20 9L30 13L28 24L20 31L12 24Z" fill="#2c6abd"/><path d="M20 12V27M14 18H26" stroke="#ffeb95" stroke-width="4"/>',

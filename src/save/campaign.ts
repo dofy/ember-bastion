@@ -2,7 +2,7 @@ import { AchievementRun, include, investment, reconcile } from '../achievements/
 import type { AchievementId, Entry } from '../achievements/catalog.ts'
 import type { BattleEvent } from '../battle/events.ts'
 import type { Battle } from '../battle/game.ts'
-import { heroId } from '../battle/hero.ts'
+import { heroId, heroUnlocked, heroXpFor, type HeroId } from '../battle/hero.ts'
 import { available, isSecret, starsFor } from '../campaign/rules.ts'
 import { secretUnlocks, validFind } from '../campaign/gates.ts'
 import { balance, prices, talentIds, type Talent } from '../campaign/talents.ts'
@@ -14,7 +14,7 @@ type StoragePort = Pick<Storage, 'getItem' | 'setItem'>
 
 export function recordResult(save: Save, game: Battle) {
   if (game.phase !== 'won' || game.lives <= 0 || !available(game.mission, save)) return false
-  const { stage, mode, difficulty } = game.mission
+  const { stage, mode, difficulty, hero } = game.mission
   const record = (save.clears[stage] ??= {})
   if (isSecret(stage)) {
     include(save.secretStages.cleared, stage)
@@ -26,8 +26,9 @@ export function recordResult(save: Save, game: Battle) {
       if (difficulty === 'veteran') include(save.sets.veteranStagesCleared, stage)
     } else include(save.challengeBadges[mode], stage)
   }
-  if (mode === 'campaign') include(save.sets.heroesClearedWith, heroId)
-  save.heroXp = Math.max(save.heroXp, game.hero.xp)
+  if (mode === 'campaign') include(save.sets.heroesClearedWith, hero)
+  save.heroXpById[hero] = Math.max(heroXpFor(hero, save), game.hero.xp)
+  save.heroXp = save.heroXpById[heroId]
   return true
 }
 
@@ -111,6 +112,12 @@ export class CampaignStore {
     if (game.phase !== 'won') return
     this.refresh()
     if (recordResult(this.data, game)) this.commit()
+  }
+  selectHero(id: HeroId, previous = this.data.selectedHero) {
+    this.refresh()
+    if (!heroUnlocked(id) || previous === id || this.data.selectedHero === id) return
+    this.data.selectedHero = id
+    this.persist()
   }
   discover(id: string) {
     this.refresh()

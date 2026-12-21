@@ -1,7 +1,7 @@
 import { distance, point, type Point, type Site, type View } from '../world.ts'
 import { afflict, fire, impact, upgradeGuards } from './arsenal.ts'
 import { forms, nextForm, saleValue, type Upgrade, type Form } from './growth.ts'
-import { Warden, approach, heroId, type Power } from './hero.ts'
+import { Warden, approach, type Power } from './hero.ts'
 import { applyPower, guards, updatePowers, type Lava, type Meteor, type Reinforcements } from './abilities.ts'
 import { erupt, hurtGuard, updateAshfalls, valkorn, type Ashfall } from './obsidian.ts'
 import type { BattleEvent, BattleEventListener, DamageSource } from './events.ts'
@@ -35,6 +35,8 @@ export type Enemy = {
   poison?: number
   poisonTick?: number
   hex?: number
+  root?: number
+  stun?: number
 }
 export type Guard = {
   maxHp: number
@@ -92,6 +94,10 @@ export type Effect = {
     | 'move'
     | 'slash'
     | 'horn'
+    | 'starfall'
+    | 'roots'
+    | 'quake'
+    | 'bulwark'
     | 'level'
     | 'beam'
     | 'bolt'
@@ -174,6 +180,7 @@ export class Battle {
       this.mission.heroXp,
       this.mission.levelCap,
       this.field.onRoad(this.field.routeLength * this.field.startFraction),
+      this.mission.hero,
     )
   }
 
@@ -264,9 +271,10 @@ export class Battle {
 
   cast(power: Power, pos: Point) {
     if (!applyPower(this, power, pos)) return false
+    const heroId = this.mission.hero
     if (power === 'move') this.emit({ type: 'hero.move', heroId })
-    else if (power === 'horn' || power === 'slash') this.emit({ type: 'hero.skill', heroId, skillId: power })
-    else this.emit({ type: 'spell.cast', spellId: power })
+    else if (power === 'rain' || power === 'aid') this.emit({ type: 'spell.cast', spellId: power })
+    else this.emit({ type: 'hero.skill', heroId, skillId: power })
     return true
   }
 
@@ -387,7 +395,8 @@ export class Battle {
 
   hurt(e: Enemy, kind: DamageSource, damage: number, penetration = 0, spellId?: 'rain' | 'aid') {
     if (e.hp <= 0 || e.progress < entryProgress || e.progress >= this.field.routeLength) return
-    e.hp -= damageAfterArmor(kind, e.kind, damage, penetration, !!e.hex)
+    const channel = kind === 'hero' && this.hero.id === 'hero_elara' ? 'magic' : kind
+    e.hp -= damageAfterArmor(channel, e.kind, damage, penetration, !!e.hex)
     e.hit = 0.07
     this.emit({ type: 'enemy.hit', sourceKind: kind, enemyId: e.id })
     if (e.hp <= 0) {
@@ -473,7 +482,7 @@ export class Battle {
         else this.hurt(enemy, 'spell', damage, 0, 'aid')
         g.cool = form?.interval ?? 0.85
       }
-      if (g.hp > 0 && enemy.hp > 0 && enemy.attack <= 0) {
+      if (g.hp > 0 && enemy.hp > 0 && enemy.attack <= 0 && !enemy.stun) {
         enemy.attack = 1
         hurtGuard(this, g, foes[enemy.kind].damage)
       }
@@ -555,6 +564,11 @@ export class Battle {
             this.effect(ally.pos, 'heal', 0, undefined, unitHoverOffset(ally.kind))
           }
         }
+      }
+      if (e.root || e.stun) {
+        if (e.root) e.root = Math.max(0, e.root - dt)
+        if (e.stun) e.stun = Math.max(0, e.stun - dt)
+        continue
       }
       if (blocked.has(e)) continue
       e.progress += dt * foes[e.kind].speed * (e.haste ? 1.45 : 1) * (e.poison ? 0.65 : 1)

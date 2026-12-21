@@ -10,6 +10,7 @@ import {
 } from '../campaign/rules.ts'
 import { earnedStars, readTalents, spentStars, talentAchievement, type Talents } from '../campaign/talents.ts'
 import { restoreBook } from '../bestiary/roster.ts'
+import { experience, heroId, heroIds, heroUnlocked, type HeroId } from '../battle/hero.ts'
 import { secretUnlocks, validFind } from '../campaign/gates.ts'
 export { mainEggIds, secretUnlocks } from '../campaign/gates.ts'
 
@@ -26,13 +27,15 @@ export interface AchievementSaveV2 {
     lv4BranchesBuilt: string[]
     veteranStagesCleared: StageId[]
     bestiarySeen: string[]
-    heroesClearedWith: string[]
+    heroesClearedWith: HeroId[]
   }
 }
 export type Save = AchievementSaveV2 & {
   talents: Talents
   talentRevision: number
   heroXp: number
+  heroXpById: Record<HeroId, number>
+  selectedHero: HeroId
   clears: Partial<Record<PlayableStageId, Partial<Record<Mode, Difficulty[]>>>>
 }
 export function fresh(): Save {
@@ -41,6 +44,8 @@ export function fresh(): Save {
     talents: {},
     talentRevision: 0,
     heroXp: 0,
+    heroXpById: { hero_kaelen: 0, hero_elara: 0, hero_borrik: 0 },
+    selectedHero: heroId,
     campaignStars: {},
     clears: {},
     challengeBadges: { heroic: [], iron: [] },
@@ -112,8 +117,10 @@ export function decodeRecord(value: unknown) {
   const legacy = r.version === 1
   if (!legacy && r.version !== 2) throw new Error('Unsupported save format')
   const s = fresh()
-  if (typeof r.heroXp === 'number' && Number.isSafeInteger(r.heroXp) && r.heroXp >= 0)
-    s.heroXp = Math.min(90, r.heroXp)
+  const xp = object(r.heroXpById)
+  for (const id of heroIds) s.heroXpById[id] = experience(xp[id])
+  s.heroXp = s.heroXpById[heroId] = Math.max(experience(r.heroXp), s.heroXpById[heroId])
+  if (heroUnlocked(r.selectedHero)) s.selectedHero = r.selectedHero
   for (const [key, stars] of Object.entries(object(r.campaignStars ?? (legacy ? r.stars : null)))) {
     const id = stageId(key, legacy)
     if (id && typeof stars === 'number' && Number.isInteger(stars) && stars >= 1 && stars <= 3)
@@ -166,8 +173,11 @@ export function decodeRecord(value: unknown) {
   const peak = Math.max(s.progress[talentAchievement] ?? 0, spentStars(s.talents))
   if (peak) s.progress[talentAchievement] = Math.min(earnedStars(s.campaignStars), peak)
   const sets = object(r.sets)
-  for (const k of ['bossesDefeated', 'lv4BranchesBuilt', 'heroesClearedWith'] as const)
+  for (const k of ['bossesDefeated', 'lv4BranchesBuilt'] as const)
     s.sets[k] = list(sets[k])
+  s.sets.heroesClearedWith = list(sets.heroesClearedWith).filter(heroUnlocked)
+  if (!('heroesClearedWith' in sets) && !('heroXpById' in r) && !('selectedHero' in r) &&
+      earnedStars(s.campaignStars) > 0) s.sets.heroesClearedWith.push(heroId)
   s.sets.veteranStagesCleared = mainStages(sets.veteranStagesCleared, legacy)
   const seen = restoreBook(list(sets.bestiarySeen), s.sets.bossesDefeated, s.sets.lv4BranchesBuilt)
   s.sets.bestiarySeen = seen

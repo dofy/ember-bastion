@@ -1,5 +1,6 @@
 import type { BattleEvent, TowerKind } from '../battle/events.ts'
 import type { Battle } from '../battle/game.ts'
+import { heroId, heroIds, heroXpFor } from '../battle/hero.ts'
 import { bookProgress, bosses, formId, specializations } from '../bestiary/roster.ts'
 import { starsFor, storyIds } from '../campaign/rules.ts'
 import { localFinds, mainEggIds, secretUnlocks } from '../campaign/gates.ts'
@@ -8,7 +9,6 @@ import { entries, type AchievementId, type Entry } from './catalog.ts'
 
 export { bookProgress }
 
-const heroes = ['hero_kaelen', 'hero_elara', 'hero_borrik']
 const individual: Partial<Record<AchievementId, string>> = {
   'ach.egg.morning_meal': 'egg.s01.windmill_meal',
   'ach.egg.waterfall_whisper': 'egg.s01.waterfall_vault',
@@ -39,6 +39,7 @@ export function investment(save: Save, spent: number) {
 // Legacy records carry no proof of a flawless run, its tower mix or launch timing.
 export function reconcile(save: Save, instant: AchievementId[] = []): Entry[] {
   const { sets, campaignStars: stars, progress, challengeBadges, secretStages } = save
+  save.heroXp = save.heroXpById[heroId] = heroXpFor(heroId, save)
   const earned = storyIds.reduce((n, id) => n + (stars[id] ?? 0), 0)
   const investmentKey = 'ach.prog.upgrades_25'
   if (progress[investmentKey]) progress[investmentKey] = Math.min(earned, progress[investmentKey])
@@ -78,8 +79,9 @@ export function reconcile(save: Save, instant: AchievementId[] = []): Entry[] {
     'ach.challenge.iron_all': iron,
     'ach.prog.first_lv4': Number(branches > 0),
     'ach.prog.all_8_lv4': branches,
-    'ach.prog.all_heroes': count(sets.heroesClearedWith, heroes),
-    'ach.prog.hero_max': Number(save.heroXp >= 90),
+    'ach.prog.all_heroes': count(sets.heroesClearedWith, heroIds),
+    'ach.prog.hero_max': Number('ach.prog.hero_max' in save.unlocked ||
+      instant.includes('ach.prog.hero_max') || heroIds.some((id) => save.heroXpById[id] >= 90)),
     'ach.prog.campaign_clear': Number(storyIds.every((id) => stars[id]) && sets.bossesDefeated.includes('boss_valkorn')),
   }
   const unlocked: Entry[] = []

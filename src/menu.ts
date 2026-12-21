@@ -64,7 +64,7 @@ export class Menu {
     if (same) return 'ui.cancel' as const
     const meta = powers[power]
     if (!canAim(game, power)) {
-      const remaining = Math.ceil(game.hero.cooldown[power])
+      const remaining = Math.ceil(game.hero.remaining(power))
       explain(
         meta.name,
         restricted(game.mission.mode, power)
