@@ -1,6 +1,8 @@
-/* Intro Cutscene (#intro-overlay) & Title Screen (#title-screen) */
+/* First-Visit Unlock Splash (#intro-splash), Intro Cutscene (#intro-overlay) & Title Screen (#title-screen) */
 
-/* Hide battle HUD controls cleanly while on intro or title scenes */
+/* Hide battle HUD controls cleanly while on splash, intro, or title scenes */
+main[data-scene='splash']
+  > :is(header, #pause, #incoming, #scout, #level, #summon, #powers, #ring, #cancel, output, #audio-control, #fullscreen-btn),
 main[data-scene='intro']
   > :is(header, #pause, #incoming, #scout, #level, #summon, #powers, #ring, #cancel, output, #audio-control, #fullscreen-btn),
 main[data-scene='title']
@@ -27,6 +29,234 @@ main[data-scene='title'] #fullscreen-btn {
   }
   main[data-scene='title'] #fullscreen-btn {
     right: calc(var(--right, 10px) + 52px);
+  }
+}
+
+/* ==========================================================================
+   0. First-Visit Audio Unlock Splash (#intro-splash)
+   ========================================================================== */
+#intro-splash {
+  position: absolute;
+  inset: 0;
+  z-index: 18;
+  overflow: hidden;
+  background: #1a111f;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  cursor: pointer;
+  opacity: 1;
+  transition: opacity 260ms ease-out;
+}
+
+#intro-splash[data-exiting='true'],
+#intro-splash.is-exiting {
+  opacity: 0;
+  pointer-events: auto;
+  cursor: default;
+}
+
+#intro-splash[data-exiting='true'] #splash-mute,
+#intro-splash.is-exiting #splash-mute {
+  pointer-events: none;
+}
+
+#splash-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+#splash-mute {
+  position: absolute;
+  top: var(--top, 14px);
+  right: var(--right, 17px);
+  z-index: 3;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: #ffda78;
+  background: linear-gradient(#47342af2, #231a14f5);
+  border: 2px solid #ac8142;
+  box-shadow:
+    inset 0 0 0 2px #33251b,
+    0 0 0 3px #1e1714,
+    0 5px 0 2px #10151470;
+  pointer-events: auto;
+}
+
+#splash-mute:hover {
+  filter: brightness(1.16);
+}
+
+#splash-mute[data-muted='true'] {
+  border-color: #c25c46;
+  background: linear-gradient(#562a23f2, #2c1614f5);
+  color: #ff8e7a;
+}
+
+#splash-mute[data-zero-volume='true'] {
+  opacity: 0.78;
+}
+
+#splash-mute svg {
+  width: 24px;
+  height: 24px;
+  display: block;
+  pointer-events: none;
+  stroke: #1e1714;
+  stroke-width: 2.2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.splash-content {
+  position: relative;
+  z-index: 2;
+  width: min(520px, calc(100% - 20px));
+  height: 100%;
+  max-height: 100%;
+  padding: clamp(28px, 6vh, 58px) 8px clamp(26px, 5.5vh, 52px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  text-align: center;
+  pointer-events: none;
+}
+
+main:is([data-input='keys'], [data-input='gamepad']) .splash-content {
+  padding-bottom: 66px;
+}
+
+.splash-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 18px 10px;
+  border-radius: 20px;
+  background: radial-gradient(ellipse at center, rgba(22, 12, 20, 0.56) 0%, rgba(22, 12, 20, 0) 76%);
+}
+
+.splash-crest {
+  display: grid;
+  place-items: center;
+  filter: drop-shadow(0 6px 14px rgba(10, 6, 10, 0.72));
+}
+
+.splash-crest-svg {
+  width: 96px;
+  height: 102px;
+}
+
+.splash-heading {
+  margin: 0;
+  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-size: clamp(34px, 6vw, 54px);
+  font-weight: 900;
+  line-height: 1.08;
+  letter-spacing: 0.16em;
+  padding-left: 0.16em;
+  color: #ffe896;
+  background: linear-gradient(180deg, #fff7c9 0%, #f4c156 54%, #c2781c 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 3px 0 #1e1714) drop-shadow(0 0 2px #1e1714) drop-shadow(0 8px 18px rgba(10, 5, 8, 0.8));
+}
+
+.splash-sub {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: clamp(12px, 1.8vw, 16px);
+  font-weight: 800;
+  letter-spacing: 0.34em;
+  padding-left: 0.34em;
+  color: #f6d58b;
+  text-shadow:
+    0 2px 0 #1e1714,
+    0 0 10px rgba(242, 134, 48, 0.45);
+}
+
+.splash-tagline {
+  margin: 4px 0 0;
+  padding: 4px 14px;
+  border-radius: 999px;
+  background: rgba(24, 15, 18, 0.68);
+  border: 1px solid rgba(229, 169, 59, 0.45);
+  color: #f8e5b8;
+  font-size: clamp(12px, 1.8vw, 15px);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-shadow: 0 1px 2px #0f0808;
+}
+
+#splash-prompt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 11px 22px;
+  border-radius: 999px;
+  color: #fff3c4;
+  font-family: 'Songti SC', 'Noto Serif SC', system-ui, sans-serif;
+  font-size: clamp(14px, 2.2vw, 17px);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  line-height: 1.25;
+  white-space: nowrap;
+  text-shadow: 0 2px 2px #120908;
+  background: linear-gradient(180deg, rgba(64, 42, 30, 0.94) 0%, rgba(30, 20, 16, 0.96) 100%);
+  border: 2px solid #e5a93b;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 232, 162, 0.28),
+    inset 0 0 0 2px #2f1f16,
+    0 0 0 3px #1e1714,
+    0 8px 22px rgba(0, 0, 0, 0.56);
+  pointer-events: none;
+}
+
+.splash-prompt-icon {
+  flex: 0 0 auto;
+  width: 19px;
+  height: 19px;
+  display: block;
+}
+
+.splash-prompt-text {
+  display: inline-block;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #splash-prompt {
+    animation: splash-breathe 2.2s ease-in-out infinite alternate;
+  }
+  @keyframes splash-breathe {
+    from {
+      opacity: 0.65;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #splash-prompt {
+    animation: none;
+    opacity: 1;
   }
 }
 
@@ -341,10 +571,10 @@ main:is([data-input='keys'], [data-input='gamepad']) .title-content {
   filter: brightness(1.15);
 }
 
-/* Crisp warm-gold focus ring on intro & title buttons for keyboard & gamepad */
+/* Crisp warm-gold focus ring on splash, intro & title buttons for keyboard & gamepad */
 main:is([data-input='keys'], [data-input='gamepad'])
-  :is(#intro-overlay, #title-screen)
-  button:focus {
+  :is(#intro-splash, #intro-overlay, #title-screen)
+  :is(button, #splash-prompt):focus {
   outline: 3px solid #ffe787;
   outline-offset: 3px;
   box-shadow:
@@ -379,6 +609,48 @@ main:is([data-input='keys'], [data-input='gamepad'])
    ========================================================================== */
 
 /* Compact landscape mobile (844x390, 568x320-safe) */
+@media (orientation: landscape) and (max-height: 460px) {
+  #splash-mute {
+    top: var(--top, 9px);
+    right: var(--right, 10px);
+  }
+  .splash-content {
+    width: min(460px, calc(100% - 20px));
+    padding: 10px 8px 12px;
+    gap: 6px;
+  }
+  main:is([data-input='keys'], [data-input='gamepad']) .splash-content {
+    padding-bottom: 12px;
+  }
+  .splash-brand {
+    gap: 2px;
+    padding: 2px 14px 4px;
+  }
+  .splash-crest-svg {
+    width: 52px;
+    height: 55px;
+  }
+  .splash-heading {
+    font-size: 30px;
+  }
+  .splash-sub {
+    font-size: 11px;
+    letter-spacing: 0.26em;
+  }
+  .splash-tagline {
+    display: none;
+  }
+  #splash-prompt {
+    padding: 8px 18px;
+    font-size: 14px;
+    letter-spacing: 0.08em;
+  }
+  .splash-prompt-icon {
+    width: 17px;
+    height: 17px;
+  }
+}
+
 @media (max-height: 480px) {
   .intro-top-bar {
     padding: 8px 10px 0 10px;
@@ -404,7 +676,7 @@ main:is([data-input='keys'], [data-input='gamepad'])
     gap: 8px;
   }
   main:is([data-input='keys'], [data-input='gamepad']) .title-content {
-    padding-bottom: 44px;
+    padding-bottom: 12px;
   }
   .title-brand {
     gap: 2px;
@@ -449,6 +721,24 @@ main:is([data-input='keys'], [data-input='gamepad'])
 
 /* Ultra-short landscape (568x320-safe: ~520x308 inner) */
 @media (max-height: 340px) {
+  .splash-content {
+    padding: 8px 8px 10px;
+  }
+  .splash-crest-svg {
+    width: 40px;
+    height: 42px;
+  }
+  .splash-heading {
+    font-size: 24px;
+  }
+  .splash-sub {
+    font-size: 10px;
+  }
+  #splash-prompt {
+    padding: 7px 14px;
+    font-size: 13px;
+    letter-spacing: 0.06em;
+  }
   .title-content {
     padding: 8px 6px 12px;
     justify-content: center;
@@ -484,6 +774,40 @@ main:is([data-input='keys'], [data-input='gamepad'])
 
 /* Ultra-narrow portrait (320x568-safe) */
 @media (max-width: 360px) {
+  #splash-mute {
+    top: var(--top, 9px);
+    right: var(--right, 10px);
+  }
+  .splash-content {
+    width: calc(100% - 12px);
+    padding: 56px 4px 20px;
+    gap: 12px;
+  }
+  .splash-crest-svg {
+    width: 72px;
+    height: 76px;
+  }
+  .splash-heading {
+    font-size: 32px;
+    letter-spacing: 0.12em;
+  }
+  .splash-tagline {
+    font-size: 12px;
+    padding: 4px 10px;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+  #splash-prompt {
+    max-width: calc(100% - 4px);
+    padding: 9px 14px;
+    gap: 6px;
+    font-size: 13px;
+    letter-spacing: 0.04em;
+  }
+  .splash-prompt-icon {
+    width: 16px;
+    height: 16px;
+  }
   .intro-act-badge {
     font-size: 11px;
     padding: 4px 9px;

@@ -1,4 +1,4 @@
-export type Screen = 'intro' | 'title' | 'map' | 'battle'
+export type Screen = 'splash' | 'intro' | 'title' | 'map' | 'battle'
 export type Layer = 'map' | 'fullscreen' | 'pause' | 'result' | 'briefing' | 'achievements' | 'skills'
 export class Scenes {
   private base: Screen = 'battle'

@@ -20,12 +20,16 @@ import type {
 } from './types.ts'
 
 export {
+  canTurnAtlasChapter,
   createFocusOverlay,
+  findAtlasChapterTurnTrigger,
   findRingNeighbor,
   findSpatialNeighbor,
+  focusFirstAtlasStage,
   getModalFocusables,
   resolveTopmostModal,
   stepModalFocus,
+  turnAtlasChapter,
   type FocusOverlay,
 } from './focus.ts'
 export {
@@ -48,6 +52,7 @@ export {
   type HintEntry,
   type HintsUi,
   type HintsUpdateOptions,
+  type InputHintState,
 } from './hints.ts'
 export { bindPointerBridge, DRAG_THRESHOLD_PX, isPointerMode, type PointerBridge } from './pointer.ts'
 export {
@@ -74,6 +79,30 @@ export type {
 
 function isButtonElement(target: EventTarget | null): boolean {
   return typeof HTMLButtonElement !== 'undefined' && target instanceof HTMLButtonElement
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!target || typeof target !== 'object') return false
+  const el = target as {
+    tagName?: string
+    type?: string
+    isContentEditable?: boolean
+  }
+  if (el.isContentEditable) return true
+  const tag = el.tagName?.toUpperCase()
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return true
+  if (tag === 'INPUT') {
+    const inputType = (el.type ?? 'text').toLowerCase()
+    return (
+      inputType !== 'range' &&
+      inputType !== 'button' &&
+      inputType !== 'submit' &&
+      inputType !== 'reset' &&
+      inputType !== 'checkbox' &&
+      inputType !== 'radio'
+    )
+  }
+  return false
 }
 
 function getButtonPoint(btn: HTMLElement): Point {
@@ -126,6 +155,7 @@ export function bindInput(options: BindInputOptions): InputController {
     const modal = options.getOpenModal()
     if (modal) return modal.id === 'atlas' ? 'map' : 'modal'
     const screen = options.getScreenContext?.()
+    if (screen === 'splash') return 'splash'
     if (screen === 'intro') return 'intro'
     if (screen === 'title') return 'title'
     if (options.getGame().ended) return 'ended'
@@ -187,6 +217,8 @@ export function bindInput(options: BindInputOptions): InputController {
     hintsUi.update(mode, context, {
       audioLocked: options.isAudioUnlocked ? !options.isAudioUnlocked() : false,
       topLayer: (context === 'modal' || context === 'map') && isNativeDialogModal(modal),
+      canTurnChapter: context === 'map' ? Boolean(options.canTurnChapter?.()) : false,
+      splashMuteFocused: context === 'splash' ? Boolean(options.isSplashMuteFocused?.()) : false,
     })
   }
 
@@ -305,6 +337,17 @@ export function bindInput(options: BindInputOptions): InputController {
 
     const key = e.key.toLowerCase()
 
+    // Block auto-repeated Enter/Space across all scenes before modal branching so held keys
+    // never trigger native <button> detail=0 click cascades (title -> map -> briefing).
+    if (
+      e.repeat &&
+      (key === 'enter' || key === ' ' || e.code === 'Space') &&
+      !isEditableTarget(e.target)
+    ) {
+      e.preventDefault()
+      return
+    }
+
     // Alt+F fullscreen shortcut (always available unless repeated)
     if (e.altKey) {
       if (!e.repeat && key === 'f') {
@@ -334,6 +377,18 @@ export function bindInput(options: BindInputOptions): InputController {
         e.preventDefault()
         emitAction({ type: 'focus.move', dx, dy, source: 'keys' }, 'keys')
         return
+      }
+      if (modal.id === 'atlas' && !e.repeat) {
+        if (key === 'q' || key === '[' || key === 'pageup') {
+          e.preventDefault()
+          emitAction({ type: 'chapter.turn', delta: -1 }, 'keys')
+          return
+        }
+        if (key === 'e' || key === ']' || key === 'pagedown') {
+          e.preventDefault()
+          emitAction({ type: 'chapter.turn', delta: 1 }, 'keys')
+          return
+        }
       }
       if (!e.repeat && key === 'enter') {
         if (isButtonElement(e.target) && modal.contains(e.target as Node)) return
@@ -373,10 +428,8 @@ export function bindInput(options: BindInputOptions): InputController {
       return
     }
 
-    if (e.repeat) return
-
     const screen = options.getScreenContext?.() ?? 'battle'
-    const nonBattleScreen = screen === 'intro' || screen === 'title'
+    const nonBattleScreen = screen === 'splash' || screen === 'intro' || screen === 'title'
 
     if (key === 'arrowleft' || key === 'arrowright' || key === 'arrowup' || key === 'arrowdown') {
       if (!nonBattleScreen && isButtonElement(e.target)) (e.target as HTMLElement).blur()
@@ -386,6 +439,8 @@ export function bindInput(options: BindInputOptions): InputController {
       emitAction({ type: 'focus.move', dx, dy, source: 'keys' }, 'keys')
       return
     }
+
+    if (e.repeat) return
 
     if (key === 'enter' && !isButtonElement(e.target)) {
       e.preventDefault()
