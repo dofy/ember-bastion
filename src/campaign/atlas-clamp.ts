@@ -15,17 +15,50 @@ export type AtlasPanRange = {
   pannable: boolean
 }
 
+function normalizeAvoid(avoidBoxes?: AtlasRect | readonly AtlasRect[] | null): AtlasRect[] {
+  if (!avoidBoxes) return []
+  const list = Array.isArray(avoidBoxes) ? avoidBoxes : [avoidBoxes]
+  return list.filter((b) => b.right > b.left && b.bottom > b.top)
+}
+
+function applyAvoidY(
+  minY: number,
+  maxY: number,
+  xOffset: number,
+  markerBoxes: readonly AtlasRect[],
+  avoid: readonly AtlasRect[],
+): { minY: number; maxY: number } {
+  let lo = minY
+  let hi = maxY
+  for (const box of avoid) {
+    const boxMidY = (box.top + box.bottom) / 2
+    for (const b of markerBoxes) {
+      const fx0 = b.left + xOffset
+      const fx1 = b.right + xOffset
+      if (fx1 > box.left - 4 && fx0 < box.right + 4) {
+        const markerMidY = (b.top + b.bottom) / 2
+        if (markerMidY <= boxMidY) {
+          hi = Math.min(hi, box.top - 4 - b.bottom)
+        } else {
+          lo = Math.max(lo, box.bottom + 4 - b.top)
+        }
+      }
+    }
+  }
+  return { minY: lo, maxY: hi }
+}
+
 /**
  * Compute effective pan range after intersecting:
  *  1) full-bleed #chart CSS-pixel overflow headroom,
  *  2) all stage markers (including stars/badges) strictly inside safeRect, and
- *  3) bottom-right #map-back button clearance.
+ *  3) visible corner chrome exclusions (#map-back, #chapter-turn).
  */
 export function computeAtlasPanRange(
   chartLimit: { x: number; y: number },
   safeRect: AtlasRect,
   markerBoxes: readonly AtlasRect[],
-  backBox?: AtlasRect | null,
+  avoidBoxes?: AtlasRect | readonly AtlasRect[] | null,
 ): AtlasPanRange {
   let minX = -Math.max(0, chartLimit.x)
   let maxX = Math.max(0, chartLimit.x)
@@ -42,22 +75,14 @@ export function computeAtlasPanRange(
   const xValid = minX <= maxX
   const xSpan = xValid ? maxX - minX : 0
   const sampleX = xValid ? Math.max(minX, Math.min(maxX, 0)) : 0
-  let effMaxY = maxY
-  if (backBox && backBox.right > backBox.left && backBox.bottom > backBox.top) {
-    for (const b of markerBoxes) {
-      const fx0 = b.left + sampleX
-      const fx1 = b.right + sampleX
-      if (fx1 > backBox.left - 4 && fx0 < backBox.right + 4) {
-        effMaxY = Math.min(effMaxY, backBox.top - 4 - b.bottom)
-      }
-    }
-  }
-  const ySpan = minY <= effMaxY ? effMaxY - minY : 0
+  const avoid = normalizeAvoid(avoidBoxes)
+  const yRange = applyAvoidY(minY, maxY, sampleX, markerBoxes, avoid)
+  const ySpan = yRange.minY <= yRange.maxY ? yRange.maxY - yRange.minY : 0
   return {
     minX,
     maxX,
-    minY,
-    maxY: effMaxY,
+    minY: yRange.minY,
+    maxY: yRange.maxY,
     pannable: xSpan > 1 || ySpan > 1,
   }
 }
@@ -66,14 +91,14 @@ export function computeAtlasPanRange(
  * Clamp world-map pan offset to the intersection of:
  *  1) full-bleed #chart pan headroom (never expose empty border outside parchment),
  *  2) all stage markers (including stars/badges) strictly inside safeRect, and
- *  3) bottom-right #map-back button clearance.
+ *  3) visible corner chrome exclusions (#map-back, #chapter-turn).
  */
 export function computeAtlasPanClamp(
   next: Point,
   chartLimit: { x: number; y: number },
   safeRect: AtlasRect,
   markerBoxes: readonly AtlasRect[],
-  backBox?: AtlasRect | null,
+  avoidBoxes?: AtlasRect | readonly AtlasRect[] | null,
 ): Point {
   let minX = -Math.max(0, chartLimit.x)
   let maxX = Math.max(0, chartLimit.x)
@@ -88,16 +113,9 @@ export function computeAtlasPanClamp(
   }
 
   const clampedX = minX <= maxX ? Math.max(minX, Math.min(maxX, next.x)) : 0
-  let finalMaxY = maxY
-  if (backBox && backBox.right > backBox.left && backBox.bottom > backBox.top) {
-    for (const b of markerBoxes) {
-      const fx0 = b.left + clampedX
-      const fx1 = b.right + clampedX
-      if (fx1 > backBox.left - 4 && fx0 < backBox.right + 4) {
-        finalMaxY = Math.min(finalMaxY, backBox.top - 4 - b.bottom)
-      }
-    }
-  }
-  const clampedY = minY <= finalMaxY ? Math.max(minY, Math.min(finalMaxY, next.y)) : 0
+  const avoid = normalizeAvoid(avoidBoxes)
+  const yRange = applyAvoidY(minY, maxY, clampedX, markerBoxes, avoid)
+  const clampedY =
+    yRange.minY <= yRange.maxY ? Math.max(yRange.minY, Math.min(yRange.maxY, next.y)) : 0
   return point(clampedX, clampedY)
 }

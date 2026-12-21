@@ -316,7 +316,7 @@ dialog button:hover {
 #incoming[data-pill='right'] #incoming-pill {
   top: 50%;
   bottom: auto;
-  left: calc(100% + 2px);
+  left: calc(100% + 4px);
   right: auto;
   transform: translateY(-50%);
 }
@@ -324,7 +324,7 @@ dialog button:hover {
   top: 50%;
   bottom: auto;
   left: auto;
-  right: calc(100% + 2px);
+  right: calc(100% + 4px);
   transform: translateY(-50%);
 }
 @media (hover: hover) {
@@ -339,18 +339,71 @@ dialog button:hover {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  padding: 6px 8px 6px 14px;
-  max-width: calc(var(--vv-width, 100%) - var(--safe-left) - var(--safe-right) - 20px);
-  max-height: calc(var(--vv-height, 100%) - var(--safe-top) - var(--safe-bottom) - 68px);
-  pointer-events: auto;
+  gap: 8px;
+  padding: 4px 6px 4px 10px;
+  max-width: calc(var(--vv-width, 100%) - var(--safe-left) - var(--safe-right) - 16px);
+  max-height: calc(var(--vv-height, 100%) - var(--safe-top) - var(--safe-bottom) - 12px);
+  pointer-events: none;
   z-index: 6;
 }
+#scout[data-layout] {
+  transform: none;
+}
+#scout[data-layout='row'] {
+  flex-direction: row;
+  flex-wrap: nowrap;
+  padding: 1px 4px 1px 10px;
+  gap: 6px;
+}
+#scout[data-layout='compact-row'] {
+  flex-direction: row;
+  flex-wrap: nowrap;
+  padding: 0 2px 0 6px;
+  gap: 4px;
+}
+#scout[data-layout='stack'] {
+  flex-direction: column;
+  align-items: stretch;
+  padding: 5px 7px;
+  gap: 4px;
+  text-align: center;
+}
+#scout[data-layout='compact-stack'] {
+  flex-direction: column;
+  align-items: stretch;
+  padding: 2px 4px;
+  gap: 2px;
+  text-align: center;
+}
 #scout-info {
-  font-size: 14px;
-  line-height: 1.3;
+  font-size: 13px;
+  line-height: 1.2;
   color: #ffefcf;
   text-wrap: balance;
+  min-width: 0;
+}
+#scout:is([data-layout='row'], [data-layout='compact-row']) #scout-info {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+#scout:is([data-layout='compact-row'], [data-layout='compact-stack']) #scout-info {
+  font-size: 11px;
+  line-height: 1.12;
+}
+#scout[data-layout='compact-stack'] #scout-info {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#scout:is([data-layout='compact-row'], [data-layout='compact-stack']) #summon {
+  font-size: 12px;
+  padding: 0 6px;
+  letter-spacing: 0;
+}
+#scout:is([data-layout='compact-row'], [data-layout='compact-stack']) #summon::after {
+  margin-left: 3px;
 }
 #level {
   bottom: var(--bottom);
@@ -379,18 +432,23 @@ dialog button {
   white-space: nowrap;
 }
 #scout #summon {
+  pointer-events: auto;
   flex-shrink: 0;
   min-width: 44px;
   min-height: 44px;
-  padding: 8px 14px;
-  font-size: 15px;
-  letter-spacing: 0.04em;
+  height: 44px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  letter-spacing: 0.03em;
 }
 #summon::after {
   content: '▶';
   font-size: 0.8em;
   color: #ffda78;
-  margin-left: 8px;
+  margin-left: 6px;
 }
 #ring {
   width: 136px;
@@ -577,16 +635,16 @@ dialog button {
     padding: 8px 11px;
   }
   #scout {
-    top: calc(var(--top) + 50px);
-    gap: 8px;
-    padding: 5px 6px 5px 10px;
+    gap: 6px;
+    padding: 3px 5px 3px 9px;
   }
   #scout-info {
-    font-size: 13px;
+    font-size: 12px;
+    line-height: 1.18;
   }
   #scout #summon {
-    font-size: 14px;
-    padding: 7px 11px;
+    font-size: 13px;
+    padding: 0 10px;
   }
   output {
     font-size: 12px;
@@ -633,7 +691,7 @@ dialog button {
   }
 }
 @media (max-width: 430px) {
-  #scout {
+  #scout:not([data-layout]) {
     flex-wrap: wrap;
     padding: 6px 8px;
     gap: 6px;
@@ -641,12 +699,12 @@ dialog button {
   }
   #scout-info {
     font-size: 12px;
-    line-height: 1.25;
+    line-height: 1.18;
   }
   #scout #summon {
     font-size: 13px;
     letter-spacing: normal;
-    padding: 6px 10px;
+    padding: 0 9px;
   }
   #summon::after {
     margin-left: 4px;
@@ -663,12 +721,6 @@ dialog button {
     letter-spacing: 0.08em;
   }
 }
-:root[data-vv-compact-h='true'] #scout,
-:root[data-vv-short='true'] #scout {
-  top: calc(var(--top) + 46px);
-  padding: 4px 6px 4px 10px;
-  gap: 8px;
-}
 :root[data-vv-compact-h='true'] #scout-info,
 :root[data-vv-short='true'] #scout-info {
   font-size: 12px;
@@ -676,7 +728,7 @@ dialog button {
 :root[data-vv-compact-h='true'] #scout #summon,
 :root[data-vv-short='true'] #scout #summon {
   font-size: 13px;
-  padding: 6px 10px;
+  padding: 0 9px;
 }
 @media (prefers-reduced-motion: no-preference) {
   #ring {

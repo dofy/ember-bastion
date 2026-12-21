@@ -18,7 +18,7 @@ export class WaveScoutState {
   clickIncoming(pointerType: WavePointerType, inputMode: InputMode): WaveScoutOutcome {
     const isTouch = pointerType === 'touch' || (pointerType === '' && inputMode === 'touch')
     if (isTouch) {
-      if (!this.open) {
+      if (!this.armed) {
         this.open = true
         this.armed = true
         return 'open'

@@ -89,14 +89,23 @@ function standalonePatch() {
 const browser = await chromium.launch({ headless: true, args: ['--mute-audio'] })
 const report = []
 
-async function openContext({ width, height, dpr = 2, insets, standalone = false, unlockedSave = false }) {
+async function openContext({
+  width,
+  height,
+  dpr = 2,
+  insets,
+  standalone = false,
+  unlockedSave = false,
+  isMobile = true,
+}) {
   const context = await browser.newContext({
     viewport: { width, height },
     deviceScaleFactor: dpr,
     hasTouch: true,
-    isMobile: true,
-    userAgent:
-      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+    isMobile,
+    userAgent: isMobile
+      ? 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'
+      : 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
   })
   const page = await context.newPage()
   const errors = []
@@ -861,9 +870,17 @@ async function verifyLateSafeAreaSwap() {
     )
     const reach = Math.max(newView.width, newView.height) / newView.scale + 320
     const outerX = approachOuterX(reach, newView.visible.left)
+    const landscapeFurthest = Math.min(entrance(newView)('boss_grulk'), entrance(newView)('boss_skarg'))
     assert(
-      outerX <= Math.min(newView.visible.left - 40, spawn.x + entrance(newView)('boss_skarg')) + 1e-6,
-      `late swap: approachOuterX ${outerX} does not cover visible.left-40 and furthest boss spawn`,
+      outerX <= Math.min(newView.visible.left - 40, spawn.x + landscapeFurthest) + 1e-6,
+      `late swap: approachOuterX ${outerX} does not cover visible.left-40 and furthest boss spawn (${spawn.x + landscapeFurthest})`,
+    )
+    const portraitView = viewport(390, 844, 2, { top: 59, bottom: 34 })
+    const portraitReach = Math.max(portraitView.width, portraitView.height) / portraitView.scale + 320
+    const portraitOuterX = approachOuterX(portraitReach, portraitView.visible.left)
+    assert(
+      portraitOuterX <= Math.min(portraitView.visible.left - 40, spawn.x + entrance(portraitView)('boss_skarg')) + 1e-6,
+      `portrait approachOuterX ${portraitOuterX} does not cover boss_skarg spawn`,
     )
     const ford = newView.screen(sites[0])
     await page.touchscreen.tap(ford.x, ford.y)
@@ -1041,6 +1058,702 @@ async function verifyStage3ScoutClearOfSun() {
   return { ok: true }
 }
 
+/** Read hit target & all 5 required gate elements (hit, ring, map/briefing, wave, gold, scout) at (x, y). */
+async function probeFiveElements(page, x, y) {
+  return page.evaluate(
+    ([px, py]) => {
+      const el = document.elementFromPoint(px, py)
+      const btn = el?.closest('button')
+      const ring = document.getElementById('ring')
+      const briefing = document.getElementById('briefing')
+      const scout = document.getElementById('scout')
+      const incoming = document.getElementById('incoming')
+      const moveBtn = document.querySelector('#powers [data-power="move"]')
+      return {
+        hit: {
+          tag: el?.tagName ?? null,
+          id: el?.id ?? null,
+          label: btn?.dataset.stage || btn?.id || el?.id || el?.tagName || null,
+          closestStage: btn?.dataset.stage ?? null,
+          insideScout: !!el?.closest('#scout'),
+          insideSummon: !!el?.closest('#summon'),
+          insideIncoming: !!el?.closest('#incoming'),
+          insideChapterTurn: !!el?.closest('#chapter-turn'),
+          insideSpeed: !!el?.closest('#speed'),
+        },
+        ring: {
+          visible: !!ring && !ring.hidden,
+          label: ring && !ring.hidden ? ring.getAttribute('aria-label') : null,
+        },
+        map: {
+          chapterTitle: document.getElementById('chapter-title')?.textContent?.trim() ?? null,
+          briefingVisible: !!briefing && !briefing.hidden,
+          stageName: document.getElementById('stage-name')?.textContent?.trim() ?? null,
+        },
+        wave: document.getElementById('wave')?.textContent?.trim() ?? null,
+        gold: document.getElementById('gold')?.textContent?.trim() ?? null,
+        speed: document.getElementById('speed')?.textContent?.trim() ?? null,
+        movePressed: moveBtn?.getAttribute('aria-pressed') ?? null,
+        scout: {
+          hidden: !!scout?.hidden,
+          open: scout?.dataset.open ?? null,
+          armed: incoming?.dataset.armed ?? null,
+          expanded: incoming?.getAttribute('aria-expanded') ?? null,
+        },
+      }
+    },
+    [x, y],
+  )
+}
+
+/** Real-input helper: navigate via real touchscreen taps from cold start to a given stage battle. */
+async function enterStageBattle(page, frames, tap, dismissSplash, stageId = 'stage-01') {
+  await frames(2)
+  await dismissSplash()
+  await tap('#intro-skip')
+  await frames(1)
+  await tap('#title-start')
+  await frames(2)
+  const stagePin = `[data-stage="${stageId}"]`
+  if (!(await page.locator(stagePin).isVisible())) {
+    await tap('#chapter-turn')
+    await frames(2)
+  }
+  await tap(stagePin)
+  await frames(1)
+  await tap('#deploy')
+  await frames(2)
+}
+
+/** PM Gate 1: Tapping #speed unconditionally disarms #scout; next real touch tap on #incoming only re-arms. */
+async function verifyGate1SpeedDisarmsWaveScout() {
+  const results = []
+  for (const cfg of [
+    { name: '844x390-sym47', width: 844, height: 390, insets: { top: 0, right: 47, bottom: 21, left: 47 }, shot: 'r5-gate1-844x390-speed-disarm.png' },
+    { name: '568x320-l47', width: 568, height: 320, insets: { top: 0, right: 0, bottom: 21, left: 47 } },
+  ]) {
+    const { context, page, errors, frames, tap, dismissSplash } = await openContext({
+      width: cfg.width,
+      height: cfg.height,
+      insets: cfg.insets,
+    })
+    try {
+      await enterStageBattle(page, frames, tap, dismissSplash, 'stage-01')
+      const incBox = await page.locator('#incoming').boundingBox()
+      const spdBox = await page.locator('#speed').boundingBox()
+      assert(incBox && spdBox, `${cfg.name}: missing #incoming or #speed`)
+      const incPt = [Math.round(incBox.x + incBox.width / 2), Math.round(incBox.y + incBox.height / 2)]
+      const spdPt = [Math.round(spdBox.x + spdBox.width / 2), Math.round(spdBox.y + spdBox.height / 2)]
+
+      // Step 1: Real touch tap on #incoming arms scout
+      const pre1 = await probeFiveElements(page, ...incPt)
+      assert.equal(pre1.hit.insideIncoming, true, `${cfg.name}: incoming hit target`)
+      await page.touchscreen.tap(...incPt)
+      await frames(2)
+      const afterArm = await probeFiveElements(page, ...spdPt)
+      assert.equal(afterArm.hit.insideSpeed, true, `${cfg.name}: speed hit target`)
+      assert.equal(afterArm.scout.hidden, false, `${cfg.name}: scout should open on 1st tap`)
+      assert.equal(afterArm.scout.armed, 'true', `${cfg.name}: incoming should be armed`)
+      assert.equal(afterArm.ring.visible, false, `${cfg.name}: ring must remain hidden`)
+      assert.equal(afterArm.map.briefingVisible, false, `${cfg.name}: briefing hidden`)
+      assert.equal(afterArm.wave, '0 / 6', `${cfg.name}: wave stays 0 / 6`)
+      assert.equal(afterArm.gold, '250', `${cfg.name}: gold stays 250`)
+
+      // Step 2: Real touch tap on #speed switches speed to 2× and unconditionally disarms #scout
+      await page.touchscreen.tap(...spdPt)
+      await frames(2)
+      const afterSpeed = await probeFiveElements(page, ...incPt)
+      assert.equal(afterSpeed.speed, '2×', `${cfg.name}: speed must advance to 2×`)
+      assert.equal(afterSpeed.scout.hidden, true, `${cfg.name}: #speed must close #scout`)
+      assert.equal(afterSpeed.scout.armed, null, `${cfg.name}: #speed must disarm #incoming`)
+      assert.equal(afterSpeed.scout.expanded, 'false', `${cfg.name}: #speed must clear aria-expanded`)
+      assert.equal(afterSpeed.ring.visible, false, `${cfg.name}: ring hidden after #speed`)
+      assert.equal(afterSpeed.wave, '0 / 6', `${cfg.name}: wave unchanged after #speed`)
+      assert.equal(afterSpeed.gold, '250', `${cfg.name}: gold unchanged after #speed`)
+
+      // Step 3: Next real touch tap on #incoming MUST only re-arm (NEVER launch!)
+      await page.touchscreen.tap(...incPt)
+      await frames(2)
+      const afterReopen = await probeFiveElements(page, ...incPt)
+      assert.equal(afterReopen.hit.insideIncoming, true, `${cfg.name}: reopen incoming hit`)
+      assert.equal(afterReopen.scout.hidden, false, `${cfg.name}: reopen must show #scout`)
+      assert.equal(afterReopen.scout.armed, 'true', `${cfg.name}: reopen must set armed=true`)
+      assert.equal(afterReopen.ring.visible, false, `${cfg.name}: ring stays hidden on reopen`)
+      assert.equal(afterReopen.map.briefingVisible, false, `${cfg.name}: briefing stays hidden`)
+      assert.equal(afterReopen.wave, '0 / 6', `${cfg.name}: 1st tap after #speed MUST NOT launch wave`)
+      assert.equal(afterReopen.gold, '250', `${cfg.name}: gold unchanged on reopen`)
+      if (cfg.shot) {
+        await page.screenshot({ path: join(outDir, cfg.shot), animations: 'disabled' })
+      }
+      assert.deepEqual(errors, [])
+      results.push({ name: cfg.name, speed: afterReopen.speed, wave: afterReopen.wave, gold: afterReopen.gold })
+    } finally {
+      await context.close()
+    }
+  }
+  return results
+}
+
+/** PM Gate 2: Real touch on tower pads & hero real hit centers while #scout is open matches collapsed behavior. */
+async function verifyGate2ScoutExpandedTargets() {
+  const cases = [
+    {
+      name: '844x390-sym47-pine',
+      width: 844,
+      height: 390,
+      insets: { top: 0, right: 47, bottom: 21, left: 47 },
+      stageId: 'stage-01',
+      field: millField,
+      waves: 6,
+      targetType: 'site',
+      siteId: 'pine',
+      mode: 'ready',
+      checkTopBarGap: true,
+      shot: 'r5-gate2-844x390-sym47-scout-pine.png',
+    },
+    {
+      name: '844x390-sym59-pine',
+      width: 844,
+      height: 390,
+      insets: { top: 0, right: 59, bottom: 21, left: 59 },
+      stageId: 'stage-01',
+      field: millField,
+      waves: 6,
+      targetType: 'site',
+      siteId: 'pine',
+      mode: 'ready',
+      shot: 'r5-gate2-844x390-sym59-scout-pine.png',
+    },
+    {
+      name: '844x320-r47-pine',
+      width: 844,
+      height: 320,
+      insets: { top: 0, right: 47, bottom: 21, left: 0 },
+      stageId: 'stage-01',
+      field: millField,
+      waves: 6,
+      targetType: 'site',
+      siteId: 'pine',
+      mode: 'ready',
+      shot: 'r5-gate2-844x320-scout-pine.png',
+    },
+    {
+      name: '641x280-sym47-fern-ready',
+      width: 641,
+      height: 280,
+      insets: { top: 0, right: 47, bottom: 21, left: 47 },
+      stageId: 'stage-02',
+      field: jadeField,
+      waves: 7,
+      targetType: 'site',
+      siteId: 'fern',
+      mode: 'ready',
+      shot: 'r5-gate2-641x280-scout-fern-ready.png',
+    },
+    {
+      name: '641x280-sym47-fern-early',
+      width: 641,
+      height: 280,
+      insets: { top: 0, right: 47, bottom: 21, left: 47 },
+      stageId: 'stage-02',
+      field: jadeField,
+      waves: 7,
+      targetType: 'site',
+      siteId: 'fern',
+      mode: 'early',
+      shot: 'r5-gate2-641x280-scout-fern-early.png',
+    },
+    {
+      name: '641x280-sym47-saddle-early',
+      width: 641,
+      height: 280,
+      insets: { top: 0, right: 47, bottom: 21, left: 47 },
+      stageId: 'stage-06',
+      field: frostStages['stage-06'].field,
+      waves: 9,
+      targetType: 'site',
+      siteId: 'saddle',
+      mode: 'early',
+      shot: 'r5-gate2-641x280-scout-saddle-early.png',
+    },
+    {
+      name: '641x280-sym47-ridge',
+      width: 641,
+      height: 280,
+      insets: { top: 0, right: 47, bottom: 21, left: 47 },
+      stageId: 'stage-01',
+      field: millField,
+      waves: 6,
+      targetType: 'site',
+      siteId: 'ridge',
+      mode: 'ready',
+      shot: 'r5-gate2-641x280-scout-ridge.png',
+    },
+    {
+      name: '641x280-sym47-stage4-hero',
+      width: 641,
+      height: 280,
+      insets: { top: 0, right: 47, bottom: 21, left: 47 },
+      stageId: 'stage-04',
+      field: frostStages['stage-04'].field,
+      waves: 7,
+      targetType: 'hero',
+      mode: 'ready',
+      shot: 'r5-gate2-641x280-stage4-hero.png',
+    },
+    {
+      name: '844x320-r47-stage5-hero',
+      width: 844,
+      height: 320,
+      insets: { top: 0, right: 47, bottom: 21, left: 0 },
+      stageId: 'stage-05',
+      field: frostStages['stage-05'].field,
+      waves: 8,
+      targetType: 'hero',
+      mode: 'ready',
+      shot: 'r5-gate2-844x320-stage5-hero.png',
+    },
+    {
+      name: '844x320-r47-stage5-pillar',
+      width: 844,
+      height: 320,
+      insets: { top: 0, right: 47, bottom: 21, left: 0 },
+      stageId: 'stage-05',
+      field: frostStages['stage-05'].field,
+      waves: 8,
+      targetType: 'site',
+      siteId: 'pillar',
+      mode: 'ready',
+      shot: 'r5-gate2-844x320-stage5-pillar.png',
+    },
+  ]
+  const results = []
+  for (const c of cases) {
+    const { context, page, errors, frames, tap, dismissSplash } = await openContext({
+      width: c.width,
+      height: c.height,
+      insets: c.insets,
+      unlockedSave: true,
+    })
+    try {
+      await enterStageBattle(page, frames, tap, dismissSplash, c.stageId)
+      const view = viewport(c.width, c.height, 2, c.insets)
+      if (c.mode === 'early') {
+        await launchWave(page, tap, { via: 'summon', label: c.name })
+        for (let n = 0; n < 30 && !(await page.locator('#incoming').isVisible()); n++) {
+          await frames(10)
+        }
+        assert(await page.locator('#incoming').isVisible(), `${c.name}: early #incoming not visible`)
+      }
+      const waveBefore = (await page.locator('#wave').textContent())?.trim()
+      const goldBefore = (await page.locator('#gold').textContent())?.trim()
+      let tx
+      let ty
+      let expectedRing = null
+      if (c.targetType === 'site') {
+        const site = c.field.sites.find((s) => s.id === c.siteId)
+        assert(site, `${c.name}: missing site ${c.siteId}`)
+        const sp = view.screen(site)
+        tx = Math.round(sp.x)
+        ty = Math.round(sp.y)
+        expectedRing = `${site.name}塔位`
+      } else {
+        const hs = view.screen(c.field.onRoad(c.field.routeLength * c.field.startFraction))
+        tx = Math.round(hs.x)
+        ty = Math.round(hs.y - 14 * view.scale)
+      }
+
+      // Real touch tap on #incoming to open #scout
+      await tap('#incoming')
+      await frames(2)
+      const scoutBox = await page.locator('#scout').boundingBox()
+      const summonBox = await page.locator('#summon').boundingBox()
+      assert(scoutBox && summonBox, `${c.name}: #scout or #summon missing`)
+      assert(
+        summonBox.width >= 44 && summonBox.height >= 44,
+        `${c.name}: #summon smaller than 44x44 (${JSON.stringify(summonBox)})`,
+      )
+      assert(
+        scoutBox.x >= view.safe.left - 0.5 &&
+          scoutBox.y >= view.safe.top - 0.5 &&
+          scoutBox.x + scoutBox.width <= view.safe.right + 0.5 &&
+          scoutBox.y + scoutBox.height <= view.safe.bottom + 0.5,
+        `${c.name}: #scout outside safe area`,
+      )
+      if (c.checkTopBarGap) {
+        const headerBox = await page.locator('header').boundingBox()
+        const pauseBox = await page.locator('#pause').boundingBox()
+        assert(headerBox && pauseBox, `${c.name}: missing top bar boxes`)
+        assert(
+          scoutBox.height >= 44 && scoutBox.height <= 49.5,
+          `${c.name}: top-bar #scout height ${scoutBox.height} outside 44..48px`,
+        )
+        assert(
+          scoutBox.x >= headerBox.x + headerBox.width + 7.5,
+          `${c.name}: top-bar #scout clearance from header ${(scoutBox.x - (headerBox.x + headerBox.width)).toFixed(1)} < 8px`,
+        )
+      }
+      if (c.shot) {
+        await page.screenshot({ path: join(outDir, c.shot), animations: 'disabled' })
+      }
+
+      // Probe elementFromPoint at exact target coordinate BEFORE real tap
+      const beforeTap = await probeFiveElements(page, tx, ty)
+      assert.equal(beforeTap.hit.tag, 'CANVAS', `${c.name}: target (${tx},${ty}) hit ${JSON.stringify(beforeTap.hit)} instead of CANVAS`)
+      assert.equal(beforeTap.hit.insideScout, false, `${c.name}: target covered by #scout`)
+      assert.equal(beforeTap.hit.insideSummon, false, `${c.name}: target covered by #summon`)
+
+      // Real touchscreen tap at exact target coordinate
+      await page.touchscreen.tap(tx, ty)
+      await frames(2)
+      const afterTap = await probeFiveElements(page, tx, ty)
+      assert.equal(afterTap.scout.hidden, true, `${c.name}: real tap must close #scout`)
+      assert.equal(afterTap.scout.armed, null, `${c.name}: real tap must disarm #incoming`)
+      assert.equal(afterTap.wave, waveBefore, `${c.name}: wave changed (${waveBefore} -> ${afterTap.wave})`)
+      assert.equal(afterTap.gold, goldBefore, `${c.name}: gold changed (${goldBefore} -> ${afterTap.gold})`)
+      assert.equal(afterTap.map.briefingVisible, false, `${c.name}: briefing must remain hidden`)
+      if (c.targetType === 'site') {
+        assert.equal(afterTap.ring.visible, true, `${c.name}: ring must open on 1st tap`)
+        assert.equal(afterTap.ring.label, expectedRing, `${c.name}: unexpected ring label`)
+      } else {
+        assert.equal(afterTap.movePressed, 'true', `${c.name}: tapping hero hit center must select move`)
+        assert.equal(afterTap.ring.visible, false, `${c.name}: ring stays hidden when selecting hero`)
+      }
+      assert.deepEqual(errors, [])
+      results.push({ name: c.name, pt: [tx, ty], wave: afterTap.wave, gold: afterTap.gold })
+    } finally {
+      await context.close()
+    }
+  }
+  return results
+}
+
+/** PM Gate 3: Mouse hover on #incoming >= 305ms (without click) then 1st real touch tap MUST only arm, never launch. */
+async function verifyGate3HoverThenFirstTouchArms() {
+  const results = []
+  for (const cfg of [
+    {
+      name: '844x390-dpr2-mobile',
+      width: 844,
+      height: 390,
+      dpr: 2,
+      isMobile: true,
+      insets: { top: 0, right: 47, bottom: 21, left: 47 },
+      blank: [705, 190],
+      shot: 'r5-gate3-hover-then-touch-armed.png',
+    },
+    {
+      name: '1280x720-dpr1-hybrid',
+      width: 1280,
+      height: 720,
+      dpr: 1,
+      isMobile: false,
+      insets: null,
+      blank: [920, 360],
+    },
+  ]) {
+    const { context, page, errors, frames, tap, dismissSplash } = await openContext({
+      width: cfg.width,
+      height: cfg.height,
+      dpr: cfg.dpr,
+      insets: cfg.insets,
+      isMobile: cfg.isMobile,
+    })
+    try {
+      await enterStageBattle(page, frames, tap, dismissSplash, 'stage-01')
+      const incBox = await page.locator('#incoming').boundingBox()
+      assert(incBox, `${cfg.name}: missing #incoming`)
+      const skull = [Math.round(incBox.x + incBox.width / 2), Math.round(incBox.y + incBox.height / 2)]
+
+      // Sequence A: touch deploy -> mouse.move hover >= 305ms (no click) -> 1st real touch tap
+      await page.mouse.move(...skull)
+      await page.waitForTimeout(330)
+      await frames(2)
+      const hoveredA = await probeFiveElements(page, ...skull)
+      assert.equal(hoveredA.scout.hidden, false, `${cfg.name} seqA: hover should open #scout`)
+      assert.equal(hoveredA.scout.armed, null, `${cfg.name} seqA: hover must NOT arm`)
+      assert.equal(hoveredA.wave, '0 / 6', `${cfg.name} seqA: hover wave unchanged`)
+      assert.equal(hoveredA.gold, '250', `${cfg.name} seqA: hover gold unchanged`)
+
+      await page.touchscreen.tap(...skull)
+      await frames(2)
+      const afterTapA = await probeFiveElements(page, ...skull)
+      assert.equal(afterTapA.hit.insideIncoming, true, `${cfg.name} seqA: hit #incoming`)
+      assert.equal(afterTapA.scout.hidden, false, `${cfg.name} seqA: 1st touch keeps #scout open`)
+      assert.equal(afterTapA.scout.armed, 'true', `${cfg.name} seqA: 1st touch arms #incoming`)
+      assert.equal(afterTapA.ring.visible, false, `${cfg.name} seqA: ring hidden`)
+      assert.equal(afterTapA.map.briefingVisible, false, `${cfg.name} seqA: briefing hidden`)
+      assert.equal(afterTapA.wave, '0 / 6', `${cfg.name} seqA: 1st touch after hover MUST NOT launch`)
+      assert.equal(afterTapA.gold, '250', `${cfg.name} seqA: gold unchanged`)
+      if (cfg.shot) {
+        await page.screenshot({ path: join(outDir, cfg.shot), animations: 'disabled' })
+      }
+
+      // Sequence B: mouse.click blank canvas -> mouse.move hover >= 305ms -> 1st real touch tap -> arms (0 / 6) -> 2nd touch launches (1 / 6)
+      await page.mouse.click(...cfg.blank)
+      await frames(2)
+      const dismissedB = await probeFiveElements(page, ...skull)
+      assert.equal(dismissedB.scout.hidden, true, `${cfg.name} seqB: blank click closes #scout`)
+      assert.equal(dismissedB.scout.armed, null, `${cfg.name} seqB: blank click clears armed`)
+
+      await page.mouse.move(...skull)
+      await page.waitForTimeout(330)
+      await frames(2)
+      const hoveredB = await probeFiveElements(page, ...skull)
+      assert.equal(hoveredB.scout.hidden, false, `${cfg.name} seqB: hover opens #scout`)
+      assert.equal(hoveredB.scout.armed, null, `${cfg.name} seqB: hover stays unarmed`)
+
+      await page.touchscreen.tap(...skull)
+      await frames(2)
+      const afterTapB = await probeFiveElements(page, ...skull)
+      assert.equal(afterTapB.scout.hidden, false, `${cfg.name} seqB: 1st touch keeps #scout open`)
+      assert.equal(afterTapB.scout.armed, 'true', `${cfg.name} seqB: 1st touch arms`)
+      assert.equal(afterTapB.wave, '0 / 6', `${cfg.name} seqB: 1st touch MUST NOT launch`)
+      assert.equal(afterTapB.gold, '250', `${cfg.name} seqB: gold unchanged`)
+
+      await page.touchscreen.tap(...skull)
+      await frames(2)
+      const afterLaunchB = await probeFiveElements(page, ...skull)
+      assert.equal(afterLaunchB.wave, '1 / 6', `${cfg.name} seqB: 2nd touch launches wave 1`)
+      assert.equal(afterLaunchB.scout.hidden, true, `${cfg.name} seqB: launch closes #scout`)
+      assert.deepEqual(errors, [])
+      results.push({ name: cfg.name, seqAWave: afterTapA.wave, seqBWave: afterTapB.wave, launched: afterLaunchB.wave })
+    } finally {
+      await context.close()
+    }
+  }
+  return results
+}
+
+/** PM Gate 4: 390x844 portrait map (top 59, bottom 34, 6-stage 3-star + 2-badge save) extreme pan keeps star bars clear of #chapter-turn. */
+async function verifyGate4PortraitAtlasChapterTurnClearance() {
+  const width = 390
+  const height = 844
+  const insets = { top: 59, bottom: 34 }
+  const { context, page, cdp, errors, frames, tap, dismissSplash } = await openContext({
+    width,
+    height,
+    insets,
+    unlockedSave: true,
+  })
+  const results = []
+  try {
+    await frames(2)
+    await dismissSplash()
+    await tap('#intro-skip')
+    await frames(1)
+    await tap('#title-start')
+    await frames(2)
+
+    const send = (type, x, y) =>
+      cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ x, y }] })
+
+    for (const ch of [
+      {
+        title: '翠谷古道',
+        stageId: 'stage-01',
+        stageName: '风车哨所',
+        shot: 'r5-gate4-390x844-atlas-ch1-pan.png',
+        switchFirst: false,
+      },
+      {
+        title: '霜脊隘口',
+        stageId: 'stage-04',
+        stageName: '白狼烽火台',
+        shot: 'r5-gate4-390x844-atlas-ch2-pan.png',
+        switchFirst: true,
+      },
+    ]) {
+      if (ch.switchFirst) {
+        await tap('#chapter-turn')
+        await frames(2)
+      }
+      assert.equal((await page.locator('#chapter-title').textContent())?.trim(), ch.title)
+      const initialPan = await page.evaluate(() => document.getElementById('chart').style.transform)
+      // Real CDP touch drag from (195, 532) to (110, 617)
+      await send('touchStart', 195, 532)
+      for (let i = 1; i <= 5; i++) await send('touchMove', 195 - 17 * i, 532 + 17 * i)
+      await send('touchEnd')
+      await frames(2)
+
+      const geom = await page.evaluate((targetStage) => {
+        const chart = document.getElementById('chart')
+        const chartRect = chart.getBoundingClientRect()
+        const turn = document.getElementById('chapter-turn').getBoundingClientRect()
+        const back = document.getElementById('map-back').getBoundingClientRect()
+        const stages = Array.from(document.querySelectorAll('#chart [data-stage]')).map((el) => {
+          const b = el.getBoundingClientRect()
+          let left = b.left
+          let top = b.top
+          let right = b.right
+          let bottom = b.bottom
+          for (const child of el.children) {
+            const cb = child.getBoundingClientRect()
+            if (cb.width <= 0 || cb.height <= 0) continue
+            left = Math.min(left, cb.left)
+            top = Math.min(top, cb.top)
+            right = Math.max(right, cb.right)
+            bottom = Math.max(bottom, cb.bottom)
+          }
+          const sp = el.querySelector('span')?.getBoundingClientRect() ?? null
+          return {
+            stage: el.dataset.stage,
+            left,
+            top,
+            right,
+            bottom,
+            span: sp ? { left: sp.left, top: sp.top, right: sp.right, bottom: sp.bottom } : null,
+          }
+        })
+        const target = stages.find((s) => s.stage === targetStage)
+        return {
+          pan: chart.style.transform,
+          chart: { left: chartRect.left, top: chartRect.top, right: chartRect.right, bottom: chartRect.bottom },
+          turn: { left: turn.left, top: turn.top, right: turn.right, bottom: turn.bottom },
+          back: { left: back.left, top: back.top, right: back.right, bottom: back.bottom },
+          stages,
+          target,
+        }
+      }, ch.stageId)
+
+      assert.notEqual(geom.pan, initialPan, `${ch.title}: map pan was not applied`)
+      assert(
+        geom.chart.left <= 0.5 &&
+          geom.chart.top <= 0.5 &&
+          geom.chart.right >= width - 0.5 &&
+          geom.chart.bottom >= height - 0.5,
+        `${ch.title}: chart lost full-bleed after pan`,
+      )
+      for (const s of geom.stages) {
+        assert(
+          s.left >= -0.5 && s.right <= width + 0.5 && s.top >= 58.5 && s.bottom <= 810.5,
+          `${ch.title}: ${s.stage} outside portrait safe area: ${JSON.stringify(s)}`,
+        )
+        for (const [bName, box] of [
+          ['#chapter-turn', geom.turn],
+          ['#map-back', geom.back],
+        ]) {
+          const hit = s.right > box.left && s.left < box.right && s.bottom > box.top && s.top < box.bottom
+          assert.equal(hit, false, `${ch.title}: ${s.stage} overlaps ${bName}`)
+        }
+      }
+      await page.screenshot({ path: join(outDir, ch.shot), animations: 'disabled' })
+
+      assert(geom.target?.span, `${ch.title}: missing star bar for ${ch.stageId}`)
+      const tapX = Math.round(geom.target.span.left + (geom.target.span.right - geom.target.span.left) * 0.25)
+      const tapY = Math.round((geom.target.span.top + geom.target.span.bottom) / 2)
+      const before = await probeFiveElements(page, tapX, tapY)
+      assert.equal(
+        before.hit.closestStage,
+        ch.stageId,
+        `${ch.title}: star-bar left-1/4 hit ${JSON.stringify(before.hit)} instead of ${ch.stageId}`,
+      )
+      assert.equal(before.hit.insideChapterTurn, false, `${ch.title}: star-bar left-1/4 occluded by #chapter-turn`)
+
+      await page.touchscreen.tap(tapX, tapY)
+      await frames(2)
+      const after = await probeFiveElements(page, tapX, tapY)
+      assert.equal(after.map.briefingVisible, true, `${ch.title}: tapping star bar must open briefing`)
+      assert.equal(after.map.stageName, ch.stageName, `${ch.title}: unexpected briefing stage name`)
+      assert.equal(after.map.chapterTitle, ch.title, `${ch.title}: tapping star bar MUST NOT turn chapter`)
+      assert.equal(after.ring.visible, false, `${ch.title}: ring hidden`)
+      assert.equal(after.wave, before.wave, `${ch.title}: wave unchanged`)
+      assert.equal(after.gold, before.gold, `${ch.title}: gold unchanged`)
+
+      await tap('#brief-back')
+      await frames(2)
+      results.push({ chapter: ch.title, stageId: ch.stageId, stageName: after.map.stageName, tap: [tapX, tapY] })
+    }
+    assert.deepEqual(errors, [])
+    return results
+  } finally {
+    await context.close()
+  }
+}
+
+/** PM Gate 5 (P2): 568x320 left:47 bottom:21 keeps #incoming + right pill clear of entry hero (85, 413) & combat line x=74..85. */
+async function verifyGate5EntryHeroAndCombatLineClearance() {
+  const width = 568
+  const height = 320
+  const insets = { top: 0, right: 0, bottom: 21, left: 47 }
+  const { context, page, errors, frames, tap, dismissSplash } = await openContext({
+    width,
+    height,
+    insets,
+  })
+  try {
+    await enterStageBattle(page, frames, tap, dismissSplash, 'stage-01')
+    const view = viewport(width, height, 2, insets)
+
+    // Verify right pill has Designer's 4px gap from #incoming countdown ring
+    const badgeAndPill = await page.evaluate(() => {
+      const inc = document.getElementById('incoming')
+      const pill = document.getElementById('incoming-pill')
+      const ib = inc.getBoundingClientRect()
+      const pb = pill.getBoundingClientRect()
+      return {
+        pillDir: inc.dataset.pill,
+        badge: { left: ib.left, top: ib.top, right: ib.right, bottom: ib.bottom },
+        pill: { left: pb.left, top: pb.top, right: pb.right, bottom: pb.bottom },
+      }
+    })
+    assert.equal(badgeAndPill.pillDir, 'right', `568x320-l47 expected right pill, got ${badgeAndPill.pillDir}`)
+    const sideGap = badgeAndPill.pill.left - badgeAndPill.badge.right
+    assert(sideGap >= 3.5 && sideGap <= 5.5, `568x320-l47 expected 4px right pill gap, got ${sideGap.toFixed(2)}px`)
+
+    // Move Kaelen to approach start (85, 413) using real touch taps
+    const ep = view.screen(point(spawn.x, spawn.y))
+    await tap('#powers [data-power="move"]')
+    await frames(1)
+    await page.touchscreen.tap(Math.round(ep.x), Math.round(ep.y))
+    await frames(90)
+    await page.screenshot({ path: join(outDir, 'r5-gate5-568x320-l47-entry-hero-right-pill.png'), animations: 'disabled' })
+
+    // Real tap on Kaelen's real hit center (ep.x, ep.y - 14 * view.scale) MUST select move, NOT open #scout!
+    const hx = Math.round(ep.x)
+    const hy = Math.round(ep.y - 14 * view.scale)
+    const beforeHeroTap = await probeFiveElements(page, hx, hy)
+    assert.equal(beforeHeroTap.hit.tag, 'CANVAS', `entry hero center (${hx},${hy}) occluded by ${JSON.stringify(beforeHeroTap.hit)}`)
+    assert.equal(beforeHeroTap.hit.insideIncoming, false, 'entry hero center occluded by #incoming')
+    await page.touchscreen.tap(hx, hy)
+    await frames(2)
+    const afterHeroTap = await probeFiveElements(page, hx, hy)
+    assert.equal(afterHeroTap.movePressed, 'true', 'tapping entry hero must select move')
+    assert.equal(afterHeroTap.scout.hidden, true, 'tapping entry hero must NOT open #scout')
+    assert.equal(afterHeroTap.wave, '0 / 6', 'wave stays 0 / 6')
+    assert.equal(afterHeroTap.gold, '250', 'gold stays 250')
+    await tap('#cancel')
+    await frames(1)
+
+    // Launch wave 1 and verify first frame of early-call #incoming (+N) does not cover combat line x=74..85
+    await launchWave(page, tap, { via: 'summon', label: 'gate5' })
+    for (let n = 0; n < 30 && !(await page.locator('#incoming').isVisible()); n++) {
+      await frames(10)
+    }
+    assert(await page.locator('#incoming').isVisible(), 'gate5: early #incoming should appear')
+    await page.screenshot({ path: join(outDir, 'r5-gate5-568x320-l47-early-combat-line.png'), animations: 'disabled' })
+    const earlyBoxes = await page.evaluate(() => {
+      const ib = document.getElementById('incoming').getBoundingClientRect()
+      const pb = document.getElementById('incoming-pill').getBoundingClientRect()
+      return [
+        { left: ib.left, top: ib.top, right: ib.right, bottom: ib.bottom },
+        { left: pb.left, top: pb.top, right: pb.right, bottom: pb.bottom },
+      ]
+    })
+    for (const wx of [74, 80, 85]) {
+      const rp = view.screen(point(wx, spawn.y))
+      for (const b of earlyBoxes) {
+        const hit = rp.x >= b.left && rp.x <= b.right && rp.y >= b.top && rp.y <= b.bottom
+        assert.equal(hit, false, `gate5: early #incoming covers combat line x=${wx} (${rp.x.toFixed(1)},${rp.y.toFixed(1)})`)
+      }
+    }
+    assert.deepEqual(errors, [])
+    return { ok: true, pillDir: badgeAndPill.pillDir, sideGap: Number(sideGap.toFixed(2)), heroHitCenter: [hx, hy] }
+  } finally {
+    await context.close()
+  }
+}
+
 /** P2 negative controls: assertFullBleed MUST fail on 5px border, 24px left black bar, flat gray canvas, 59px top bar */
 async function verifyNegativeControls() {
   const width = 390
@@ -1088,72 +1801,91 @@ async function verifyNegativeControls() {
 }
 
 try {
-  await verifyScenario({
-    name: 'iphone-portrait-safe',
-    width: 390,
-    height: 844,
-    insets: { top: 59, bottom: 34 },
-    shots: {
-      splash: 'iphone-portrait-splash-safe.png',
-      intro: 'iphone-portrait-intro-safe.png',
-      title: 'iphone-portrait-title-safe.png',
-      atlas: 'iphone-portrait-atlas-safe.png',
-      battle: 'iphone-portrait-battle-safe.png',
-      scoutOpen: 'iphone-portrait-scout-open-safe.png',
-      earlyPill: 'iphone-portrait-early-pill-safe.png',
-      toolbar: 'iphone-safari-toolbar-battle.png',
-    },
-    verifyDynamic: true,
-  })
+  const onlyGate = process.env.RUN_R5_GATE
+  if (onlyGate) {
+    const runners = {
+      gate1: verifyGate1SpeedDisarmsWaveScout,
+      gate2: verifyGate2ScoutExpandedTargets,
+      gate3: verifyGate3HoverThenFirstTouchArms,
+      gate4: verifyGate4PortraitAtlasChapterTurnClearance,
+      gate5: verifyGate5EntryHeroAndCombatLineClearance,
+    }
+    assert(Object.hasOwn(runners, onlyGate), `Unknown RUN_R5_GATE=${onlyGate}`)
+    const out = await runners[onlyGate]()
+    console.log(JSON.stringify({ ok: true, gate: onlyGate, out }, null, 2))
+  } else {
+    await verifyScenario({
+      name: 'iphone-portrait-safe',
+      width: 390,
+      height: 844,
+      insets: { top: 59, bottom: 34 },
+      shots: {
+        splash: 'iphone-portrait-splash-safe.png',
+        intro: 'iphone-portrait-intro-safe.png',
+        title: 'iphone-portrait-title-safe.png',
+        atlas: 'iphone-portrait-atlas-safe.png',
+        battle: 'iphone-portrait-battle-safe.png',
+        scoutOpen: 'iphone-portrait-scout-open-safe.png',
+        earlyPill: 'iphone-portrait-early-pill-safe.png',
+        toolbar: 'iphone-safari-toolbar-battle.png',
+      },
+      verifyDynamic: true,
+    })
 
-  await verifyScenario({
-    name: 'iphone-landscape-safe',
-    width: 844,
-    height: 390,
-    insets: { left: 59, right: 59, bottom: 21 },
-    shots: {
-      splash: 'iphone-landscape-splash-safe.png',
-      battle: 'iphone-landscape-battle-safe.png',
-    },
-  })
+    await verifyScenario({
+      name: 'iphone-landscape-safe',
+      width: 844,
+      height: 390,
+      insets: { left: 59, right: 59, bottom: 21 },
+      shots: {
+        splash: 'iphone-landscape-splash-safe.png',
+        battle: 'iphone-landscape-battle-safe.png',
+      },
+    })
 
-  await verifyScenario({
-    name: 'iphone-320x568-safe',
-    width: 320,
-    height: 568,
-    insets: { top: 20, bottom: 16 },
-    shots: {
-      title: 'iphone-320x568-title-safe.png',
-    },
-  })
+    await verifyScenario({
+      name: 'iphone-320x568-safe',
+      width: 320,
+      height: 568,
+      insets: { top: 20, bottom: 16 },
+      shots: {
+        title: 'iphone-320x568-title-safe.png',
+      },
+    })
 
-  await verifyScenario({
-    name: 'iphone-pwa-standalone-safe',
-    width: 390,
-    height: 844,
-    insets: { top: 59, bottom: 34 },
-    standalone: true,
-  })
+    await verifyScenario({
+      name: 'iphone-pwa-standalone-safe',
+      width: 390,
+      height: 844,
+      insets: { top: 59, bottom: 34 },
+      standalone: true,
+    })
 
-  const regressions = {
-    shortLandscapeQuay: await verifyShortLandscapeQuayAndAllSites(),
-    atlasPanClamp: await verifyAtlasPanSafeClamp(),
-    lateSafeAreaSwap: await verifyLateSafeAreaSwap(),
-    standaloneVisualViewport: await verifyStandaloneVisualViewport(),
-    stage3ScoutClear: await verifyStage3ScoutClearOfSun(),
-    negativeControls: await verifyNegativeControls(),
+    const regressions = {
+      shortLandscapeQuay: await verifyShortLandscapeQuayAndAllSites(),
+      atlasPanClamp: await verifyAtlasPanSafeClamp(),
+      lateSafeAreaSwap: await verifyLateSafeAreaSwap(),
+      standaloneVisualViewport: await verifyStandaloneVisualViewport(),
+      stage3ScoutClear: await verifyStage3ScoutClearOfSun(),
+      gate1SpeedDisarms: await verifyGate1SpeedDisarmsWaveScout(),
+      gate2ScoutExpandedTargets: await verifyGate2ScoutExpandedTargets(),
+      gate3HoverThenFirstTouch: await verifyGate3HoverThenFirstTouchArms(),
+      gate4PortraitAtlasChapterTurn: await verifyGate4PortraitAtlasChapterTurnClearance(),
+      gate5EntryHeroAndCombatLine: await verifyGate5EntryHeroAndCombatLineClearance(),
+      negativeControls: await verifyNegativeControls(),
+    }
+
+    let webkitStatus = 'not-installed'
+    try {
+      const wk = await webkit.launch({ headless: true })
+      await wk.close()
+      webkitStatus = 'available'
+    } catch {
+      webkitStatus = 'not-installed'
+    }
+
+    console.log(JSON.stringify({ ok: true, outDir, webkitStatus, scenarios: report, regressions }, null, 2))
   }
-
-  let webkitStatus = 'not-installed'
-  try {
-    const wk = await webkit.launch({ headless: true })
-    await wk.close()
-    webkitStatus = 'available'
-  } catch {
-    webkitStatus = 'not-installed'
-  }
-
-  console.log(JSON.stringify({ ok: true, outDir, webkitStatus, scenarios: report, regressions }, null, 2))
 } finally {
   await browser.close()
   await server?.close()

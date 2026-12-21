@@ -86,6 +86,13 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
       bottom: bottom - pan.y,
     }
   }
+  function visibleBox(el: HTMLElement): AtlasRect | null {
+    if (el.hidden) return null
+    const b = el.getBoundingClientRect()
+    return b.width > 0 && b.height > 0
+      ? { left: b.left, top: b.top, right: b.right, bottom: b.bottom }
+      : null
+  }
   function panContext() {
     const rect = panel.getBoundingClientRect()
     const insets = readInsets()
@@ -95,26 +102,26 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
       right: rect.right - insets.right,
       bottom: rect.bottom - insets.bottom,
     }
-    const back = byId('map-back').getBoundingClientRect()
-    const backBox =
-      back.width > 0 && back.height > 0
-        ? { left: back.left, top: back.top, right: back.right, bottom: back.bottom }
-        : null
-    return { safeRect, markers: flags.map(flagBounds), backBox }
+    const avoidBoxes: AtlasRect[] = []
+    for (const el of [byId('map-back'), turn]) {
+      const box = visibleBox(el)
+      if (box) avoidBoxes.push(box)
+    }
+    return { safeRect, markers: flags.map(flagBounds), avoidBoxes }
   }
   function clampPan(next: Point): Point {
-    const { safeRect, markers, backBox } = panContext()
-    return computeAtlasPanClamp(next, limits, safeRect, markers, backBox)
+    const { safeRect, markers, avoidBoxes } = panContext()
+    return computeAtlasPanClamp(next, limits, safeRect, markers, avoidBoxes)
   }
   function reclamp() {
     if (panel.hidden || !panel.clientWidth) return
     limits = measureLimits()
-    const { safeRect, markers, backBox } = panContext()
-    const range = computeAtlasPanRange(limits, safeRect, markers, backBox)
+    const { safeRect, markers, avoidBoxes } = panContext()
+    const range = computeAtlasPanRange(limits, safeRect, markers, avoidBoxes)
     pannable = range.pannable
     chart.dataset.pannable = String(pannable)
     if (!pannable && drag) clearDrag(true)
-    const next = computeAtlasPanClamp(pan, limits, safeRect, markers, backBox)
+    const next = computeAtlasPanClamp(pan, limits, safeRect, markers, avoidBoxes)
     if (next.x !== pan.x || next.y !== pan.y) {
       if (drag) clearDrag(true)
       pan = next
@@ -125,8 +132,16 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     if (panel.hidden || !panel.clientWidth) return
     const { clientWidth: w, clientHeight: h } = chart
     limits = measureLimits()
-    // Leave room for the stars, chapter control and input hints at full pan.
-    const low = turn.hidden ? 0.74 : Math.max(0.6, Math.min(0.74, (panel.clientHeight - 173) / h))
+    // Leave room for the stars, chapter control, safe bottom and input hints at full pan.
+    const panelRect = panel.getBoundingClientRect()
+    const turnBox = visibleBox(turn)
+    const bottomReserve =
+      turnBox && turnBox.top > panelRect.top + panelRect.height * 0.5
+        ? Math.ceil(panelRect.bottom - turnBox.top) + 86
+        : 173 + readInsets().bottom
+    const low = turn.hidden
+      ? 0.74
+      : Math.max(0.58, Math.min(0.74, (panel.clientHeight - bottomReserve) / h))
     const pins =
       panel.clientHeight > panel.clientWidth
         ? [point(0.32, low), point(0.69, (low + 0.28) / 2), point(0.32, 0.28)]

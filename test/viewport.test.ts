@@ -12,6 +12,7 @@ import {
   defaultHudObstacles,
   distance,
   point,
+  scoutPanelLayout,
   sites,
   spawn,
   viewport,
@@ -111,8 +112,18 @@ test('CSS stage is full-bleed inset:0 with dual single-side probes, unified --sa
   equal(styleCss.includes('#incoming[aria-expanded=\'true\'] + #scout'), false, 'fragile sibling selector must be removed')
   equal(styleCss.includes('#incoming:hover + #scout'), false, 'fragile hover sibling selector must be removed')
   const scoutBlock = styleCss.match(/^#scout\s*\{[^}]*\}/m)?.[0] ?? ''
-  ok(scoutBlock.includes('pointer-events: auto;'), '#scout must be interactive when open')
-  equal(scoutBlock.includes('pointer-events: none'), false, '#scout must not block interaction with pointer-events: none')
+  ok(
+    scoutBlock.includes('pointer-events: none;'),
+    '#scout container must pass non-button pointer events through to canvas',
+  )
+  ok(
+    /#scout #summon\s*\{[^}]*pointer-events:\s*auto;/s.test(styleCss),
+    '#scout #summon button must remain interactive',
+  )
+  ok(
+    /#incoming\[data-pill='right'\] #incoming-pill\s*\{[^}]*left:\s*calc\(100%\s*\+\s*4px\)/s.test(styleCss),
+    'right micro-pill must leave 4px clearance from #incoming countdown ring',
+  )
 
   // World map dialog must be full-bleed
   const atlasDialog = atlasCss.match(/#battle-dialog:has\(#atlas:not\(\[hidden\]\)\)\s*\{[^}]*\}/)?.[0] ?? ''
@@ -377,6 +388,27 @@ test('computeAtlasPanClamp immediately reclamps panned markers when safe area sw
     null,
   )
   equal(squeezedRange.pannable, false, 'safe area squeezing markers to <= 1px span disables panning')
+
+  // 4. Portrait 390x844 (top:59, bottom:34) keeps stage-01/04 star bar strictly above visible bottom-left #chapter-turn
+  const portraitSafe = { left: 0, top: 59, right: 390, bottom: 810 }
+  const portraitMarkers = [
+    { left: 68.67, top: 612, right: 138.48, bottom: 696 }, // stage-01/04 with star bar at rest
+    { left: 230, top: 430, right: 300, bottom: 514 },
+    { left: 85, top: 220, right: 155, bottom: 304 },
+  ]
+  const chapterTurn = { left: 17, top: 712, right: 104.72, bottom: 756 }
+  const mapBack = { left: 306, top: 712, right: 374, bottom: 756 }
+  const dragged = computeAtlasPanClamp(
+    { x: -85, y: 85 },
+    { x: 15.6, y: 33.76 },
+    portraitSafe,
+    portraitMarkers,
+    [mapBack, chapterTurn],
+  )
+  ok(
+    portraitMarkers[0]!.bottom + dragged.y <= chapterTurn.top - 4 + 1e-6,
+    `star bar bottom ${portraitMarkers[0]!.bottom + dragged.y} must stay >= 4px above #chapter-turn top ${chapterTurn.top}`,
+  )
 })
 
 function rectsOverlap(a: Rect, b: Rect): boolean {
@@ -511,18 +543,73 @@ test('waveMarkerLayout maintains 0 overlap with all 4 classes across all 6 stage
         equal(overlapsMarker(lmBox), false, `${tag} overlaps landmark ${spot.key}`)
       }
 
+      // e) 0 overlap with combat-line foe path (x=74..85, y=413) & hero stationed at approach start (85, 413)
+      // Enforced across all viewports with feasible approach corridor (including 568x320-l47/r47, 640/641x280, 844x320, 844x390, all portraits).
+      if (c.name === '568x320-l47' || c.name === '568x320-r47' || c.w >= 640 || view.portrait) {
+        const lineR = Math.max(8, 20 * view.scale)
+        for (const wx of [74, 80, 85]) {
+          const rp = view.screen(point(wx, spawn.y))
+          const foeBox: Rect = { left: rp.x - lineR, top: rp.y - lineR, right: rp.x + lineR, bottom: rp.y + lineR }
+          equal(overlapsMarker(foeBox), false, `${tag} overlaps combat line x=${wx}`)
+        }
+        const entryHero = view.screen(point(spawn.x, spawn.y))
+        const entryHeroBox: Rect = {
+          left: entryHero.x - 22,
+          top: entryHero.y - 14 * view.scale - 22,
+          right: entryHero.x + 22,
+          bottom: entryHero.y - 14 * view.scale + 22,
+        }
+        equal(overlapsMarker(entryHeroBox), false, `${tag} overlaps hero stationed at approach start (85, 413)`)
+      }
+
       // Dry-bank & approach side invariants
       ok(view.world(point(layout.x, layout.y)).x < spawn.x, `${tag} must stay on approach side (< spawn.x)`)
       for (const s of field.stream) {
         const bank = 72 * s.widthScale * view.scale
         ok(distance(point(layout.x, layout.y), view.screen(s)) > 23 + bank, `${tag} must stay dry of creek`)
       }
+
+      // Expanded #scout panel (both ready & early variants) maintains strict 0 overlap with all 4 classes & #incoming
+      for (const variant of ['ready', 'early'] as const) {
+        const scout = scoutPanelLayout(view, field.sites, { ...opts, incoming: layout, variant })
+        const stag = `${tag}[scout:${variant}]`
+        ok(scout.bounds.left >= view.safe.left - 1e-6, `${stag} left outside safe`)
+        ok(scout.bounds.top >= view.safe.top - 1e-6, `${stag} top outside safe`)
+        ok(scout.bounds.right <= view.safe.right + 1e-6, `${stag} right outside safe`)
+        ok(scout.bounds.bottom <= view.safe.bottom + 1e-6, `${stag} bottom outside safe`)
+        equal(rectsOverlap(scout.bounds, hud.header), false, `${stag} overlaps header`)
+        equal(rectsOverlap(scout.bounds, hud.utility), false, `${stag} overlaps utility`)
+        equal(rectsOverlap(scout.bounds, hud.powers), false, `${stag} overlaps #powers`)
+        equal(rectsOverlap(scout.bounds, layout.badge), false, `${stag} overlaps #incoming badge`)
+        equal(rectsOverlap(scout.bounds, layout.pillBox), false, `${stag} overlaps #incoming pill`)
+        for (const site of field.sites) {
+          const sp = view.screen(site)
+          const siteBox: Rect = { left: sp.x - 22, top: sp.y - 22, right: sp.x + 22, bottom: sp.y + 22 }
+          equal(rectsOverlap(scout.bounds, siteBox), false, `${stag} overlaps tower pad ${site.id}`)
+        }
+        for (const [label, cy] of [
+          ['foot', heroStart.y],
+          ['hit-center', heroStart.y - 14 * view.scale],
+        ] as const) {
+          const heroBox: Rect = { left: heroStart.x - 22, top: cy - 22, right: heroStart.x + 22, bottom: cy + 22 }
+          equal(rectsOverlap(scout.bounds, heroBox), false, `${stag} overlaps Kaelen ${label}`)
+        }
+        for (const spot of landmarks(view, field.theme)) {
+          const lmBox: Rect = {
+            left: spot.screen.x - 22,
+            top: spot.screen.y - 22,
+            right: spot.screen.x + 22,
+            bottom: spot.screen.y + 22,
+          }
+          equal(rectsOverlap(scout.bounds, lmBox), false, `${stag} overlaps landmark ${spot.key}`)
+        }
+      }
     }
   }
   equal(checked, stageEntries.length * cases.length)
 })
 
-test('WaveScoutState enforces touch 2-step arming, non-launching dismiss, and direct mouse/keys launch', () => {
+test('WaveScoutState enforces touch 2-step arming (including after mouse hover & #speed dismiss), non-launching dismiss, and direct mouse/keys launch', () => {
   const s = new WaveScoutState()
 
   // Touch: 1st tap opens & arms (never launches), outside dismiss closes without launch
@@ -534,11 +621,26 @@ test('WaveScoutState enforces touch 2-step arming, non-launching dismiss, and di
   equal(s.armed, false)
   equal(s.dismiss(), false)
 
-  // Touch: 1st tap opens -> 2nd tap on #incoming launches & closes
+  // P1 regression: mouse hover opens unarmed (open=true, armed=false) -> 1st touch tap MUST arm without launching!
+  equal(s.hoverEnter('mouse'), true)
+  equal(s.open, true)
+  equal(s.armed, false)
   equal(s.clickIncoming('touch', 'touch'), 'open')
+  equal(s.open, true)
+  equal(s.armed, true)
+  // 2nd touch tap now launches
   equal(s.clickIncoming('touch', 'touch'), 'launch')
   equal(s.open, false)
   equal(s.armed, false)
+
+  // P2 regression: dismiss (e.g. clicking #speed while armed) disarms so next touch tap only re-arms
+  equal(s.clickIncoming('touch', 'touch'), 'open')
+  equal(s.armed, true)
+  equal(s.dismiss(), true)
+  equal(s.armed, false)
+  equal(s.clickIncoming('touch', 'touch'), 'open')
+  equal(s.armed, true)
+  equal(s.clickIncoming('touch', 'touch'), 'launch')
 
   // Touch: 1st tap opens -> tap #summon inside #scout launches & closes
   equal(s.clickIncoming('touch', 'touch'), 'open')

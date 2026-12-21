@@ -430,7 +430,13 @@ async function run(width, height, dpr, insets) {
   assert.equal(await text('#wave'), '0 / 6')
   const scout = await box('#scout')
   const headerBox = await box('header')
-  assert(scout.y >= headerBox.y + headerBox.height - 1, label + ' #scout overlaps header')
+  assert(
+    scout.x + scout.width <= headerBox.x + 1 ||
+      headerBox.x + headerBox.width <= scout.x + 1 ||
+      scout.y + scout.height <= headerBox.y + 1 ||
+      headerBox.y + headerBox.height <= scout.y + 1,
+    label + ' #scout overlaps header',
+  )
   assert(
     scout.x + scout.width <= badge.x ||
       badge.x + badge.width <= scout.x ||

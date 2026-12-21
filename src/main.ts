@@ -27,7 +27,16 @@ import {
   type ReturnTarget,
 } from './intro/index.ts'
 import { Clock, step } from './clock.ts'
-import { point, siteAt, viewport, waveMarkerLayout, type ResolvedSafeInsets, type View } from './world.ts'
+import {
+  point,
+  scoutPanelLayout,
+  siteAt,
+  viewport,
+  waveMarkerLayout,
+  type ResolvedSafeInsets,
+  type View,
+  type WaveMarkerLayout,
+} from './world.ts'
 import { landscape, motion } from './art/scene.ts'
 import { Discoveries, landmarkAt, landmarks, markerAvoidance, type Landmark } from './campaign/discoveries.ts'
 import { WaveScoutState, type WavePointerType } from './wave-scout.ts'
@@ -84,6 +93,7 @@ const waveScout = new WaveScoutState()
 let scoutHoverTimer = 0
 let lastIncomingPointerType: WavePointerType = ''
 let nextEnemyList = ''
+let lastIncomingLayout: WaveMarkerLayout | undefined
 
 function clearScoutHoverTimer() {
   if (scoutHoverTimer) {
@@ -92,8 +102,46 @@ function clearScoutHoverTimer() {
   }
 }
 
+function positionScout() {
+  if (!view || scout.hidden) return
+  const avoidance = markerAvoidance(view, game.field)
+  const opts = {
+    ...avoidance,
+    variant: (game.wave === 0 ? 'ready' : 'early') as 'ready' | 'early',
+    ...(lastIncomingLayout ? { incoming: lastIncomingLayout } : {}),
+  }
+  let placed = scoutPanelLayout(view, game.field.sites, opts)
+  const apply = (p: typeof placed) => {
+    if (scout.dataset.layout !== p.mode) scout.dataset.layout = p.mode
+    const left = p.left + 'px'
+    const top = p.top + 'px'
+    const maxW = p.width + 'px'
+    const maxH = p.height + 'px'
+    if (scout.style.left !== left) scout.style.left = left
+    if (scout.style.top !== top) scout.style.top = top
+    if (scout.style.maxWidth !== maxW) scout.style.maxWidth = maxW
+    if (scout.style.maxHeight !== maxH) scout.style.maxHeight = maxH
+    const compact = p.mode === 'compact-row' || p.mode === 'compact-stack'
+    const prompt =
+      game.wave === 0 ? '迎战首波' : (compact ? '召唤 +' : '提前召唤 +') + game.bonus
+    updateText(summon, prompt)
+  }
+  apply(placed)
+  // Re-verify against actual rendered box (handles long multi-enemy wave names) so DOM never clips any pad.
+  const actualW = scout.offsetWidth
+  const actualH = scout.offsetHeight
+  if (actualW > placed.width + 0.5 || actualH > placed.height + 0.5) {
+    placed = scoutPanelLayout(view, game.field.sites, {
+      ...opts,
+      size: { width: actualW, height: actualH, mode: placed.mode },
+    })
+    apply(placed)
+  }
+}
+
 function syncScoutDom() {
   const open = waveScout.open
+  const becameOpen = open && scout.hidden
   if (scout.hidden !== !open) scout.hidden = !open
   const expanded = String(open)
   if (incoming.getAttribute('aria-expanded') !== expanded) {
@@ -109,6 +157,7 @@ function syncScoutDom() {
   } else if ('armed' in incoming.dataset) {
     delete incoming.dataset.armed
   }
+  if (becameOpen) positionScout()
 }
 
 function closeScout(): boolean {
@@ -121,11 +170,13 @@ function closeScout(): boolean {
 function positionIncoming() {
   if (!view) return
   const mark = waveMarkerLayout(view, game.field.sites, markerAvoidance(view, game.field))
+  lastIncomingLayout = mark
   const left = mark.x + 'px'
   const top = mark.y + 'px'
   if (incoming.style.left !== left) incoming.style.left = left
   if (incoming.style.top !== top) incoming.style.top = top
   if (incoming.dataset.pill !== mark.pill) incoming.dataset.pill = mark.pill
+  if (!scout.hidden) positionScout()
 }
 const audio = createAudioEngine()
 const audioControl = mountAudioControl(audio, { container: main })
@@ -452,6 +503,7 @@ function sendOrder(order: BattleOrder) {
   if (audioControl.isOpen() || pwa.isTipOpen() || game.ended) return
   if (order.type === 'speed.toggle') {
     if (!scenes.fighting && scenes.top !== 'pause') return
+    closeScout()
     speed = (speed % 3) + 1
     for (const id of ['speed', 'pause-speed']) {
       const button = byId(id)
@@ -520,9 +572,13 @@ function hud() {
       game.wave === 0
         ? '第 1 波 · ' + nextEnemyList
         : '第 ' + (game.wave + 1) + ' 波 · ' + nextEnemyList + ' · ' + Math.ceil(game.untilWave) + '秒'
+    const prevInfo = scoutInfo.textContent
+    const prevPrompt = summon.textContent
     updateText(scoutInfo, info)
-    const prompt = game.wave === 0 ? '迎战首波' : '提前召唤 +' + game.bonus
+    const compact = scout.dataset.layout === 'compact-row' || scout.dataset.layout === 'compact-stack'
+    const prompt = game.wave === 0 ? '迎战首波' : (compact ? '召唤 +' : '提前召唤 +') + game.bonus
     updateText(summon, prompt)
+    if (!scout.hidden && (prevInfo !== info || prevPrompt !== prompt)) positionScout()
     const percent = game.wave === 0 ? 100 : Math.ceil((game.untilWave * 100) / 12)
     if (lastTime !== percent) {
       lastTime = percent
@@ -691,6 +747,7 @@ dialog.addEventListener('cancel', (event) => {
   resume()
 })
 byId('cancel').onclick = () => {
+  closeScout()
   audio.playSfx({ type: 'ui.cancel' })
   menu.close()
   render()
@@ -844,13 +901,23 @@ const onScoutPointerLeave = (event: PointerEvent) => {
   scoutHoverTimer = window.setTimeout(() => {
     scoutHoverTimer = 0
     if (waveScout.hoverLeave(pt)) syncScoutDom()
-  }, 120)
+  }, 200)
 }
 incoming.addEventListener('pointerenter', onScoutPointerEnter)
 incoming.addEventListener('pointerleave', onScoutPointerLeave)
-scout.addEventListener('pointerenter', onScoutPointerEnter)
-scout.addEventListener('pointerleave', onScoutPointerLeave)
+summon.addEventListener('pointerenter', onScoutPointerEnter)
+summon.addEventListener('pointerleave', onScoutPointerLeave)
 audioControl.root.addEventListener('pointerdown', () => {
+  closeScout()
+})
+audioControl.root.addEventListener('click', () => {
+  closeScout()
+})
+const fullscreenBtn = document.getElementById('fullscreen-btn')
+fullscreenBtn?.addEventListener('pointerdown', () => {
+  closeScout()
+})
+fullscreenBtn?.addEventListener('click', () => {
   closeScout()
 })
 
@@ -1230,11 +1297,13 @@ const sceneRouter = createSceneActionRouter({
     if (introSplash.isExiting()) return true
     if (action.type === 'fullscreen.toggle') {
       if (scenes.screen === 'splash') return true
+      closeScout()
       audio.play('ui.click')
       void pwa.toggleFullscreen()
       return true
     }
     if (action.type === 'audio.mute') {
+      closeScout()
       audio.unlock()
       audio.toggleMute('master')
       audio.play('ui.click')

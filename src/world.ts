@@ -234,18 +234,20 @@ function pillRectFor(x: number, y: number, pill: PillPlacement): Rect {
     }
   }
   if (pill === 'right') {
+    const sideGap = 4
     return {
-      left: x + BADGE_HALF + PILL_GAP,
+      left: x + BADGE_HALF + sideGap,
       top: y - PILL_H / 2,
-      right: x + BADGE_HALF + PILL_GAP + PILL_MAX_W,
+      right: x + BADGE_HALF + sideGap + PILL_MAX_W,
       bottom: y + PILL_H / 2,
     }
   }
   if (pill === 'left') {
+    const sideGap = 4
     return {
-      left: x - BADGE_HALF - PILL_GAP - PILL_MAX_W,
+      left: x - BADGE_HALF - sideGap - PILL_MAX_W,
       top: y - PILL_H / 2,
-      right: x - BADGE_HALF - PILL_GAP,
+      right: x - BADGE_HALF - sideGap,
       bottom: y + PILL_H / 2,
     }
   }
@@ -337,6 +339,40 @@ export function waveMarkerLayout(
     if (obs.right > obs.left && obs.bottom > obs.top) forbidden.push(obs)
   }
 
+  // Keep #incoming + micro-pill clear of the combat line (x=74..85) and a hero stationed at approach start (85, 413).
+  const entryScreen = view.screen(point(entry.x, entry.y))
+  const entryHeroCenterY = entryScreen.y - 14 * view.scale
+  const lineRadius = Math.max(8, 20 * view.scale)
+  const fullEntryAvoid: Rect[] = [
+    {
+      left: entryScreen.x - 22.5,
+      top: entryHeroCenterY - 22.5,
+      right: entryScreen.x + 22.5,
+      bottom: entryHeroCenterY + 22.5,
+    },
+    ...[74, 80, entry.x].map((wx) => {
+      const rp = view.screen(point(wx, entry.y))
+      return {
+        left: rp.x - lineRadius,
+        top: rp.y - lineRadius,
+        right: rp.x + lineRadius,
+        bottom: rp.y + lineRadius,
+      }
+    }),
+  ]
+  const tightEntryAvoid: Rect[] = [
+    {
+      left: entryScreen.x - 8,
+      top: entryHeroCenterY - 8,
+      right: entryScreen.x + 8,
+      bottom: entryHeroCenterY + 8,
+    },
+    ...[74, 80, entry.x].map((wx) => {
+      const rp = view.screen(point(wx, entry.y))
+      return { left: rp.x - 6, top: rp.y - 6, right: rp.x + 6, bottom: rp.y + 6 }
+    }),
+  ]
+
   const p = view.screen(point(entry.x - 35, entry.y))
   const offset = Math.min(35 * view.scale + 38, 142 * view.scale)
 
@@ -359,6 +395,7 @@ export function waveMarkerLayout(
     y: number,
     pill: PillPlacement,
     strictHull: boolean,
+    extra: readonly Rect[],
   ): WaveMarkerLayout | null => {
     if (view.world(point(x, y)).x >= entry.x - 1) return null
     const badge: Rect = {
@@ -371,25 +408,33 @@ export function waveMarkerLayout(
     const bounds = unionRect(badge, pillBox)
     if (!insideSafe(bounds)) return null
     if (!dryOfStream(x, y)) return null
-    for (const f of forbidden) {
-      if (strictHull) {
-        if (rectsOverlap(bounds, f)) return null
-      } else if (rectsOverlap(badge, f) || rectsOverlap(pillBox, f)) {
-        return null
+    for (const list of [forbidden, extra]) {
+      for (const f of list) {
+        if (strictHull) {
+          if (rectsOverlap(bounds, f)) return null
+        } else if (rectsOverlap(badge, f) || rectsOverlap(pillBox, f)) {
+          return null
+        }
       }
     }
     return { x, y, pill, badge, pillBox, bounds }
   }
 
-  const tryPoint = (x: number, y: number, pills: readonly PillPlacement[], strictHull: boolean) => {
+  const tryPoint = (
+    x: number,
+    y: number,
+    pills: readonly PillPlacement[],
+    strictHull: boolean,
+    extra: readonly Rect[],
+  ) => {
     for (const pill of pills) {
-      const hit = evaluate(x, y, pill, strictHull)
+      const hit = evaluate(x, y, pill, strictHull, extra)
       if (hit) return hit
     }
     return null
   }
 
-  const solve = (strictHull: boolean, stepPx: number): WaveMarkerLayout | null => {
+  const solve = (strictHull: boolean, stepPx: number, extra: readonly Rect[]): WaveMarkerLayout | null => {
     if (view.portrait) {
       const lowY = Math.min(p.y, view.safe.bottom - (view.safe.width <= 365 || view.safe.height < 705 ? 72 : 86))
       const primaryX = Math.max(view.safe.left + 27, p.x - offset)
@@ -401,7 +446,7 @@ export function waveMarkerLayout(
         [rightX, Math.min(p.y, view.safe.bottom - 48), ['below', 'above', 'right', 'left'] as const],
         [p.x, Math.min(p.y + offset * 0.4, view.safe.bottom - 48), ['below', 'above', 'right', 'left'] as const],
       ] as const) {
-        const hit = tryPoint(cx, cy, pills, strictHull)
+        const hit = tryPoint(cx, cy, pills, strictHull, extra)
         if (hit) return hit
       }
 
@@ -413,7 +458,7 @@ export function waveMarkerLayout(
           for (let dx = 0; dx <= view.safe.width; dx += stepPx) {
             for (const x of [p.x + dx, p.x - dx]) {
               if (x < view.safe.left + BADGE_HALF || x > view.safe.right - BADGE_HALF) continue
-              const hit = tryPoint(x, y, portraitPills, strictHull)
+              const hit = tryPoint(x, y, portraitPills, strictHull, extra)
               if (hit) return hit
             }
           }
@@ -440,7 +485,7 @@ export function waveMarkerLayout(
         ]
 
     for (const [cx, cy, pills] of primaryList) {
-      const hit = tryPoint(cx, cy, pills, strictHull)
+      const hit = tryPoint(cx, cy, pills, strictHull, extra)
       if (hit) return hit
     }
 
@@ -458,7 +503,7 @@ export function waveMarkerLayout(
         for (let dx = 0; dx <= maxApproachX - minApproachX + stepPx; dx += stepPx) {
           for (const x of [baseX + dx, baseX - dx]) {
             if (x < minApproachX || x > maxApproachX) continue
-            const hit = tryPoint(x, y, pillsOrder, strictHull)
+            const hit = tryPoint(x, y, pillsOrder, strictHull, extra)
             if (hit) return hit
           }
         }
@@ -467,7 +512,11 @@ export function waveMarkerLayout(
     return null
   }
 
-  const resolved = solve(true, 4) ?? solve(false, 2)
+  const resolved =
+    solve(true, 4, fullEntryAvoid) ??
+    solve(false, 2, fullEntryAvoid) ??
+    solve(false, 2, tightEntryAvoid) ??
+    solve(false, 2, [])
   if (resolved) return resolved
 
   // Deterministic safe fallback (clamped strictly inside view.safe)
@@ -494,6 +543,228 @@ export function waveMarkerLayout(
 export function waveMarker(view: View, pads: readonly Site[] = sites, options?: WaveMarkerOptions): Point {
   const layout = waveMarkerLayout(view, pads, options)
   return point(layout.x, layout.y)
+}
+
+export type ScoutLayoutMode = 'row' | 'stack' | 'compact-row' | 'compact-stack'
+
+export type ScoutPanelOptions = WaveMarkerOptions & {
+  variant?: 'ready' | 'early'
+  incoming?: WaveMarkerLayout
+  size?: { width: number; height: number; mode?: ScoutLayoutMode }
+}
+
+export type ScoutPanelLayout = {
+  left: number
+  top: number
+  width: number
+  height: number
+  mode: ScoutLayoutMode
+  bounds: Rect
+}
+
+function overlapArea(a: Rect, b: Rect): number {
+  const dx = Math.min(a.right, b.right) - Math.max(a.left, b.left)
+  const dy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)
+  return dx > 0 && dy > 0 ? dx * dy : 0
+}
+
+/**
+ * Single-source deterministic placement for the expanded #scout preview panel.
+ * Guarantees #scout (and its inner >= 44x44 #summon button) stays inside view.safe
+ * and never overlaps any stage tower pad 44x44 hitbox, Kaelen hero 44x44 hitbox,
+ * stage discovery landmark 44x44 hitbox, #incoming, #powers, or top-bar chrome.
+ */
+export function scoutPanelLayout(
+  view: View,
+  pads: readonly Site[] = sites,
+  options?: ScoutPanelOptions,
+): ScoutPanelLayout {
+  const { header, utility, powers } = defaultHudObstacles(view)
+  const mark = options?.incoming ?? waveMarkerLayout(view, pads, options)
+  const compactEdge = view.width <= 850 || view.height <= 480
+  const padTop = compactEdge ? 9 : 14
+
+  const forbidden: Rect[] = [
+    header,
+    utility,
+    powers,
+    mark.badge,
+    mark.pillBox,
+  ]
+  for (const pad of pads) {
+    const p = view.screen(pad)
+    forbidden.push({ left: p.x - 22.5, top: p.y - 22.5, right: p.x + 22.5, bottom: p.y + 22.5 })
+  }
+  for (const w of options?.avoidWorld ?? []) {
+    const p = view.screen(w)
+    forbidden.push({ left: p.x - 22.5, top: p.y - 22.5, right: p.x + 22.5, bottom: p.y + 22.5 })
+  }
+  for (const s of options?.avoidScreen ?? []) {
+    forbidden.push({ left: s.x - 22.5, top: s.y - 22.5, right: s.x + 22.5, bottom: s.y + 22.5 })
+  }
+  for (const obs of options?.obstacles ?? []) {
+    if (obs.right > obs.left && obs.bottom > obs.top) forbidden.push(obs)
+  }
+
+  const maxAvailW = Math.max(108, view.safe.width - 4)
+  const early = options?.variant === 'early'
+  const variants: { mode: ScoutLayoutMode; width: number; height: number }[] = options?.size
+    ? [
+        {
+          mode: options.size.mode ?? (options.size.height > 62 ? 'stack' : 'row'),
+          width: Math.min(maxAvailW, Math.ceil(options.size.width)),
+          height: Math.ceil(options.size.height),
+        },
+      ]
+    : [
+        { mode: 'row', width: Math.min(maxAvailW, early ? 286 : 244), height: 48 },
+        { mode: 'row', width: Math.min(maxAvailW, early ? 248 : 212), height: 48 },
+        { mode: 'compact-row', width: Math.min(maxAvailW, 180), height: 48 },
+        { mode: 'stack', width: Math.min(maxAvailW, early ? 174 : 156), height: 84 },
+        { mode: 'compact-row', width: Math.min(maxAvailW, 156), height: 48 },
+        { mode: 'compact-stack', width: Math.min(maxAvailW, 130), height: 68 },
+        { mode: 'compact-row', width: Math.min(maxAvailW, 136), height: 48 },
+        { mode: 'compact-stack', width: Math.min(maxAvailW, 110), height: 72 },
+      ]
+
+  const minX = view.safe.left + 2
+  const maxRight = view.safe.right - 2
+  const maxBottom = view.safe.bottom - 2
+  const safeMidX = (view.safe.left + view.safe.right) / 2
+  const prefBelowY = header.bottom + 4
+
+  const isFree = (left: number, top: number, width: number, height: number): ScoutPanelLayout | null => {
+    const right = left + width
+    const bottom = top + height
+    if (
+      left < view.safe.left ||
+      top < view.safe.top ||
+      right > view.safe.right ||
+      bottom > view.safe.bottom
+    ) {
+      return null
+    }
+    const bounds: Rect = { left, top, right, bottom }
+    for (const f of forbidden) {
+      if (rectsOverlap(bounds, f)) return null
+    }
+    return { left, top, width, height, mode: 'row', bounds }
+  }
+
+  const tryPlace = (
+    left: number,
+    top: number,
+    v: { mode: ScoutLayoutMode; width: number; height: number },
+  ): ScoutPanelLayout | null => {
+    const hit = isFree(left, top, v.width, v.height)
+    return hit ? { ...hit, mode: v.mode } : null
+  }
+
+  // Priority 1: Top-bar gap between left header+#speed and top-right utility medallions
+  // Vertically centered with top bar (44–48px height) and >= 8px horizontal clearance on both sides.
+  const gapLeft = header.right + 8
+  const gapRight = utility.left - 8
+  if (gapRight > gapLeft) {
+    const gapMid = (gapLeft + gapRight) / 2
+    for (const v of variants) {
+      if (v.mode !== 'row' && v.mode !== 'compact-row' && !options?.size) continue
+      if (v.width > gapRight - gapLeft) continue
+      const barCenterY = Math.max(view.safe.top, Math.round((header.top + header.bottom - v.height) / 2))
+      const yChoices = [barCenterY, view.safe.top + padTop, view.safe.top]
+      for (const y of yChoices) {
+        const centered = Math.max(gapLeft, Math.min(gapRight - v.width, gapMid - v.width / 2))
+        const direct = tryPlace(centered, y, v)
+        if (direct) return direct
+        for (let dx = 4; dx <= gapRight - gapLeft; dx += 4) {
+          for (const x of [centered - dx, centered + dx]) {
+            if (x < gapLeft || x + v.width > gapRight) continue
+            const hit = tryPlace(x, y, v)
+            if (hit) return hit
+          }
+        }
+      }
+    }
+  }
+
+  // Priority 2: Below-header safe-centered (Designer's primary position when clear of towers)
+  for (const v of variants) {
+    const cx = Math.max(minX, Math.min(maxRight - v.width, safeMidX - v.width / 2))
+    const direct = tryPlace(cx, prefBelowY, v)
+    if (direct) return direct
+  }
+
+  // Priority 3: Deterministic full safe-area pocket grid scan (closest to top-center, preferring wider/row first)
+  for (const v of variants) {
+    let best: ScoutPanelLayout | null = null
+    let bestScore = Infinity
+    const maxL = maxRight - v.width
+    const maxT = maxBottom - v.height
+    if (maxL < view.safe.left || maxT < view.safe.top) continue
+    for (const stepPx of [6, 2]) {
+      for (let y = view.safe.top; y <= view.safe.bottom - v.height + 0.5; y += stepPx) {
+        const cy = Math.min(y, view.safe.bottom - v.height)
+        for (let x = view.safe.left; x <= view.safe.right - v.width + 0.5; x += stepPx) {
+          const cx = Math.min(x, view.safe.right - v.width)
+          const hit = tryPlace(cx, cy, v)
+          if (!hit) continue
+          const centerX = cx + v.width / 2
+          const score = Math.abs(centerX - safeMidX) * 0.6 + Math.abs(cy - prefBelowY)
+          if (score < bestScore) {
+            bestScore = score
+            best = hit
+          }
+        }
+      }
+      if (best) return best
+    }
+  }
+
+  // Deterministic safe fallback (strictly inside view.safe, minimizing overlap area)
+  const fallbackVariant = variants.at(-1)!
+  let bestFallback: ScoutPanelLayout | null = null
+  let minOverlap = Infinity
+  const maxL = Math.max(view.safe.left, view.safe.right - fallbackVariant.width)
+  const maxT = Math.max(view.safe.top, view.safe.bottom - fallbackVariant.height)
+  for (let y = view.safe.top; y <= maxT + 0.5; y += 6) {
+    const cy = Math.min(y, maxT)
+    for (let x = view.safe.left; x <= maxL + 0.5; x += 6) {
+      const cx = Math.min(x, maxL)
+      const bounds: Rect = {
+        left: cx,
+        top: cy,
+        right: cx + fallbackVariant.width,
+        bottom: cy + fallbackVariant.height,
+      }
+      let area = 0
+      for (const f of forbidden) area += overlapArea(bounds, f)
+      if (area < minOverlap) {
+        minOverlap = area
+        bestFallback = {
+          left: cx,
+          top: cy,
+          width: fallbackVariant.width,
+          height: fallbackVariant.height,
+          mode: fallbackVariant.mode,
+          bounds,
+        }
+      }
+    }
+  }
+  return (
+    bestFallback ?? {
+      left: view.safe.left,
+      top: view.safe.top,
+      width: fallbackVariant.width,
+      height: fallbackVariant.height,
+      mode: fallbackVariant.mode,
+      bounds: {
+        left: view.safe.left,
+        top: view.safe.top,
+        right: view.safe.left + fallbackVariant.width,
+        bottom: view.safe.top + fallbackVariant.height,
+      },
+    }
+  )
 }
 
 export function siteAt(view: View, p: Point, pads: readonly Site[] = sites) {
