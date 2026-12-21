@@ -1,0 +1,325 @@
+import assert from 'node:assert/strict'
+import { mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { chromium } from 'playwright-core'
+import { preview } from 'vite'
+import { sites, viewport } from '../src/world.ts'
+import { nearestRoad } from '../src/battle/path.ts'
+import { towers } from '../src/battle/roster.ts'
+
+const folder = process.argv[2] ?? 'output/touch'
+const localFile = process.argv[3]
+await mkdir(folder, { recursive: true })
+const server = localFile ? null : await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
+const url = localFile ? pathToFileURL(localFile).href : server.resolvedUrls.local[0]
+const browser = await chromium.launch({ headless: true, args: ['--mute-audio'] })
+
+// Drive the production loop in 100 ms frames. No state injection or level skips.
+function frameClock() {
+  const callbacks = new Map()
+  let serial = 0,
+    now = 0
+  window.requestAnimationFrame = (callback) => {
+    callbacks.set(++serial, callback)
+    return serial
+  }
+  window.cancelAnimationFrame = (id) => callbacks.delete(id)
+  window.advanceFrames = (count) => {
+    for (let n = 0; n < count; n++) {
+      now += 100
+      const batch = [...callbacks.values()]
+      callbacks.clear()
+      for (const callback of batch) callback(now)
+    }
+  }
+}
+
+async function run(width, height, dpr, insets) {
+  const context = await browser.newContext({
+    viewport: { width, height },
+    deviceScaleFactor: dpr,
+    hasTouch: true,
+    isMobile: width !== 1280,
+    offline: !!localFile,
+  })
+  const page = await context.newPage()
+  const label = width + 'x' + height + '@' + dpr + (insets ? '-safe' : '')
+  const errors = []
+  const requests = []
+  page.on('console', (m) => {
+    if (['warning', 'error'].includes(m.type())) errors.push(m.text())
+  })
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.on('requestfailed', (r) => errors.push(r.url()))
+  page.on('response', (r) => {
+    requests.push(r.url())
+    if (!r.ok()) errors.push(r.status())
+  })
+  if (insets) {
+    const cdp = await context.newCDPSession(page)
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets })
+  }
+  await page.addInitScript(frameClock)
+  await page.goto(url)
+  const frames = (count) => page.evaluate((n) => window.advanceFrames(n), count)
+  const capture = (name) =>
+    page.screenshot({ path: join(folder, label + '-' + name + '.png'), animations: 'disabled' })
+  const text = (selector) => page.locator(selector).textContent()
+  const gold = async () => Number(await text('#gold'))
+  const box = async (selector) => {
+    const rect = await page.locator(selector).boundingBox()
+    assert(rect, label + ' missing ' + selector)
+    return rect
+  }
+  const touch = async (selector) => {
+    const b = await box(selector)
+    assert(b.width >= 44 && b.height >= 44, label + ' too small ' + selector)
+    await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2)
+  }
+  const checkButtons = async () => {
+    const issues = await page.evaluate(() => {
+      const limit = document.querySelector('main').getBoundingClientRect()
+      const issues = []
+      const modal = document.querySelector('dialog[open]')
+      for (const el of (modal ?? document).querySelectorAll('button,#ring small,output,header,#scout,#level')) {
+        if (!el.checkVisibility({ visibilityProperty: true })) continue
+        const b = el.getBoundingClientRect()
+        const name = el.id || el.getAttribute('aria-label') || el.textContent
+        if (b.left < limit.left || b.top < limit.top || b.right > limit.right || b.bottom > limit.bottom)
+          issues.push(name + ' outside')
+        if (el.tagName !== 'BUTTON') continue
+        if (b.width < 44 || b.height < 44) issues.push(name + ' size')
+        for (const x of [-21.8, 0, 21.8])
+          for (const y of [-21.8, 0, 21.8]) {
+            const p = document.elementFromPoint(b.x + b.width / 2 + x, b.y + b.height / 2 + y)
+            if (p?.closest('button') !== el) issues.push(name + ' blocked at ' + x + ',' + y)
+          }
+      }
+      return issues
+    })
+    assert.deepEqual(issues, [], label + ' ' + JSON.stringify(issues))
+  }
+  const field = await box('canvas')
+  assert.equal(field.x, insets?.left ?? 0)
+  assert.equal(field.y, insets?.top ?? 0)
+  assert.equal(field.width, width - field.x - (insets?.right ?? 0))
+  assert.equal(field.height, height - field.y - (insets?.bottom ?? 0))
+  const view = viewport(field.width, field.height, dpr)
+  const choose = async (index, dx = 0, dy = 0) => {
+    const p = view.screen(sites[index])
+    await page.touchscreen.tap(field.x + p.x + dx, field.y + p.y + dy)
+    assert.equal(await page.locator('#ring').getAttribute('aria-label'), sites[index].name + '塔位', label)
+    assert(await page.locator('#ring').isVisible())
+  }
+  const action = (kind) => touch('[data-action="' + kind + '"]')
+  const build = async (index, kind) => {
+    const before = await gold()
+    await choose(index)
+    await action(kind)
+    assert.equal(await gold(), before)
+    assert(await page.locator('#ring .confirm').isVisible())
+    await action(kind)
+    assert.equal(await gold(), before - towers[kind].cost)
+    assert(await page.locator('#ring').isHidden())
+  }
+  await frames(1)
+  assert.equal(await gold(), 250)
+  assert(
+    await page.locator('canvas').evaluate((c) => {
+      const p = c.getContext('2d').getImageData(0, 0, c.width, c.height)
+      const colors = new Set()
+      for (let i = 0; i < p.data.length; i += 4000) colors.add(p.data[i])
+      return colors.size > 40
+    }),
+  )
+  assert.equal(requests.length, localFile ? 1 : 3)
+  await checkButtons()
+  await capture('start')
+  await touch('#incoming')
+  assert((await text('#scout')).includes('灰皮地精'))
+  assert(await page.locator('#scout').isVisible())
+  await checkButtons()
+  await touch('#incoming')
+  for (let i = 0; i < sites.length; i++) {
+    await choose(i)
+    await checkButtons()
+    if (i === 0 || i === 2) await capture('menu-' + sites[i].id)
+    await touch('#ring .close')
+    for (const x of [-22, 22])
+      for (const y of [-22, 22]) {
+        await choose(i, x, y)
+        await touch('#ring .close')
+      }
+  }
+  await choose(2)
+  await action('magic')
+  await capture('range')
+  assert.equal(await gold(), 250)
+  await action('magic')
+  assert.equal(await gold(), 150)
+  await choose(2)
+  assert((await text('output')).includes('学徒法坛'))
+  await checkButtons()
+  await action('sell')
+  assert.equal(await gold(), 150)
+  await touch('#ring .close')
+  await choose(2)
+  await action('sell')
+  await action('sell')
+  assert.equal(await gold(), 220)
+  await touch('#pause')
+  await checkButtons()
+  await touch('#retry')
+  await frames(1)
+  assert.equal(await gold(), 250)
+  // Occupied sites have a wider menu than empty ones, especially at the right edge.
+  for (let i = 0; i < sites.length; i++) {
+    await build(i, 'camp')
+    await choose(i)
+    await checkButtons()
+    if (sites[i].id === 'meadow') await capture('menu-camp')
+    await action('sell')
+    await checkButtons()
+    await action('sell')
+  }
+  assert.equal(await gold(), 82)
+  await touch('#summon')
+  await frames(64)
+  const reward = Number((await text('#summon')).match(/\+(\d+)/)[1])
+  assert(reward > 0)
+  await checkButtons()
+  await touch('#summon')
+  assert.equal(await gold(), 82 + reward)
+  assert.equal(await text('#wave'), '2 / 6')
+  await touch('#pause')
+  await touch('#retry')
+  await frames(1)
+  assert.equal(await gold(), 250)
+  if (!insets) {
+    // Start with an undefended loss, then play the full campaign wave sequence.
+    await touch('#summon')
+    await frames(510)
+    assert.equal(await text('dialog h1'), '城门失守')
+    assert.equal(await text('#lives'), '0')
+    await checkButtons()
+    await capture('lost')
+    await touch('#retry')
+    await frames(1)
+    assert.equal(await gold(), 250)
+    await build(1, 'bow')
+    await build(4, 'magic')
+    await build(0, 'camp')
+    await choose(0)
+    await checkButtons()
+    await action('rally')
+    await checkButtons()
+    await touch('#cancel')
+    assert(await page.locator('output').isHidden())
+    await choose(0)
+    await action('rally')
+    const goal = view.screen(nearestRoad(sites[0]))
+    await page.touchscreen.tap(field.x + goal.x, field.y + goal.y)
+    assert(await page.locator('output').isHidden())
+    assert.equal(await gold(), 10)
+    await choose(5)
+    await action('mortar')
+    assert((await text('output')).includes('还差'))
+    assert.equal(await gold(), 10)
+    await touch('#ring .close')
+    await touch('#summon')
+    await frames(47)
+    const canvasPixels = () => page.locator('canvas').evaluate((c) => c.toDataURL())
+    const before = await canvasPixels()
+    const hud = await text('header')
+    const rotate = async (w, h) => {
+      await page.setViewportSize({ width: w, height: h })
+      await page.waitForFunction((w) => document.querySelector('canvas').width === w, w * dpr, {
+        polling: 40,
+      })
+    }
+    await capture('first-wave')
+    await rotate(height, width)
+    await capture('rotated')
+    assert.equal(await text('header'), hud)
+    await rotate(width, height)
+    assert.equal(await text('header'), hud)
+    assert(before === (await canvasPixels()), label + ' battlefield changed across rotation')
+    await touch('#pause')
+    await frames(50)
+    assert.equal(await text('header'), hud)
+    await touch('#resume')
+    await frames(1)
+    const orders = [
+      [5, 'mortar'],
+      [2, 'magic'],
+      [3, 'bow'],
+      [7, 'bow'],
+      [6, 'magic'],
+    ]
+    let next = 0
+    const played = new Set()
+    for (let second = 0; second < 220; second++) {
+      if (await page.locator('dialog').isVisible()) break
+      const wave = await text('#wave')
+      played.add(wave)
+      const order = orders[next]
+      if (order && (await gold()) >= towers[order[1]].cost) {
+        await build(...order)
+        next++
+      }
+      await frames(10)
+      if (second === 112 || second === 122) await capture('siege-' + second)
+    }
+    assert.equal(played.size, 6)
+    assert.equal(next, orders.length)
+    assert.equal(await text('dialog h1'), '守卫成功')
+    await capture('won')
+    console.log(label, await text('dialog p'))
+    await touch('#retry')
+    assert.equal(await gold(), 250)
+    assert.equal(await text('#wave'), '0 / 6')
+    assert.equal(await text('#lives'), '20')
+  }
+  if (insets || width === 1280) {
+    // Start another game before mixing pointer types. Victory above uses touch only.
+    await page.keyboard.press('ArrowRight')
+    const input = () => page.locator('main').getAttribute('data-input')
+    assert.equal(await input(), 'keys')
+    await page.keyboard.press('1')
+    assert.equal(await gold(), 250)
+    await action('bow')
+    assert.equal(await gold(), 180)
+    assert.equal(await input(), 'touch')
+    const pos = view.screen(sites[0])
+    await page.mouse.click(pos.x + field.x, pos.y + field.y)
+    assert.equal(await input(), 'mouse')
+    assert((await text('output')).includes('猎手木哨'))
+    await page.keyboard.press('Escape')
+    assert.equal(await gold(), 180)
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('s')
+    await page.keyboard.press('Enter')
+    assert.equal(await gold(), 229)
+    console.log(label, 'mixed input passed')
+  }
+  assert.deepEqual(errors, [])
+  await context.close()
+}
+try {
+  for (const args of [
+    [390, 844, 2],
+    [844, 390, 2],
+    [768, 1024, 2],
+    [1280, 720, 1],
+    [1280, 720, 2],
+    [390, 844, 2, { top: 47, bottom: 34 }],
+    [320, 568, 2, { top: 20, bottom: 16 }],
+    [844, 390, 2, { left: 47, right: 47, bottom: 21 }],
+  ]) {
+    await run(...args)
+  }
+} finally {
+  await browser.close()
+  await server?.close()
+}
