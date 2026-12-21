@@ -146,6 +146,6 @@ node scripts/achievements.mjs output/hall-offline /tmp/ember-bastion.html
 ### 版本规则
 
 - 版本号以 `package.json` 的 `version` 为准，构建时注入标题页底部。
-- 当前版本 `0.3.0` 对应 M3 里程碑（第二章已上线）。
+- 当前版本 `0.4.0` 对应第四章「黑曜焦土」，主线共四章十二关。
 - 后续每个里程碑上线升一次次版本号（如 `0.3.0` → `0.4.0`）。
 - 缺陷修复只升补丁号（如 `0.3.0` → `0.3.1`）。
