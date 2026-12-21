@@ -512,7 +512,20 @@ test('first-visit splash flow: mute does not embark, valid gesture unlocks audio
   equal(audio.getSettings().muted.master, false)
 
   // 3. Non-activating keys & untrusted events never embark
-  for (const key of ['Escape', 'Shift', 'Control', 'Alt', 'Meta', 'Tab', 'm', 'M']) {
+  for (const key of [
+    'Escape',
+    'Shift',
+    'Control',
+    'Alt',
+    'Meta',
+    'Tab',
+    'ArrowUp',
+    'ArrowDown',
+    'ArrowLeft',
+    'ArrowRight',
+    'm',
+    'M',
+  ]) {
     equal(isSplashActivatingKey({ key, isTrusted: true }), false, `${key} must not activate splash`)
     equal(splash.handleKeyDown({ key, isTrusted: true }), false)
   }
@@ -589,10 +602,21 @@ test('first-visit splash flow: mute does not embark, valid gesture unlocks audio
   equal(embarkCount, 2)
   equal(scenes.screen, 'intro')
 
-  // 9. Gamepad splash hint & short-landscape castle shift helper
+  // 9. Gamepad splash hint (default & mute-focused) & short-landscape castle shift helper
   const padHintLocked = formatHintsText('gamepad', 'splash', true)
-  ok(padHintLocked.includes('A / Start'))
+  ok(padHintLocked.includes('A 确认'))
+  ok(padHintLocked.includes('Start 启程'))
+  ok(padHintLocked.includes('X 静音'))
   ok(padHintLocked.includes('开启声音'))
+  const padHintMuteFocus = formatHintsText('gamepad', 'splash', {
+    audioLocked: true,
+    splashMuteFocused: true,
+  })
+  ok(padHintMuteFocus.includes('A 切换静音'))
+  ok(padHintMuteFocus.includes('Start 启程'))
+  ok(padHintMuteFocus.includes('X 静音'))
+  const keyHintMuteFocus = formatHintsText('keys', 'splash', { splashMuteFocused: true })
+  ok(keyHintMuteFocus.includes('切换静音'))
   equal(SHORT_LANDSCAPE_CASTLE_SHIFT_PX, -12)
   equal(isShortLandscapeViewport(844, 390), true)
   equal(isShortLandscapeViewport(568, 320), true)
@@ -600,8 +624,145 @@ test('first-visit splash flow: mute does not embark, valid gesture unlocks audio
   equal(isShortLandscapeViewport(390, 844), false)
   equal(isShortLandscapeViewport(320, 568), false)
 
+  // 10. 260ms fade-out gates ALL follow-up inputs (skip, double-tap, same-frame A+Start, mute) and never writes intro-seen early
+  const storage2 = new MemoryStorage()
+  const scenes2 = new Scenes()
+  const timers2 = new Map<number, () => void>()
+  let timerSeq2 = 0
+  let introInert = false
+  let skipAttempts = 0
+  let muteCount = 0
+  let muteFocused = false
+
+  const timeline2 = createIntroTimeline({
+    storage: storage2,
+    onFinish: () => gate2.setScene('title'),
+  })
+  const splash2 = createSplashController({
+    fadeDurationMs: SPLASH_FADE_MS,
+    setTimer(fn) {
+      const id = ++timerSeq2
+      timers2.set(id, fn)
+      return id
+    },
+    clearTimer(id) {
+      timers2.delete(id)
+    },
+    onExitStart() {
+      introInert = true
+    },
+    onEmbark() {
+      gate2.setScene('intro')
+    },
+    onExitComplete() {
+      introInert = false
+    },
+  })
+  const gate2 = createSceneGate({
+    scenes: scenes2,
+    onEnterSplash: () => splash2.show(),
+    onLeaveSplash: (next) => {
+      if (next === 'intro') splash2.leave()
+      else splash2.hideImmediate()
+    },
+    onEnterIntro: () => timeline2.start(),
+    onLeaveIntro: () => {
+      splash2.hideImmediate()
+      timeline2.stop()
+    },
+    onEnterTitle: () => {},
+    onLeaveTitle: () => {},
+    onEnterBattle: () => {},
+    onMusicScene: () => {},
+    onSyncClock: () => {},
+  })
+
+  const router2 = createSceneActionRouter({
+    resolveScene: () => (splash2.isExiting() ? 'screen:splash' : `screen:${scenes2.screen}`),
+    globalHandler: () => (splash2.isExiting() ? true : false),
+    handlers: {
+      'screen:splash': (action, mode) => {
+        if (splash2.isExiting()) return true
+        if (action.type === 'focus.move') {
+          muteFocused = !muteFocused
+          return true
+        }
+        if (action.type === 'context.secondary') {
+          muteCount++
+          return true
+        }
+        if (mode === 'gamepad' && action.type === 'confirm') {
+          if (muteFocused) {
+            muteCount++
+            return true
+          }
+          splash2.embark('gamepad')
+          return true
+        }
+        if (mode === 'gamepad' && action.type === 'pause.toggle') {
+          splash2.embark('gamepad')
+          return true
+        }
+        return true
+      },
+      'screen:intro': (action) => {
+        if (action.type === 'confirm' || action.type === 'cancel' || action.type === 'pause.toggle') {
+          skipAttempts++
+          if (!splash2.isExiting()) timeline2.skip()
+          return true
+        }
+        return false
+      },
+    },
+  })
+
+  gate2.setScene('splash')
+  // Pure gamepad: X toggles mute without embarking
+  router2.dispatch({ type: 'context.secondary' }, 'gamepad')
+  equal(muteCount, 1)
+  equal(scenes2.screen, 'splash')
+  // Direction moves focus onto mute button -> A toggles mute without embarking!
+  router2.dispatch({ type: 'focus.move', dx: 1, dy: 0, source: 'gamepad' }, 'gamepad')
+  equal(muteFocused, true)
+  router2.dispatch({ type: 'confirm', source: 'gamepad' }, 'gamepad')
+  equal(muteCount, 2)
+  equal(scenes2.screen, 'splash')
+  // Start embarks unconditionally even while mute button is focused
+  router2.dispatch({ type: 'pause.toggle' }, 'gamepad')
+  equal(scenes2.screen, 'intro')
+  equal(splash2.isExiting(), true)
+  equal(introInert, true)
+  // During 260ms exit fade, follow-up A / Start / Cancel / X / surface clicks are ALL swallowed
+  router2.dispatch({ type: 'confirm', source: 'gamepad' }, 'gamepad')
+  router2.dispatch({ type: 'cancel', source: 'gamepad' }, 'gamepad')
+  router2.dispatch({ type: 'pause.toggle' }, 'gamepad')
+  router2.dispatch({ type: 'context.secondary' }, 'gamepad')
+  equal(skipAttempts, 0)
+  equal(muteCount, 2)
+  equal(scenes2.screen, 'intro')
+  equal(hasSeenIntro(storage2), false)
+  // After 260ms exit finishes, inert lifts and intro skip works cleanly
+  for (const fn of timers2.values()) fn()
+  equal(splash2.isExiting(), false)
+  equal(introInert, false)
+  router2.dispatch({ type: 'confirm', source: 'gamepad' }, 'gamepad')
+  equal(skipAttempts, 1)
+  equal(scenes2.screen, 'title')
+  equal(hasSeenIntro(storage2), true)
+
+  // 11. master === 0 keeps muted.master independent
+  audio.setVolume('master', 0)
+  equal(audio.getSettings().master, 0)
+  equal(audio.getSettings().muted.master, false)
+  audio.toggleMute('master')
+  equal(audio.getSettings().muted.master, true)
+  audio.toggleMute('master')
+  equal(audio.getSettings().muted.master, false)
+  equal(audio.getSettings().master, 0)
+
   audio.dispose()
   splash.dispose()
+  splash2.dispose()
 })
 
 test('originality guard: src/intro contains zero Tolkien names or external media requests', async () => {

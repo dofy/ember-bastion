@@ -138,6 +138,71 @@ function getDirectionalModalFocusables(modal: HTMLElement): HTMLElement[] {
   return controls
 }
 
+export function findAtlasChapterTurnTrigger(
+  atlas: HTMLElement | null | undefined,
+  delta?: -1 | 1,
+): HTMLButtonElement | null {
+  if (!atlas || atlas.hidden) return null
+  const controls = getModalFocusables(atlas)
+  const directional = controls.filter(
+    (el): el is HTMLButtonElement =>
+      el.tagName === 'BUTTON' &&
+      Boolean(
+        el.dataset?.chapterTurn ||
+          (typeof el.hasAttribute === 'function' && el.hasAttribute('data-chapter-turn')),
+      ),
+  )
+  if (directional.length > 0) {
+    if (delta !== undefined) {
+      const want = delta < 0 ? ['-1', 'prev'] : ['1', 'next']
+      const exact = directional.find((el) => {
+        const val = el.dataset?.chapterTurn ?? el.getAttribute?.('data-chapter-turn') ?? ''
+        return want.includes(val)
+      })
+      if (exact) return exact
+    }
+    return directional[0]!
+  }
+  const toggle = controls.find(
+    (el): el is HTMLButtonElement => el.tagName === 'BUTTON' && el.id === 'chapter-turn',
+  )
+  return toggle ?? null
+}
+
+export function canTurnAtlasChapter(atlas: HTMLElement | null | undefined): boolean {
+  return findAtlasChapterTurnTrigger(atlas) !== null
+}
+
+export function focusFirstAtlasStage(atlas: HTMLElement | null | undefined): HTMLElement | null {
+  if (!atlas || atlas.hidden) return null
+  const stages = getDirectionalModalFocusables(atlas).filter(isAtlasStageControl)
+  const first = stages[0] ?? null
+  if (first) first.focus({ preventScroll: true })
+  return first
+}
+
+export function turnAtlasChapter(
+  atlas: HTMLElement | null | undefined,
+  delta: -1 | 1,
+  turnChapter?: (delta: -1 | 1) => boolean,
+): boolean {
+  if (!atlas || atlas.hidden) return false
+  if (turnChapter) {
+    if (!turnChapter(delta)) return false
+    focusFirstAtlasStage(atlas)
+    return true
+  }
+  const trigger = findAtlasChapterTurnTrigger(atlas, delta)
+  if (!trigger) return false
+  if (typeof trigger.click === 'function') {
+    trigger.click()
+  } else {
+    trigger.dispatchEvent(new Event('click', { bubbles: true }))
+  }
+  focusFirstAtlasStage(atlas)
+  return true
+}
+
 export function stepModalFocus(
   modal: HTMLElement,
   dx: AxisStep,

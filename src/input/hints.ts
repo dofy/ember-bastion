@@ -59,7 +59,9 @@ const HINT_MAP: Record<'keys' | 'gamepad', Record<FocusContext, readonly HintEnt
   },
   gamepad: {
     splash: [
-      { key: 'A / Start', label: '启程' },
+      { key: 'A', label: '确认' },
+      { key: 'Start', label: '启程' },
+      { key: 'X', label: '静音' },
     ],
     intro: [
       { key: 'A / B / Start', label: '跳过开场' },
@@ -105,24 +107,65 @@ const HINT_MAP: Record<'keys' | 'gamepad', Record<FocusContext, readonly HintEnt
   },
 }
 
-export function getHintsFor(mode: InputMode, context: FocusContext): readonly HintEntry[] {
+export type InputHintState = {
+  audioLocked?: boolean
+  topLayer?: boolean
+  canTurnChapter?: boolean
+  splashMuteFocused?: boolean
+}
+
+export type HintsUpdateOptions = InputHintState
+
+export function getHintsFor(
+  mode: InputMode,
+  context: FocusContext,
+  state?: Pick<InputHintState, 'canTurnChapter' | 'splashMuteFocused'>,
+): readonly HintEntry[] {
   if (mode !== 'keys' && mode !== 'gamepad') return []
+  if (context === 'splash' && state?.splashMuteFocused) {
+    return mode === 'gamepad'
+      ? [
+          { key: 'A', label: '切换静音' },
+          { key: 'Start', label: '启程' },
+          { key: 'X', label: '静音' },
+        ]
+      : [
+          { key: 'Enter / Space', label: '切换静音' },
+          { key: 'M', label: '静音' },
+          { key: 'Tab', label: '切焦点' },
+        ]
+  }
+  if (context === 'map' && state?.canTurnChapter) {
+    return mode === 'gamepad'
+      ? [
+          { key: '十字键/摇杆', label: '选关' },
+          { key: 'A', label: '查看简报' },
+          { key: 'LB/RB', label: '切章' },
+          { key: 'B', label: '返回' },
+        ]
+      : [
+          { key: '方向', label: '选关' },
+          { key: 'Enter', label: '查看简报' },
+          { key: 'Q/E', label: '切章' },
+          { key: 'Esc', label: '返回' },
+        ]
+  }
   return HINT_MAP[mode][context]
 }
 
-export function formatHintsText(mode: InputMode, context: FocusContext, audioLocked = false): string {
-  const base = getHintsFor(mode, context)
+export function formatHintsText(
+  mode: InputMode,
+  context: FocusContext,
+  state: boolean | InputHintState = false,
+): string {
+  const opts: InputHintState = typeof state === 'boolean' ? { audioLocked: state } : state
+  const base = getHintsFor(mode, context, opts)
     .map((h) => `${h.key} ${h.label}`)
     .join(' · ')
-  if (mode === 'gamepad' && audioLocked && base) {
+  if (mode === 'gamepad' && opts.audioLocked && base) {
     return `${base} · ${AUDIO_UNLOCK_HINT}`
   }
   return base
-}
-
-export type HintsUpdateOptions = {
-  audioLocked?: boolean
-  topLayer?: boolean
 }
 
 export type HintsUi = {
@@ -178,7 +221,11 @@ export function mountHintsUi(container: HTMLElement): HintsUi {
       const showHints = mode === 'keys' || mode === 'gamepad'
       const audioLocked = showHints && mode === 'gamepad' && Boolean(options?.audioLocked)
       const topLayer = showHints && Boolean(options?.topLayer)
-      const hintKey = showHints ? `${mode}:${context}:${audioLocked ? 'locked' : 'ready'}:${topLayer ? 'top' : 'norm'}` : 'hidden'
+      const canTurnChapter = showHints && context === 'map' && Boolean(options?.canTurnChapter)
+      const splashMuteFocused = showHints && context === 'splash' && Boolean(options?.splashMuteFocused)
+      const hintKey = showHints
+        ? `${mode}:${context}:${audioLocked ? 'locked' : 'ready'}:${topLayer ? 'top' : 'norm'}:${canTurnChapter ? 'ch' : '1ch'}:${splashMuteFocused ? 'mute' : 'main'}`
+        : 'hidden'
       if (hintKey === lastHintKey) return
       lastHintKey = hintKey
 
@@ -197,7 +244,7 @@ export function mountHintsUi(container: HTMLElement): HintsUi {
       if (topLayer) hintsEl.dataset.topLayer = 'true'
       else delete hintsEl.dataset.topLayer
 
-      const entries = getHintsFor(mode, context)
+      const entries = getHintsFor(mode, context, { canTurnChapter, splashMuteFocused })
       const nodes: Node[] = []
       entries.forEach((entry, idx) => {
         if (idx > 0) {

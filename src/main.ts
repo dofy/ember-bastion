@@ -7,10 +7,12 @@ import { createAudioEngine, mountAudioControl, type AudioChannel } from './audio
 import { mountPwaControls } from './pwa/index.ts'
 import {
   bindInput,
+  canTurnAtlasChapter,
   createSceneActionRouter,
   getModalFocusables,
   resolveTopmostModal,
   stepModalFocus,
+  turnAtlasChapter,
   type InputAction,
   type InputMode,
   type InputSceneKey,
@@ -217,6 +219,17 @@ const introSplash = mountIntroSplash({
   subscribeAudio: (listener) => audio.subscribe(listener),
   onToggleMute: () => {
     audio.toggleMute('master')
+    input.sync()
+  },
+  onExitStart: () => {
+    introCinematic.root.inert = true
+  },
+  onExitComplete: () => {
+    introCinematic.root.inert = false
+    input.sync()
+  },
+  onFocusChange: () => {
+    input.sync()
   },
   onEmbark: (source) => {
     if (source === 'keys') input.setMode('keys')
@@ -228,6 +241,7 @@ const introSplash = mountIntroSplash({
 const introCinematic = mountIntroCinematic({
   container: main,
   reducedMotion: () => reduced.matches,
+  canSkip: () => !introSplash.isExiting(),
   onSkipClick: () => audio.playSfx({ type: 'ui.click' }),
   onFinish: () => {
     sceneGate.setScene('title')
@@ -272,10 +286,12 @@ const sceneGate = createSceneGate({
     briefing.hide()
     if (dialog.open) dialog.close()
     audio.setPaused(false)
+    introCinematic.root.inert = introSplash.isExiting()
     introCinematic.start()
   },
   onLeaveIntro: () => {
     introSplash.hide()
+    introCinematic.root.inert = false
     introCinematic.hide()
   },
   onEnterTitle: () => {
@@ -347,6 +363,7 @@ function getOpenModal(): HTMLElement | null {
 }
 
 function resolveActiveScene(): InputSceneKey {
+  if (introSplash.isExiting()) return 'screen:splash'
   if (pwa.isTipOpen()) return 'layer:fullscreen'
   if (audioControl.isOpen()) return 'layer:audio'
   if (scenes.top === 'map') return 'screen:map'
@@ -1039,6 +1056,7 @@ function handleBattleAction(action: InputAction, mode: InputMode) {
 const sceneRouter = createSceneActionRouter({
   resolveScene: resolveActiveScene,
   globalHandler(action) {
+    if (introSplash.isExiting()) return true
     if (action.type === 'fullscreen.toggle') {
       if (scenes.screen === 'splash') return true
       audio.play('ui.click')
@@ -1088,7 +1106,32 @@ const sceneRouter = createSceneActionRouter({
       return handleModalLayer(dialog, action)
     },
     'screen:splash': (action, mode) => {
-      if (mode === 'gamepad' && (action.type === 'confirm' || action.type === 'pause.toggle')) {
+      if (introSplash.isExiting()) return true
+      if (action.type === 'focus.move') {
+        const next =
+          document.activeElement === introSplash.muteButton
+            ? introSplash.promptElement
+            : introSplash.muteButton
+        next.focus({ preventScroll: true })
+        audio.playSfx({ type: 'ui.click' })
+        input.sync()
+        return true
+      }
+      if (action.type === 'context.secondary') {
+        audio.toggleMute('master')
+        input.sync()
+        return true
+      }
+      if (mode === 'gamepad' && action.type === 'confirm') {
+        if (document.activeElement === introSplash.muteButton) {
+          audio.toggleMute('master')
+          input.sync()
+          return true
+        }
+        introSplash.embark('gamepad')
+        return true
+      }
+      if (mode === 'gamepad' && action.type === 'pause.toggle') {
         introSplash.embark('gamepad')
         return true
       }
@@ -1136,7 +1179,31 @@ const sceneRouter = createSceneActionRouter({
   },
 })
 
-sceneRouter.register('screen:map', (action) => handleModalLayer(byId('atlas'), action, closeMap))
+sceneRouter.register('screen:map', (action, mode) => {
+  const atlasEl = byId('atlas')
+  if (action.type === 'chapter.turn') {
+    if (turnAtlasChapter(atlasEl, action.delta)) {
+      audio.playSfx({ type: 'ui.click' })
+      input.sync()
+    }
+    return true
+  }
+  if (mode === 'gamepad' && action.type === 'speed.toggle') {
+    if (turnAtlasChapter(atlasEl, -1)) {
+      audio.playSfx({ type: 'ui.click' })
+      input.sync()
+    }
+    return true
+  }
+  if (mode === 'gamepad' && action.type === 'skill.cycle') {
+    if (turnAtlasChapter(atlasEl, action.delta > 0 ? 1 : -1)) {
+      audio.playSfx({ type: 'ui.click' })
+      input.sync()
+    }
+    return true
+  }
+  return handleModalLayer(atlasEl, action, closeMap)
+})
 
 const input = bindInput({
   root: main,
@@ -1147,8 +1214,10 @@ const input = bindInput({
   isRingOpen: () => !ring.hidden,
   getActiveSite: () => menu.active,
   getOpenModal,
-  getScreenContext: () => scenes.screen,
+  getScreenContext: () => (introSplash.isExiting() ? 'splash' : scenes.screen),
   isAudioUnlocked: () => audio.isUnlocked(),
+  canTurnChapter: () => canTurnAtlasChapter(byId('atlas')),
+  isSplashMuteFocused: () => document.activeElement === introSplash.muteButton,
   getRingElement: () => ring,
   onAction: (action, mode) => {
     sceneRouter.dispatch(action, mode)

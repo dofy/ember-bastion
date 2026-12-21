@@ -20,12 +20,16 @@ import type {
 } from './types.ts'
 
 export {
+  canTurnAtlasChapter,
   createFocusOverlay,
+  findAtlasChapterTurnTrigger,
   findRingNeighbor,
   findSpatialNeighbor,
+  focusFirstAtlasStage,
   getModalFocusables,
   resolveTopmostModal,
   stepModalFocus,
+  turnAtlasChapter,
   type FocusOverlay,
 } from './focus.ts'
 export {
@@ -48,6 +52,7 @@ export {
   type HintEntry,
   type HintsUi,
   type HintsUpdateOptions,
+  type InputHintState,
 } from './hints.ts'
 export { bindPointerBridge, DRAG_THRESHOLD_PX, isPointerMode, type PointerBridge } from './pointer.ts'
 export {
@@ -188,6 +193,8 @@ export function bindInput(options: BindInputOptions): InputController {
     hintsUi.update(mode, context, {
       audioLocked: options.isAudioUnlocked ? !options.isAudioUnlocked() : false,
       topLayer: (context === 'modal' || context === 'map') && isNativeDialogModal(modal),
+      canTurnChapter: context === 'map' ? Boolean(options.canTurnChapter?.()) : false,
+      splashMuteFocused: context === 'splash' ? Boolean(options.isSplashMuteFocused?.()) : false,
     })
   }
 
@@ -329,6 +336,18 @@ export function bindInput(options: BindInputOptions): InputController {
         e.preventDefault()
         emitAction({ type: 'focus.move', dx, dy, source: 'keys' }, 'keys')
         return
+      }
+      if (modal.id === 'atlas' && !e.repeat) {
+        if (key === 'q' || key === '[' || key === 'pageup') {
+          e.preventDefault()
+          emitAction({ type: 'chapter.turn', delta: -1 }, 'keys')
+          return
+        }
+        if (key === 'e' || key === ']' || key === 'pagedown') {
+          e.preventDefault()
+          emitAction({ type: 'chapter.turn', delta: 1 }, 'keys')
+          return
+        }
       }
       if (!e.repeat && key === 'enter') {
         if (isButtonElement(e.target) && modal.contains(e.target as Node)) return

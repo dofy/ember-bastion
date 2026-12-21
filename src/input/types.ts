@@ -36,6 +36,7 @@ export type InputAction =
   | { type: 'fullscreen.toggle' }
   | { type: 'audio.mute' }
   | { type: 'context.secondary' }
+  | { type: 'chapter.turn'; delta: -1 | 1 }
 
 export type FocusState = {
   context: FocusContext
@@ -82,6 +83,8 @@ export type BindInputOptions = {
   getOpenModal: () => HTMLElement | null
   getScreenContext?: () => 'splash' | 'intro' | 'title' | 'map' | 'battle'
   isAudioUnlocked?: () => boolean
+  canTurnChapter?: () => boolean
+  isSplashMuteFocused?: () => boolean
   getRingElement?: () => HTMLElement | null
   onAction: (action: InputAction, mode: InputMode) => void
   onModeChange?: (mode: InputMode) => void

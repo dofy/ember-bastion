@@ -17,6 +17,10 @@ export const SPLASH_NON_ACTIVATING_KEYS = new Set([
   'NumLock',
   'ScrollLock',
   'Tab',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
   'Dead',
   'Unidentified',
   'Process',
@@ -172,6 +176,9 @@ export type IntroSplashOptions = {
   subscribeAudio: (listener: (settings: AudioSettings) => void) => () => void
   onToggleMute: () => void
   onEmbark: (source: SplashEmbarkSource) => void
+  onExitStart?: () => void
+  onExitComplete?: () => void
+  onFocusChange?: () => void
   fadeDurationMs?: number
 }
 
@@ -234,6 +241,8 @@ export function mountIntroSplash(options: IntroSplashOptions): IntroSplashHandle
   const promptElement = document.createElement('div')
   promptElement.id = 'splash-prompt'
   promptElement.className = 'splash-prompt'
+  promptElement.tabIndex = 0
+  promptElement.setAttribute('role', 'button')
   promptElement.innerHTML =
     PROMPT_SPEAKER_SVG + '<span class="splash-prompt-text">轻触屏幕或按任意键启程</span>'
 
@@ -254,10 +263,16 @@ export function mountIntroSplash(options: IntroSplashOptions): IntroSplashHandle
   const isReduced = () => options.reducedMotion?.() ?? false
 
   function syncMuteUi(settings: AudioSettings) {
-    const masterMuted = settings.muted.master || settings.master <= 0
+    const masterMuted = settings.muted.master
+    const zeroVolume = !masterMuted && settings.master <= 0
     muteButton.dataset.muted = String(masterMuted)
+    if (zeroVolume) muteButton.dataset.zeroVolume = 'true'
+    else delete muteButton.dataset.zeroVolume
     muteButton.setAttribute('aria-pressed', String(masterMuted))
-    muteButton.setAttribute('aria-label', masterMuted ? '取消静音' : '静音')
+    muteButton.setAttribute(
+      'aria-label',
+      masterMuted ? '取消静音' : zeroVolume ? '静音（总音量为 0%）' : '静音',
+    )
     muteButton.innerHTML = masterMuted ? ICON_SPEAKER_MUTED : ICON_SPEAKER_ON
   }
 
@@ -325,10 +340,26 @@ export function mountIntroSplash(options: IntroSplashOptions): IntroSplashHandle
     }
   }
 
+  const mutePointerIds = new Set<number>()
+  let suppressNextSurfaceClick = false
+  let clearSuppressTimer: ReturnType<typeof setTimeout> | null = null
+
+  function clearMutePressSuppression() {
+    mutePointerIds.clear()
+    suppressNextSurfaceClick = false
+    if (clearSuppressTimer !== null) {
+      clearTimeout(clearSuppressTimer)
+      clearSuppressTimer = null
+    }
+  }
+
   const controller = createSplashController({
     ...(options.fadeDurationMs !== undefined ? { fadeDurationMs: options.fadeDurationMs } : {}),
     onShow() {
+      clearMutePressSuppression()
       delete root.dataset.exiting
+      root.classList.remove('is-exiting')
+      muteButton.disabled = false
       root.hidden = false
       if (canvas.parentElement !== root) {
         root.prepend(canvas)
@@ -339,38 +370,112 @@ export function mountIntroSplash(options: IntroSplashOptions): IntroSplashHandle
     },
     onExitStart() {
       stopLoop()
+      clearMutePressSuppression()
       root.dataset.exiting = 'true'
+      root.classList.add('is-exiting')
+      muteButton.disabled = true
+      if (document.activeElement instanceof HTMLElement && root.contains(document.activeElement)) {
+        document.activeElement.blur()
+      }
+      options.onExitStart?.()
     },
     onEmbark(source) {
       options.onEmbark(source)
     },
     onExitComplete() {
       stopLoop()
+      clearMutePressSuppression()
       delete root.dataset.exiting
+      root.classList.remove('is-exiting')
+      muteButton.disabled = false
       root.hidden = true
       detachCanvas()
+      options.onExitComplete?.()
     },
   })
 
+  const onMutePointerDown = (e: PointerEvent) => {
+    if (!controller.isVisible() || controller.isExiting()) return
+    mutePointerIds.add(e.pointerId)
+    suppressNextSurfaceClick = true
+    if (clearSuppressTimer !== null) {
+      clearTimeout(clearSuppressTimer)
+      clearSuppressTimer = null
+    }
+  }
+
+  const onSurfacePointerDown = (e: PointerEvent) => {
+    if (!controller.isVisible() || controller.isExiting()) return
+    const targetIsMute = e.target instanceof Node && muteButton.contains(e.target)
+    if (!targetIsMute && mutePointerIds.size === 0) {
+      suppressNextSurfaceClick = false
+    }
+  }
+
+  const onWindowPointerEnd = (e: PointerEvent) => {
+    if (!mutePointerIds.delete(e.pointerId)) return
+    if (mutePointerIds.size === 0 && suppressNextSurfaceClick) {
+      if (clearSuppressTimer !== null) clearTimeout(clearSuppressTimer)
+      clearSuppressTimer = setTimeout(() => {
+        clearSuppressTimer = null
+        if (mutePointerIds.size === 0) suppressNextSurfaceClick = false
+      }, 0)
+    }
+  }
+
   const onMuteClick = (e: MouseEvent) => {
     e.stopPropagation()
+    clearMutePressSuppression()
+    if (!controller.isVisible() || controller.isExiting()) return
     options.onToggleMute()
   }
 
+  const onMuteKeyDown = (e: KeyboardEvent) => {
+    if (e.repeat && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault()
+      e.stopPropagation()
+    }
+  }
+
   const onSurfaceClick = (e: MouseEvent) => {
-    const target = e.target as Node | null
-    const hitMute = Boolean(target && muteButton.contains(target))
+    if (controller.isExiting()) {
+      e.preventDefault()
+      e.stopPropagation()
+      return
+    }
+    if (suppressNextSurfaceClick) {
+      clearMutePressSuppression()
+      e.preventDefault()
+      e.stopPropagation()
+      return
+    }
+    const hitMute = e.target instanceof Node && muteButton.contains(e.target)
     controller.handleSurfaceClick(e, hitMute)
   }
 
   const onWindowKeyDown = (e: KeyboardEvent) => {
-    if (!controller.isVisible() || controller.isExiting()) return
-    const target = e.target as Node | null
-    const targetIsMute = Boolean(target && muteButton.contains(target))
+    if (!controller.isVisible()) return
+    if (controller.isExiting()) {
+      e.preventDefault()
+      e.stopPropagation()
+      return
+    }
+    if (!e.isTrusted) return
+    const targetIsMute = e.target instanceof Node && muteButton.contains(e.target)
+    if (targetIsMute && e.repeat && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault()
+      e.stopPropagation()
+      return
+    }
     if (controller.handleKeyDown(e, targetIsMute)) {
       e.preventDefault()
       e.stopPropagation()
     }
+  }
+
+  const onFocusShift = () => {
+    if (!controller.isVisible() || controller.isExiting()) return
+    options.onFocusChange?.()
   }
 
   const onVisibilityChange = () => {
@@ -378,8 +483,15 @@ export function mountIntroSplash(options: IntroSplashOptions): IntroSplashHandle
     syncLoop()
   }
 
+  muteButton.addEventListener('pointerdown', onMutePointerDown)
   muteButton.addEventListener('click', onMuteClick)
+  muteButton.addEventListener('keydown', onMuteKeyDown)
+  root.addEventListener('pointerdown', onSurfacePointerDown)
   root.addEventListener('click', onSurfaceClick)
+  root.addEventListener('focusin', onFocusShift)
+  root.addEventListener('focusout', onFocusShift)
+  window.addEventListener('pointerup', onWindowPointerEnd, true)
+  window.addEventListener('pointercancel', onWindowPointerEnd, true)
   window.addEventListener('keydown', onWindowKeyDown, true)
   document.addEventListener('visibilitychange', onVisibilityChange)
 
@@ -400,9 +512,17 @@ export function mountIntroSplash(options: IntroSplashOptions): IntroSplashHandle
     destroy() {
       controller.dispose()
       stopLoop()
+      clearMutePressSuppression()
       unsubscribeAudio()
+      muteButton.removeEventListener('pointerdown', onMutePointerDown)
       muteButton.removeEventListener('click', onMuteClick)
+      muteButton.removeEventListener('keydown', onMuteKeyDown)
+      root.removeEventListener('pointerdown', onSurfacePointerDown)
       root.removeEventListener('click', onSurfaceClick)
+      root.removeEventListener('focusin', onFocusShift)
+      root.removeEventListener('focusout', onFocusShift)
+      window.removeEventListener('pointerup', onWindowPointerEnd, true)
+      window.removeEventListener('pointercancel', onWindowPointerEnd, true)
       window.removeEventListener('keydown', onWindowKeyDown, true)
       document.removeEventListener('visibilitychange', onVisibilityChange)
       detachCanvas()

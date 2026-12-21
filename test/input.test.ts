@@ -6,6 +6,7 @@ import { Battle } from '../src/battle/game.ts'
 import {
   AUDIO_UNLOCK_HINT,
   bindInput,
+  canTurnAtlasChapter,
   createGamepadDriver,
   createSceneActionRouter,
   DRAG_THRESHOLD_PX,
@@ -21,6 +22,7 @@ import {
   resolveTopmostModal,
   stepModalFocus,
   STICK_DEADZONE,
+  turnAtlasChapter,
   type GamepadButtonLike,
   type GamepadLike,
   type InputAction,
@@ -436,6 +438,225 @@ test('atlas directional focus only cycles unlocked stage flags and never jumps t
   equal(router.dispatch({ type: 'cancel', source: 'keys' }, 'keys'), true)
   equal(router.dispatch({ type: 'cancel', source: 'gamepad' }, 'gamepad'), true)
   equal(closedCount, 2)
+})
+
+test('two-chapter atlas supports directional stage-only cycling and bidirectional LB/RB/Q/E chapter turning with focus restoration and hints', () => {
+  const prevDoc = globalThis.document
+  const { winTarget, mainEl, canvasEl, ringEl, fakeDoc } = createFakeDom()
+  Object.defineProperty(globalThis, 'document', { value: fakeDoc, configurable: true })
+
+  try {
+    const atlas = new FakeElement('section')
+    atlas.id = 'atlas'
+    const chart = new FakeElement('div')
+    chart.id = 'chart'
+
+    const mkStage = (id: string, unlocked: boolean, hidden = false) => {
+      const b = new FakeElement('button')
+      b.setAttribute('data-stage', id)
+      b.disabled = !unlocked
+      b.hidden = hidden
+      b.focus = () => {
+        b.focused = true
+        fakeDoc.activeElement = b
+      }
+      return b
+    }
+
+    // Chapter 1: 01-03 unlocked; Chapter 2: 04 unlocked, 05-06 locked (initially hidden until turned)
+    const ch1 = [mkStage('stage-01', true), mkStage('stage-02', true), mkStage('stage-03', true)]
+    const ch2 = [mkStage('stage-04', true, true), mkStage('stage-05', false, true), mkStage('stage-06', false, true)]
+    chart.append(...ch1, ...ch2)
+
+    let activeChapter: 1 | 2 = 1
+    const chapterTurn = new FakeElement('button')
+    chapterTurn.id = 'chapter-turn'
+    const applyChapter = (next: 1 | 2) => {
+      activeChapter = next
+      for (const b of ch1) b.hidden = next !== 1
+      for (const b of ch2) b.hidden = next !== 2
+    }
+    chapterTurn.addEventListener('click', () => {
+      applyChapter(activeChapter === 1 ? 2 : 1)
+    })
+
+    const mapBack = new FakeElement('button')
+    mapBack.id = 'map-back'
+    atlas.append(chart, chapterTurn, mapBack)
+
+    // 1. Directional focus in Chapter 1 stays strictly on visible unlocked 01-03 (never #chapter-turn or #map-back)
+    ch1[0]!.focus()
+    equal(
+      stepModalFocus(atlas as unknown as HTMLElement, 1, 0, fakeDoc.activeElement as unknown as Element),
+      ch1[1] as unknown as HTMLElement,
+    )
+    equal(
+      stepModalFocus(atlas as unknown as HTMLElement, 1, 0, fakeDoc.activeElement as unknown as Element),
+      ch1[2] as unknown as HTMLElement,
+    )
+    equal(
+      stepModalFocus(atlas as unknown as HTMLElement, 1, 0, fakeDoc.activeElement as unknown as Element),
+      ch1[0] as unknown as HTMLElement,
+    )
+    equal(
+      stepModalFocus(atlas as unknown as HTMLElement, -1, 0, fakeDoc.activeElement as unknown as Element),
+      ch1[2] as unknown as HTMLElement,
+    )
+
+    // 2. Wire router + bindInput to test keyboard Q/E/[/]/PageUp/PageDown and gamepad LB/RB chapter turns + hints
+    const actions: { action: InputAction; mode: InputMode }[] = []
+    const router = createSceneActionRouter({
+      resolveScene: () => 'screen:map',
+      handlers: {
+        'screen:map': (action, mode) => {
+          if (action.type === 'chapter.turn') {
+            return turnAtlasChapter(atlas as unknown as HTMLElement, action.delta)
+          }
+          if (mode === 'gamepad' && action.type === 'speed.toggle') {
+            return turnAtlasChapter(atlas as unknown as HTMLElement, -1)
+          }
+          if (mode === 'gamepad' && action.type === 'skill.cycle') {
+            return turnAtlasChapter(atlas as unknown as HTMLElement, action.delta > 0 ? 1 : -1)
+          }
+          if (action.type === 'focus.move') {
+            return stepModalFocus(atlas as unknown as HTMLElement, action.dx, action.dy, fakeDoc.activeElement as unknown as Element) !== null
+          }
+          return false
+        },
+      },
+    })
+
+    const controller = bindInput({
+      root: mainEl as unknown as HTMLElement,
+      canvas: canvasEl as unknown as HTMLCanvasElement,
+      getView: () => viewport(1280, 720, 1),
+      getGame: () => new Battle(),
+      isAiming: () => false,
+      isRingOpen: () => false,
+      getActiveSite: () => -1,
+      getOpenModal: () => atlas as unknown as HTMLElement,
+      getScreenContext: () => 'map',
+      canTurnChapter: () => canTurnAtlasChapter(atlas as unknown as HTMLElement),
+      getRingElement: () => ringEl as unknown as HTMLElement,
+      onAction: (action, mode) => {
+        actions.push({ action, mode })
+        router.dispatch(action, mode)
+      },
+      gamepadEnv: {
+        getGamepads: () => [],
+        window: winTarget,
+        document: fakeDoc,
+        requestAnimationFrame: () => 1,
+        cancelAnimationFrame: () => {},
+      },
+      initialMode: 'gamepad',
+    })
+
+    const hintsEl = mainEl.children.find((c) => c.id === 'input-hints')!
+    const collectText = (el: FakeElement): string =>
+      el.textContent + el.children.map((c) => collectText(c)).join(' ')
+
+    // Hints show LB/RB 切章 in gamepad mode and Q/E 切章 in keyboard mode when #chapter-turn is available
+    equal(canTurnAtlasChapter(atlas as unknown as HTMLElement), true)
+    ok(collectText(hintsEl).includes('LB/RB'))
+    ok(collectText(hintsEl).includes('切章'))
+    ok(formatHintsText('gamepad', 'map', { canTurnChapter: true }).includes('LB/RB 切章'))
+    ok(formatHintsText('keys', 'map', { canTurnChapter: true }).includes('Q/E 切章'))
+    equal(formatHintsText('gamepad', 'map', { canTurnChapter: false }).includes('切章'), false)
+    equal(formatHintsText('keys', 'map', { canTurnChapter: false }).includes('切章'), false)
+
+    // Gamepad RB turns Ch1 -> Ch2 and focuses stage-04 automatically
+    equal(router.dispatch({ type: 'skill.cycle', delta: 1 }, 'gamepad'), true)
+    equal(activeChapter, 2)
+    equal(fakeDoc.activeElement, ch2[0])
+
+    // Single unlocked stage in Ch2 (only stage-04): all 4 directions stay firmly on stage-04
+    for (const [dx, dy] of [
+      [-1, 0],
+      [1, 0],
+      [0, -1],
+      [0, 1],
+    ] as const) {
+      equal(
+        stepModalFocus(atlas as unknown as HTMLElement, dx, dy, fakeDoc.activeElement as unknown as Element),
+        ch2[0] as unknown as HTMLElement,
+      )
+      equal(fakeDoc.activeElement, ch2[0])
+    }
+
+    // Unlock 05 & 06: directional focus cycles strictly among 04-06 without hitting #chapter-turn or #map-back
+    ch2[1]!.disabled = false
+    ch2[2]!.disabled = false
+    equal(
+      stepModalFocus(atlas as unknown as HTMLElement, 1, 0, fakeDoc.activeElement as unknown as Element),
+      ch2[1] as unknown as HTMLElement,
+    )
+    equal(
+      stepModalFocus(atlas as unknown as HTMLElement, 1, 0, fakeDoc.activeElement as unknown as Element),
+      ch2[2] as unknown as HTMLElement,
+    )
+    equal(
+      stepModalFocus(atlas as unknown as HTMLElement, 1, 0, fakeDoc.activeElement as unknown as Element),
+      ch2[0] as unknown as HTMLElement,
+    )
+
+    // Gamepad LB turns Ch2 -> Ch1 and focuses stage-01 automatically
+    equal(router.dispatch({ type: 'speed.toggle' }, 'gamepad'), true)
+    equal(activeChapter, 1)
+    equal(fakeDoc.activeElement, ch1[0])
+
+    // Keyboard Q/E/[/]/PageUp/PageDown emit chapter.turn and turn bidirectionally
+    const makeKey = (key: string) => ({
+      key,
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      repeat: false,
+      defaultPrevented: false,
+      target: ch1[0],
+      preventDefault() {},
+    })
+    fakeDoc.dispatch('keydown', makeKey('e'))
+    deepEqual(actions.at(-1)?.action, { type: 'chapter.turn', delta: 1 })
+    equal(activeChapter, 2)
+    equal(fakeDoc.activeElement, ch2[0])
+    ok(collectText(hintsEl).includes('Q/E'))
+
+    fakeDoc.dispatch('keydown', makeKey('q'))
+    deepEqual(actions.at(-1)?.action, { type: 'chapter.turn', delta: -1 })
+    equal(activeChapter, 1)
+    equal(fakeDoc.activeElement, ch1[0])
+
+    fakeDoc.dispatch('keydown', makeKey(']'))
+    deepEqual(actions.at(-1)?.action, { type: 'chapter.turn', delta: 1 })
+    equal(activeChapter, 2)
+
+    fakeDoc.dispatch('keydown', makeKey('['))
+    deepEqual(actions.at(-1)?.action, { type: 'chapter.turn', delta: -1 })
+    equal(activeChapter, 1)
+
+    // When #chapter-turn is hidden or disabled (single-chapter), chapter-turn is a safe no-op and hints omit 切章
+    chapterTurn.hidden = true
+    controller.sync()
+    equal(canTurnAtlasChapter(atlas as unknown as HTMLElement), false)
+    equal(collectText(hintsEl).includes('切章'), false)
+    equal(router.dispatch({ type: 'chapter.turn', delta: 1 }, 'keys'), false)
+    equal(router.dispatch({ type: 'speed.toggle' }, 'gamepad'), false)
+    equal(router.dispatch({ type: 'skill.cycle', delta: 1 }, 'gamepad'), false)
+    equal(activeChapter, 1)
+
+    chapterTurn.hidden = false
+    chapterTurn.disabled = true
+    controller.sync()
+    equal(canTurnAtlasChapter(atlas as unknown as HTMLElement), false)
+    equal(router.dispatch({ type: 'chapter.turn', delta: 1 }, 'keys'), false)
+    equal(activeChapter, 1)
+
+    controller.dispose()
+  } finally {
+    Object.defineProperty(globalThis, 'document', { value: prevDoc, configurable: true })
+  }
 })
 
 test('topmost modal resolution and hidden ancestor isolation support nested overlays (e.g. briefing inside dialog)', () => {

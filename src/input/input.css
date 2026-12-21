@@ -201,6 +201,23 @@ main:is([data-input='keys'], [data-input='gamepad']) #level {
   }
 }
 
+/* Keep splash & title buttons vertically stationary on short landscape when switching input modes */
+@media (orientation: landscape) and (max-height: 480px) {
+  #input-hints[data-context='title'],
+  #input-hints[data-context='splash'] {
+    top: var(--top, 9px);
+    bottom: auto;
+    left: var(--left, 10px);
+    transform: none;
+    max-width: min(275px, calc(50% - 120px));
+    justify-content: flex-start;
+    text-align: left;
+    padding: 4px 10px;
+    gap: 5px;
+    font-size: 11px;
+  }
+}
+
 #input-hints .hint-audio-unlock {
   color: #ffe787;
   font-weight: 700;

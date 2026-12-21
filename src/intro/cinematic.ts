@@ -11,6 +11,7 @@ export type IntroCinematicOptions = {
   container: HTMLElement
   storage?: IntroStorageLike | null
   reducedMotion?: () => boolean
+  canSkip?: () => boolean
   onFinish: (reason: 'completed' | 'skipped') => void
   onSkipClick?: () => void
 }
@@ -193,6 +194,7 @@ export function mountIntroCinematic(options: IntroCinematicOptions): IntroCinema
   }
 
   const onSkipButtonClick = () => {
+    if (options.canSkip && !options.canSkip()) return
     options.onSkipClick?.()
     timeline.skip()
   }
@@ -215,7 +217,7 @@ export function mountIntroCinematic(options: IntroCinematicOptions): IntroCinema
       syncLoop()
     },
     skip() {
-      if (!active) return false
+      if (!active || (options.canSkip && !options.canSkip())) return false
       return timeline.skip()
     },
     hide() {

@@ -50,8 +50,15 @@ main[data-scene='title'] #fullscreen-btn {
   transition: opacity 260ms ease-out;
 }
 
-#intro-splash[data-exiting='true'] {
+#intro-splash[data-exiting='true'],
+#intro-splash.is-exiting {
   opacity: 0;
+  pointer-events: auto;
+  cursor: default;
+}
+
+#intro-splash[data-exiting='true'] #splash-mute,
+#intro-splash.is-exiting #splash-mute {
   pointer-events: none;
 }
 
@@ -95,6 +102,10 @@ main[data-scene='title'] #fullscreen-btn {
   border-color: #c25c46;
   background: linear-gradient(#562a23f2, #2c1614f5);
   color: #ff8e7a;
+}
+
+#splash-mute[data-zero-volume='true'] {
+  opacity: 0.78;
 }
 
 #splash-mute svg {
@@ -563,7 +574,7 @@ main:is([data-input='keys'], [data-input='gamepad']) .title-content {
 /* Crisp warm-gold focus ring on splash, intro & title buttons for keyboard & gamepad */
 main:is([data-input='keys'], [data-input='gamepad'])
   :is(#intro-splash, #intro-overlay, #title-screen)
-  button:focus {
+  :is(button, #splash-prompt):focus {
   outline: 3px solid #ffe787;
   outline-offset: 3px;
   box-shadow:
@@ -609,7 +620,7 @@ main:is([data-input='keys'], [data-input='gamepad'])
     gap: 6px;
   }
   main:is([data-input='keys'], [data-input='gamepad']) .splash-content {
-    padding-bottom: 44px;
+    padding-bottom: 12px;
   }
   .splash-brand {
     gap: 2px;
@@ -665,7 +676,7 @@ main:is([data-input='keys'], [data-input='gamepad'])
     gap: 8px;
   }
   main:is([data-input='keys'], [data-input='gamepad']) .title-content {
-    padding-bottom: 44px;
+    padding-bottom: 12px;
   }
   .title-brand {
     gap: 2px;
