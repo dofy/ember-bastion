@@ -3,10 +3,10 @@ import { deepEqual, equal, ok } from 'node:assert/strict'
 import { Battle, type Enemy } from '../src/battle/game.ts'
 import { fire, impact } from '../src/battle/arsenal.ts'
 import { updatePowers } from '../src/battle/abilities.ts'
-import { approachProgress, approachSeconds } from '../src/battle/path.ts'
+import { approachProgress, approachSeconds, entryProgress } from '../src/battle/path.ts'
 import { foes, type FoeKind } from '../src/battle/roster.ts'
 import { first, stages } from '../src/campaign/rules.ts'
-import { approachPosition, unitScale } from '../src/art/battle.ts'
+import { approachPosition, combatView, unitScale } from '../src/art/battle.ts'
 import { distance, point, spawn, viewport } from '../src/world.ts'
 import { step } from '../src/clock.ts'
 
@@ -27,8 +27,12 @@ test('all roads reserve the whole boss beyond both edges, joining the same lane 
     for (const lane of [-10, 10]) {
       for (const [width, height] of views) {
         const view = viewport(width, height, 2)
-        const entry = onRoad(0, lane)
-        deepEqual(approachPosition(view, entry, 0), view.project(entry))
+        const entry = onRoad(entryProgress, lane)
+        const projection = combatView(view)
+        deepEqual(projection.screen(spawn), view.screen(spawn))
+        for (const pos of [entry, onRoad(-10, lane), spawn, onRoad(20)]) {
+          ok(distance(projection.world(projection.screen(pos)), pos) < 1e-8)
+        }
         for (const { speed } of Object.values(foes)) {
           let previous = -Infinity
           for (let i = 0; i <= ticks; i++) {
@@ -45,7 +49,10 @@ test('all roads reserve the whole boss beyond both edges, joining the same lane 
             ok(inward > previous)
             previous = inward
           }
-          ok(previous > 0)
+          ok(previous > 12 && previous < 24)
+          const line = projection.screen(entry)
+          const active = view.portrait ? view.height - line.y : line.x
+          ok(active > 12 && active < 24)
         }
       }
     }
@@ -61,27 +68,35 @@ function encounter(...units: FoeKind[]) {
   return game
 }
 
-test('the original 1.5 second spell sequence distinguishes opening time from combat time', () => {
-  for (const opening of [true, false]) {
+test('damage spells cannot consume cooldowns or queue hits before the first target', () => {
+  for (const at of [18, 90, ticks + 90]) {
     const game = new Battle()
     ok(game.launch())
-    advance(game, (opening ? 0 : ticks) + 90)
+    advance(game, at)
+    const opening = at < ticks
     const { onRoad } = game.field
     ok(game.cast('move', onRoad(350)))
     ok(game.cast('aid', onRoad(290)))
-    ok(game.cast('rain', onRoad(115)))
-    ok(game.cast('slash', onRoad(130)))
+    equal(game.cast('rain', onRoad(115)), !opening)
+    equal(game.cast('slash', onRoad(130)), !opening)
     ok(game.cast('horn', onRoad(130)))
     equal(game.meteors.filter((m) => m.target).length, opening ? 0 : 4)
-    advance(game, 54)
-    equal(game.kills, opening ? 0 : 2)
-    equal(game.gold, opening ? 250 : 264)
     if (opening) {
       equal(game.time, 0)
-      equal(game.hero.cooldown.rain, 45)
+      equal(game.hero.cooldown.rain, 0)
+      equal(game.hero.cooldown.slash, 0)
       equal(game.hero.buff, 7)
       equal(game.aid[0]!.time, 12)
       ok(game.approaching.every(({ enemy }) => enemy.hp === enemy.maxHp))
+    }
+    advance(game, 54)
+    const kills = opening ? 0 : at === 90 ? 1 : 2
+    equal(game.kills, kills)
+    equal(game.gold, 250 + 7 * kills)
+    if (opening) {
+      equal(game.hero.cooldown.rain + game.hero.cooldown.slash, 0)
+      equal(game.meteors.length, 0)
+      ok(game.enemies.every((enemy) => enemy.hp === enemy.maxHp))
     }
   }
 })
@@ -95,7 +110,8 @@ test('guards, tower, hero, rain and boss clocks all wait for the same line', () 
     ok(game.cast('aid', spawn))
     advance(game, ticks - 1)
     const enemy = game.approaching[0]!.enemy
-    ok(distance(enemy.pos, spawn) < 12)
+    const line = game.field.onRoad(entryProgress)
+    ok(distance(enemy.pos, line) < 12)
     equal(game.phase, 'running')
     equal(game.nearestGate(spawn, 500), null)
     equal(tower.target, null)
@@ -105,8 +121,8 @@ test('guards, tower, hero, rain and boss clocks all wait for the same line', () 
     equal(enemy.throwIce ?? enemy.roar ?? enemy.hammer, undefined)
     equal(game.ice, null)
     equal(enemy.heal, 1.75)
-    ok(game.cast('rain', spawn))
-    ok(game.meteors.every((m) => !m.target))
+    equal(game.cast('rain', spawn), false)
+    equal(game.meteors.length, 0)
     game.hurt(enemy, 'spell', 99999)
     equal(enemy.hp, enemy.maxHp)
     advance(game, 1)
@@ -114,17 +130,17 @@ test('guards, tower, hero, rain and boss clocks all wait for the same line', () 
     equal(game.enemies.length, 0)
     equal(game.aid[0]!.time, 12)
     equal(game.hero.cooldown.aid, 15)
-    equal(game.hero.cooldown.rain, 45)
+    equal(game.hero.cooldown.rain, 0)
     advance(game, 1)
     equal(game.enemies[0], enemy)
-    equal(enemy.progress, 0)
-    equal(game.nearestGate(spawn, 12), enemy)
+    equal(enemy.progress, entryProgress)
+    equal(game.nearestGate(line, 12), enemy)
     equal(tower.target, enemy)
     equal(tower.volleys, 1)
     ok(game.hero.swing > 0)
     // A boss can kill the blocker in this same tick, clearing its target.
     ok(game.aid[0]!.guards.some((g) => g.target === enemy || g.hp <= 0))
-    equal(enemy.progress, 0)
+    equal(enemy.progress, entryProgress)
     if (kind === 'boss_skarg') equal(enemy.throwIce, 1.3 - step)
     if (kind === 'boss_grulk') equal(enemy.roar, 2.6 - step)
     if (kind === 'shaman') equal(enemy.heal, 1.75 - step)
@@ -138,8 +154,8 @@ test('chain, splash, lava, slash and meteor hits stop at the line even at point 
     ok(game.build('willow', 'mortar'))
     for (const action of ['upgrade', 'upgrade', branch] as const) ok(game.upgrade('willow', action))
     const tower = game.built.get('willow')!
-    tower.cool = step * 2
-    advance(game, ticks + 1)
+    tower.cool = step * 10.5
+    advance(game, ticks + 10)
     const front = game.enemies[0]!
     const rear = game.approaching[0]!.enemy
     ok(distance(rear.pos, front.pos) < 40)
@@ -194,7 +210,7 @@ test('overlapping early waves retain their gaps, payment, order and pending fina
   ]
   ok(game.launch())
   const arrivals = []
-  for (let tick = 1; tick <= ticks + 47; tick++) {
+  for (let tick = 1; tick <= ticks * 2 + 47; tick++) {
     equal(game.phase, 'running')
     game.update(step)
     if (tick < ticks + 31) {
@@ -213,7 +229,7 @@ test('overlapping early waves retain their gaps, payment, order and pending fina
       game.hurt(e, 'spell', 99999)
     }
   }
-  deepEqual(arrivals, [[181, 'imp'], [211, 'boss_grulk'], [212, 'wolf'], [227, 'shaman']])
+  deepEqual(arrivals, [[43, 'imp'], [73, 'boss_grulk'], [116, 'wolf'], [131, 'shaman']])
   advance(game, 1)
   equal(game.phase, 'won')
   equal(game.kills, 4)
@@ -234,16 +250,21 @@ test('waiting for an automatic wave holds the same boss outside combat without e
   advance(game, 1)
   game.hurt(game.enemies[0]!, 'spell', 99999)
   const gold = game.gold
-  const [front, rear] = game.approaching
-  ok(front && rear && rear.enemy.progress < front.enemy.progress && front.enemy.progress < 0)
+  const [front] = game.approaching
+  ok(front && front.enemy.progress < entryProgress)
   const pos = front.enemy.pos
-  ok(distance(pos, game.field.onRoad(0, front.enemy.lane)) < 1)
+  ok(pos.x < -80)
   for (let i = 0; i < 720; i++) {
     equal(game.phase, 'running')
     equal(game.wave, 1)
     equal(game.approaching[0]!.enemy, front.enemy)
-    deepEqual(front.enemy.pos, pos)
-    equal(game.nearestGate(pos, 100), null)
+    if (i < 720 - ticks) ok(distance(front.enemy.pos, pos) < 1e-8)
+    if (i === 719) {
+      const rear = game.approaching[1]!
+      ok(rear.enemy.progress < front.enemy.progress)
+      ok(distance(front.enemy.pos, game.field.onRoad(entryProgress, front.enemy.lane)) < 2)
+    }
+    equal(game.nearestGate(front.enemy.pos, 100), null)
     equal(front.enemy.throwIce, undefined)
     equal(front.enemy.hammer, undefined)
     equal(game.ice, null)
@@ -253,7 +274,7 @@ test('waiting for an automatic wave holds the same boss outside combat without e
   equal(game.gold, gold)
   equal(game.enemies[0], front.enemy)
   equal(front.enemy.throwIce, 1.3 - step)
-  ok(distance(front.enemy.pos, pos) < 2)
+  ok(distance(front.enemy.pos, game.field.onRoad(entryProgress, front.enemy.lane)) < 2)
 })
 
 test('successive calls never skip a step of the next formation or create a new enemy at the line', () => {
@@ -286,4 +307,32 @@ test('successive calls never skip a step of the next formation or create a new e
   equal(game.phase, 'won')
   equal(marching.size, 0)
   equal(game.kills, game.mission.waves.flatMap((wave) => wave.units).length)
+})
+
+test('a late call pays once without rewinding the incoming wave or stopping the preceding fight', () => {
+  for (const waited of [0, 17, 700, 719]) {
+    const game = new Battle()
+    game.mission.waves = [
+      { units: ['boss_grulk'], gap: 1 },
+      { units: ['imp'], gap: 1 },
+    ]
+    ok(game.launch())
+    advance(game, ticks + 1 + waited)
+    const front = game.approaching[0]!.enemy
+    const boss = game.enemies[0]!
+    const start = boss.progress
+    const pos = front.pos
+    const balance = game.gold + game.bonus
+    ok(game.launch())
+    equal(game.launch(), false)
+    equal(game.gold, balance)
+    deepEqual(front.pos, pos)
+    const delay = Math.min(ticks + 1, 720 - waited)
+    advance(game, delay - 1)
+    equal(game.enemies.includes(front), false)
+    advance(game, 1)
+    ok(game.enemies.includes(front))
+    ok(boss.progress > start)
+    equal(game.gold, balance)
+  }
 })

@@ -32,7 +32,7 @@ function frameClock() {
   window.cancelAnimationFrame = (id) => callbacks.delete(id)
   window.advanceFrames = (count) => {
     for (let n = 0; n < count; n++) {
-      now += 100
+      now += 100 * Math.min(1, count - n)
       const batch = [...callbacks.values()]
       callbacks.clear()
       for (const callback of batch) callback(now)
@@ -443,8 +443,16 @@ async function run(width, height, dpr, insets) {
   assert.equal(await gold(), 190)
   await retry()
   await touch('#summon')
+  await frames(3)
+  for (const key of ['rain', 'slash']) {
+    await select(key)
+    await tapField(onRoad(115))
+    assert((await text('output')).includes('暂不可释放'))
+    assert.equal(await text(power(key) + ' i'), '')
+    await touch('#cancel')
+  }
   // Keep the original spell timing relative to the first targetable unit.
-  await frames(approachSeconds * 10)
+  await frames(approachSeconds * 10 - 3)
   assert.equal(await gold(), 250)
   await frames(15)
   await select('rain')
@@ -593,9 +601,9 @@ async function run(width, height, dpr, insets) {
       assert(before === (await canvasPixels()), label + ' battlefield changed across rotation')
       return hud
     }
-    await frames(23)
+    await frames(6.5)
     await roundTrip('approach', 'approach-rotated')
-    await frames(approachSeconds * 10 + 47 - 23)
+    await frames(approachSeconds * 10 + 47 - 6.5)
     const hud = await roundTrip('first-wave', 'rotated')
     await touch('#pause')
     await frames(50)
@@ -812,12 +820,15 @@ async function run(width, height, dpr, insets) {
     assert(await page.locator('dialog').isHidden())
     await page.keyboard.press('q')
     await page.keyboard.press('Enter')
+    assert((await text('output')).includes('暂不可释放'))
+    assert.equal(await text(power('slash') + ' i'), '')
+    await frames(approachSeconds * 10 + 1)
+    assert.equal(await text(power('slash') + ' i'), '')
+    await page.keyboard.press('Enter')
     assert.equal(await text(power('slash') + ' i'), '12')
     await page.keyboard.press('v')
     assert.equal(await text('#speed'), '2×')
     await frames(10)
-    assert.equal(await text(power('slash') + ' i'), '12')
-    await frames(approachSeconds * 5)
     assert.equal(await text(power('slash') + ' i'), '10')
     await touch('#pause')
     await touch('#map-open')

@@ -7,7 +7,7 @@ import { forms, type Branch } from '../src/battle/growth.ts'
 import { heroId, powers, respawnSeconds, Warden } from '../src/battle/hero.ts'
 import { towerKinds, type TowerKind } from '../src/battle/roster.ts'
 import type { BattleEvent } from '../src/battle/events.ts'
-import { nearestRoad, onRoad } from '../src/battle/path.ts'
+import { approachSeconds, nearestRoad, onRoad } from '../src/battle/path.ts'
 import { distance, point, sites, type Point } from '../src/world.ts'
 import { step } from '../src/clock.ts'
 
@@ -202,6 +202,8 @@ test('solo and shared kills award XP once, obey the stage cap and revive without
   ok(b.launch())
   equal(b.cast('move', h.pos), false)
   equal(b.cast('slash', h.pos), false)
+  equal(b.cast('rain', h.pos), false)
+  for (let i = 0; i <= approachSeconds / step; i++) b.update(step)
   ok(b.cast('rain', h.pos))
   h.tick(respawnSeconds - 0.1)
   equal(h.hp, 0)

@@ -1,14 +1,16 @@
-import { distance, point, route, type Point } from '../world.ts'
+import { distance, point, route, spawn, type Point } from '../world.ts'
 
-// The old road origin is still the combat line. March toward it for three
-// seconds of movement, with any wait for a wave call separate from travel.
-export const approachSeconds = 3
-export const approachLength = 360
+// The first waypoint stays at the bridge. Combat starts just inside the
+// map, independent of letterboxing, orientation and pixel ratio.
+export const entryX = 60
+export const entryProgress = entryX - spawn.x
+export const approachSeconds = 0.7
+export const approachLength = 440
 
 // Match the unit's normal marching speed at the join (remaining = 0).
 export function approachProgress(remaining: number, speed: number) {
   const fraction = remaining / approachSeconds
-  return -speed * remaining - (approachLength - speed * approachSeconds) * fraction ** 2
+  return entryProgress - speed * remaining - (approachLength - speed * approachSeconds) * fraction ** 2
 }
 
 // Measure in world units once. Canvas size and orientation never enter combat.
@@ -31,8 +33,11 @@ export function measureRoad(route: Point[]) {
     const b = route[hi]!
     const length = lengths[hi]! - lengths[lo]!
     const t = Math.max(0, Math.min(1, (progress - lengths[lo]!) / length))
+    // Lanes on the straight extension cross at exactly the same x. Blend
+    // back into the original road normal by the first authored waypoint.
+    const lateral = progress < 0 ? lane * Math.max(0, 1 - progress / entryProgress) : lane
     return point(
-      a.x + (b.x - a.x) * t - ((b.y - a.y) * lane) / length + Math.min(0, progress),
+      a.x + (b.x - a.x) * t - ((b.y - a.y) * lateral) / length + Math.min(0, progress),
       a.y + (b.y - a.y) * t + ((b.x - a.x) * lane) / length,
     )
   }

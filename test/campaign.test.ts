@@ -96,6 +96,8 @@ test('iron denies banned towers and global spells without charges, cooldowns or 
   equal(h.build('ford', 'magic'), false)
   ok(h.build('ford', 'mortar'))
   ok(h.launch())
+  equal(h.cast('rain', h.hero.pos), false)
+  for (let i = 0; i <= approachSeconds / step; i++) h.update(step)
   ok(h.cast('rain', h.hero.pos))
 })
 

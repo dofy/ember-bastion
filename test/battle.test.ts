@@ -31,10 +31,10 @@ test('a wave can only be called once and a manual early call rewards the remaini
   const b = new Battle()
   ok(b.launch())
   equal(b.launch(), false)
-  advance(b, 7)
+  advance(b, 5.8)
   equal(b.canLaunch, false)
   equal(b.bonus, 0)
-  advance(b, approachSeconds)
+  advance(b, 1.2 + approachSeconds)
   ok(Math.abs(b.time - 7) < 1e-9)
   ok(b.canLaunch)
   const gold = b.gold
