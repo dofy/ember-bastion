@@ -184,13 +184,15 @@ export function rotmireSpan(b: Brush) {
       b.path('M-94 -7H94V7H-94Z', '#4d3a2a', ink, 3)
       b.path('M-92 -6H92V-2H-92Z', '#7d6248')
       for (const x of [-96, -34, 34, 96]) {
-        if (Math.abs(x) === 96) {
-          b.at(x, 0, 1, () => rotmirePost(b))
-        } else {
-          b.path('M-7 8V-13H7V9Z', '#4a3829', ink, 2.6)
-          b.path('M-6 -12H6V-7H-6Z', '#3b6d4a', ink, 1.6)
-          b.oval(0, -13, 3.2, 2.2, '#54e6b8', ink, 1.2)
-        }
+        b.at(x, 0, 1, () => {
+          if (Math.abs(x) === 96) {
+            rotmirePost(b)
+          } else {
+            b.path('M-7 8V-13H7V9Z', '#4a3829', ink, 2.6)
+            b.path('M-6 -12H6V-7H-6Z', '#3b6d4a', ink, 1.6)
+            b.oval(0, -13, 3.2, 2.2, '#54e6b8', ink, 1.2)
+          }
+        })
       }
     })
   }

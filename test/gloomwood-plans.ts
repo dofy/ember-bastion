@@ -32,10 +32,11 @@ const paths: Record<GloomStage, Record<Mode, Site[]>> = {
     iron: [
       [1, 'bow', 'a'],
       [2, 'bow', 'b'],
-      [3, 'magic', 'a'],
       [4, 'bow', 'b'],
+      [3, 'magic', 'a'],
       [0, 'bow', 'a'],
       [5, 'magic', 'a'],
+      [6, 'magic', 'a'],
     ],
   },
   'stage-08': {
@@ -52,6 +53,7 @@ const paths: Record<GloomStage, Record<Mode, Site[]>> = {
       [1, 'mortar', 'b'],
       [2, 'magic', 'a'],
       [3, 'mortar', 'b'],
+      [4, 'magic', 'a'],
       [0, 'camp', 'b'],
     ],
     iron: [
