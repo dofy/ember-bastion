@@ -81,6 +81,30 @@ function isButtonElement(target: EventTarget | null): boolean {
   return typeof HTMLButtonElement !== 'undefined' && target instanceof HTMLButtonElement
 }
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!target || typeof target !== 'object') return false
+  const el = target as {
+    tagName?: string
+    type?: string
+    isContentEditable?: boolean
+  }
+  if (el.isContentEditable) return true
+  const tag = el.tagName?.toUpperCase()
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return true
+  if (tag === 'INPUT') {
+    const inputType = (el.type ?? 'text').toLowerCase()
+    return (
+      inputType !== 'range' &&
+      inputType !== 'button' &&
+      inputType !== 'submit' &&
+      inputType !== 'reset' &&
+      inputType !== 'checkbox' &&
+      inputType !== 'radio'
+    )
+  }
+  return false
+}
+
 function getButtonPoint(btn: HTMLElement): Point {
   if (typeof btn.getBoundingClientRect === 'function') {
     const rect = btn.getBoundingClientRect()
@@ -307,6 +331,17 @@ export function bindInput(options: BindInputOptions): InputController {
 
     const key = e.key.toLowerCase()
 
+    // Block auto-repeated Enter/Space across all scenes before modal branching so held keys
+    // never trigger native <button> detail=0 click cascades (title -> map -> briefing).
+    if (
+      e.repeat &&
+      (key === 'enter' || key === ' ' || e.code === 'Space') &&
+      !isEditableTarget(e.target)
+    ) {
+      e.preventDefault()
+      return
+    }
+
     // Alt+F fullscreen shortcut (always available unless repeated)
     if (e.altKey) {
       if (!e.repeat && key === 'f') {
@@ -387,8 +422,6 @@ export function bindInput(options: BindInputOptions): InputController {
       return
     }
 
-    if (e.repeat) return
-
     const screen = options.getScreenContext?.() ?? 'battle'
     const nonBattleScreen = screen === 'splash' || screen === 'intro' || screen === 'title'
 
@@ -400,6 +433,8 @@ export function bindInput(options: BindInputOptions): InputController {
       emitAction({ type: 'focus.move', dx, dy, source: 'keys' }, 'keys')
       return
     }
+
+    if (e.repeat) return
 
     if (key === 'enter' && !isButtonElement(e.target)) {
       e.preventDefault()

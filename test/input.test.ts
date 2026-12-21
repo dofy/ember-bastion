@@ -930,14 +930,29 @@ test('gamepad driver handles standard buttons, stick deadzone, repeat throttling
   equal(actions.length, 2)
   ok(actions[0]!.type === 'focus.move' && actions[0]!.continuous === true)
 
-  // document.hidden pauses polling; visible resumes polling
+  // document.hidden pauses polling; visible resumes polling and baselines any button held across hidden
   docHidden = true
   doc.dispatch('visibilitychange')
   equal(driver.isPolling(), false)
   equal(rafQueue.size, 0)
+  actions.length = 0
+  aiming = false
+  currentPad = makePad({ buttons: { [GAMEPAD_BUTTON.A]: true } })
   docHidden = false
   doc.dispatch('visibilitychange')
   equal(driver.isPolling(), true)
+  // First poll after visibility return baselines held A without firing confirm
+  driver.poll(1800)
+  equal(actions.length, 0)
+  // Holding A on next frame still does not fire
+  driver.poll(1816)
+  equal(actions.length, 0)
+  // Releasing A then pressing A fresh fires confirm once
+  currentPad = makePad()
+  driver.poll(1832)
+  currentPad = makePad({ buttons: { [GAMEPAD_BUTTON.A]: true } })
+  driver.poll(1848)
+  deepEqual(actions, [{ type: 'confirm', source: 'gamepad' }])
 
   // Disconnect stops polling
   currentPad = null
@@ -1097,14 +1112,73 @@ test('bindInput switches all 4 input modes, syncs dataset.input & hints, filters
     fakeDoc.dispatch('keydown', makeKeyEvent('m'))
     equal(actions.at(-1)?.action.type, 'audio.mute')
 
-    // Focused <button> pressing Enter/Space must NOT emit duplicate confirm or wave.launch
+    // Focused <button> pressing Enter/Space (repeat=false) must NOT emit duplicate confirm/wave.launch and leaves default browser activation intact
     const btn = new FakeButton()
     const beforeCount = actions.length
-    fakeDoc.dispatch('keydown', makeKeyEvent('Enter', { target: btn }))
-    fakeDoc.dispatch('keydown', makeKeyEvent(' ', { target: btn }))
+    let nonRepeatEnterPrevented = false
+    let nonRepeatSpacePrevented = false
+    fakeDoc.dispatch(
+      'keydown',
+      makeKeyEvent('Enter', {
+        code: 'Enter',
+        target: btn,
+        repeat: false,
+        preventDefault: () => {
+          nonRepeatEnterPrevented = true
+        },
+      }),
+    )
+    fakeDoc.dispatch(
+      'keydown',
+      makeKeyEvent(' ', {
+        code: 'Space',
+        target: btn,
+        repeat: false,
+        preventDefault: () => {
+          nonRepeatSpacePrevented = true
+        },
+      }),
+    )
     equal(actions.length, beforeCount)
+    equal(nonRepeatEnterPrevented, false)
+    equal(nonRepeatSpacePrevented, false)
 
-    // Topmost modal isolates battlefield keys, traps Tab, and prevents Enter double-dispatch on focused modal button
+    // Repeat Enter/Space on focused <button> (outside and inside modal) MUST call preventDefault() to block native detail=0 click cascades
+    let repeatEnterPrevented = false
+    let repeatSpacePrevented = false
+    fakeDoc.dispatch(
+      'keydown',
+      makeKeyEvent('Enter', {
+        code: 'Enter',
+        target: btn,
+        repeat: true,
+        preventDefault: () => {
+          repeatEnterPrevented = true
+        },
+      }),
+    )
+    fakeDoc.dispatch(
+      'keydown',
+      makeKeyEvent(' ', {
+        code: 'Space',
+        target: btn,
+        repeat: true,
+        preventDefault: () => {
+          repeatSpacePrevented = true
+        },
+      }),
+    )
+    equal(actions.length, beforeCount)
+    equal(repeatEnterPrevented, true)
+    equal(repeatSpacePrevented, true)
+
+    // Repeat Arrow keys continue navigating smoothly outside modals
+    const countBeforeRepeatArrow = actions.length
+    fakeDoc.dispatch('keydown', makeKeyEvent('ArrowDown', { repeat: true }))
+    equal(actions.length, countBeforeRepeatArrow + 1)
+    equal(actions.at(-1)?.action.type, 'focus.move')
+
+    // Topmost modal isolates battlefield keys, traps Tab, blocks repeat Enter/Space default, and allows fresh Enter on focused modal button
     const modalBox = new FakeElement('section')
     const modalBtn1 = new FakeButton()
     const modalBtn2 = new FakeButton()
@@ -1112,10 +1186,35 @@ test('bindInput switches all 4 input modes, syncs dataset.input & hints, filters
     openModal = modalBox as unknown as HTMLElement
     fakeDoc.activeElement = modalBtn1
     const beforeModal = actions.length
+    let modalRepeatEnterPrevented = false
+    let modalFreshEnterPrevented = false
     fakeDoc.dispatch('keydown', makeKeyEvent('v'))
     fakeDoc.dispatch('keydown', makeKeyEvent('f'))
-    fakeDoc.dispatch('keydown', makeKeyEvent('Enter', { target: modalBtn1 }))
+    fakeDoc.dispatch(
+      'keydown',
+      makeKeyEvent('Enter', {
+        code: 'Enter',
+        target: modalBtn1,
+        repeat: true,
+        preventDefault: () => {
+          modalRepeatEnterPrevented = true
+        },
+      }),
+    )
+    fakeDoc.dispatch(
+      'keydown',
+      makeKeyEvent('Enter', {
+        code: 'Enter',
+        target: modalBtn1,
+        repeat: false,
+        preventDefault: () => {
+          modalFreshEnterPrevented = true
+        },
+      }),
+    )
     equal(actions.length, beforeModal)
+    equal(modalRepeatEnterPrevented, true)
+    equal(modalFreshEnterPrevented, false)
     fakeDoc.dispatch('keydown', makeKeyEvent('Tab', { target: modalBtn1 }))
     equal(modalBtn2.focused, true)
     openModal = null

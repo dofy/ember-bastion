@@ -121,6 +121,7 @@ export function createGamepadDriver(options: GamepadDriverOptions): GamepadDrive
   const prevButtons = new Map<number, boolean>()
   let prevDirKey = '0,0'
   let nextRepeatAt = 0
+  let syncBaselineOnNextPoll = false
 
   const trackedButtons = [
     GAMEPAD_BUTTON.A,
@@ -219,6 +220,16 @@ export function createGamepadDriver(options: GamepadDriverOptions): GamepadDrive
     const dt = lastPollMs === null ? 1 / 60 : Math.min(0.05, Math.max(1 / 120, (nowMs - lastPollMs) / 1000))
     lastPollMs = nowMs
 
+    // After returning from document.hidden, capture currently held buttons as baseline
+    // so a button held across background/foreground never fires as a fresh press.
+    if (syncBaselineOnNextPoll) {
+      syncBaselineOnNextPoll = false
+      for (const idx of trackedButtons) {
+        prevButtons.set(idx, isPressed(pad, idx))
+      }
+      return
+    }
+
     // Edge-triggered action buttons
     for (const idx of trackedButtons) {
       const pressed = isPressed(pad, idx)
@@ -308,6 +319,7 @@ export function createGamepadDriver(options: GamepadDriverOptions): GamepadDrive
     if (disposed) return
     if (doc?.hidden) {
       resetState()
+      syncBaselineOnNextPoll = true
       stopLoop()
     } else {
       const pads = readConnectedGamepads(env)
