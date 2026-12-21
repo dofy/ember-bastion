@@ -213,6 +213,19 @@ html[data-standalone='true'] #battle-dialog:has(#atlas:not([hidden])) {
   background: linear-gradient(#7c4123, #3f241b);
   border-color: #ebb458;
 }
+#battle-dialog #atlas #bestiary-open {
+  order: 3;
+  background: linear-gradient(#436f50, #193d35);
+  border-color: #efc576;
+}
+#bestiary-open svg {
+  width: 26px;
+  height: 26px;
+}
+main[data-input='gamepad'] #bestiary-open span::before {
+  content: 'Y ';
+  color: #ffe983;
+}
 #battle-dialog #atlas #map-back {
   min-width: 68px;
   padding: 0 16px;
@@ -401,7 +414,7 @@ html[data-standalone='true'] #battle-dialog:has(#atlas:not([hidden])) {
   }
 }
 
-/* Ultra-narrow portrait (<=360px, e.g. 320x568): keep all 3 footer buttons comfortably in one row */
+/* Ultra-narrow portrait (<=360px, e.g. 320x568): reserve space for both gamepad glyphs. */
 @media (max-width: 360px) and (min-height: 421px) {
   #atlas {
     --atlas-edge-x: 8px;
@@ -412,12 +425,24 @@ html[data-standalone='true'] #battle-dialog:has(#atlas:not([hidden])) {
   }
   #battle-dialog #atlas .atlas-footer-btn {
     font-size: 13px;
-    padding: 0 7px;
-    gap: 3px;
+    padding: 0 5px;
+    gap: 2px;
+    letter-spacing: 0;
   }
   #battle-dialog #atlas #map-back {
     min-width: 48px;
     padding: 0 9px;
+  }
+}
+@media (max-width: 540px) {
+  #bestiary-open svg { width: 20px; height: 20px; }
+  #battle-dialog #atlas :is(#bestiary-open, #talents-open) { width: 90px; }
+}
+@media (max-width: 380px) {
+  #battle-dialog #atlas :is(#bestiary-open, #talents-open) {
+    width: 76px;
+    padding-inline: 4px;
+    gap: 2px;
   }
 }
 

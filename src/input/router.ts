@@ -7,6 +7,7 @@ export type InputSceneKey =
   | 'layer:pause'
   | 'layer:result'
   | 'layer:achievements'
+  | 'layer:bestiary'
   | 'layer:skills'
   | 'screen:battle'
   | 'screen:map'

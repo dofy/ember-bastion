@@ -1,0 +1,247 @@
+#battle-dialog:has(#bestiary:not([hidden])) {
+  --book-gap: 46px;
+  position: fixed;
+  inset: calc(var(--vv-top) + var(--safe-top)) calc(var(--vv-right-gap) + var(--safe-right))
+    calc(var(--vv-bottom-gap) + var(--safe-bottom) + var(--book-gap)) calc(var(--vv-left) + var(--safe-left));
+  width: min(936px, 94vw);
+  height: min(620px, 88dvh);
+  max-width: calc(var(--vv-width, 100vw) - var(--safe-left) - var(--safe-right) - 18px);
+  max-height: calc(var(--vv-height, 100dvh) - var(--safe-top) - var(--safe-bottom) - var(--book-gap) - 18px);
+  padding: 0;
+  overflow: hidden;
+  touch-action: auto;
+  border: 3px solid #dda651;
+  border-radius: 17px;
+  box-shadow: 0 0 0 4px #211915, 0 14px 36px #170d0b88;
+}
+#battle-dialog:has(#bestiary:not([hidden])) > :not(#bestiary),
+main:has(#bestiary:not([hidden])) #pwa-update-banner {
+  display: none;
+}
+main:has(#bestiary:not([hidden])) :is(.title-content, #title-footer) {
+  visibility: hidden;
+}
+main:has(#bestiary:not([hidden])) #input-hints[popover]:popover-open {
+  bottom: calc(var(--vv-bottom-gap) + var(--safe-bottom) + 8px);
+  max-width: calc(var(--vv-width, 100vw) - var(--safe-left) - var(--safe-right) - 24px);
+  width: max-content;
+  padding: 3px 6px;
+  font-size: 11px;
+  gap: 4px;
+}
+#bestiary {
+  display: grid;
+  height: 100%;
+  grid-template: 'heading close' 58px 'nav nav' 60px 'body body' minmax(0, 1fr) / 1fr 60px;
+  align-items: center;
+  border: 3px solid #381e15;
+  border-radius: 14px;
+  overflow: hidden;
+  background: repeating-linear-gradient(5deg, #230e071c 0 2px, transparent 3px 9px),
+    radial-gradient(ellipse at top, #794429, #321c18 75%);
+  --paper: radial-gradient(ellipse, #fff1cc, #e6c58c);
+}
+.book-heading {
+  grid-area: heading;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-left: 18px;
+}
+#book-title {
+  margin: 0;
+  font: 900 27px/1.15 'Songti SC', serif;
+  letter-spacing: 0.12em;
+}
+#book-title::before { content: '✦ '; color: #f8bf54; }
+#book-count {
+  background: #341f19;
+  color: #ffe087;
+  padding: 3px 12px;
+  border: 1px solid #b78948;
+  border-radius: 20px;
+  font-variant-numeric: tabular-nums;
+}
+#bestiary button {
+  height: 44px;
+  padding: 0 5px;
+  margin: 0;
+  letter-spacing: 0;
+  font-size: 16px;
+  background: linear-gradient(#83532d, #44251b);
+  border-color: #dbac59;
+}
+#bestiary #book-close {
+  grid-area: close;
+  justify-self: center;
+  border-radius: 50%;
+  background: linear-gradient(#c65732, #7b301a);
+  font-size: 26px;
+}
+#bestiary nav {
+  grid-area: nav;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  align-items: center;
+  padding: 0 12px 4px;
+  font-weight: 800;
+}
+#book-tabs span { font-size: 0.86em; color: #ffda86; }
+#book-tabs [aria-pressed='true'] {
+  background: linear-gradient(#49826d, #18463e);
+  border-color: #ffe17e;
+}
+#book-list, #book-page {
+  grid-area: body;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  scrollbar-color: #864c32 #ceb07d;
+  scrollbar-width: thin;
+  display: grid;
+  padding: 18px;
+  gap: 14px;
+  border-top: 3px solid #b07d42;
+  background: var(--paper);
+  box-shadow: inset 0 0 22px #7a452965;
+  color: #452719;
+  text-shadow: none;
+}
+#book-list {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-auto-rows: 210px;
+  align-content: start;
+  scroll-padding: 10px;
+}
+#book-list .book-card {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  justify-items: center;
+  height: 100%;
+  min-width: 0;
+  padding: 8px 3px 12px;
+  touch-action: pan-y;
+  border: 2px solid #a86d32;
+  color: #522b18;
+  background: radial-gradient(ellipse at 50% 40%, #fff9df, #ffecb7 56%, #d8ae67);
+  box-shadow: inset 0 0 0 3px #fff2cd9e, 0 3px 0 #87552e;
+  text-shadow: 0 1px #ffefbb;
+  white-space: normal;
+  font: 900 17px/1.15 'Songti SC', serif;
+}
+.book-card strong {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+#book-list .unknown {
+  background: radial-gradient(ellipse at 50% 40%, #edd7a8, #b99361);
+  border-color: #957145;
+}
+.book-card small {
+  position: absolute;
+  top: -2px;
+  left: 9px;
+  z-index: 1;
+  padding: 4px 5px 8px;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 84%, 0 100%);
+  background: #9d3820;
+  color: #ffe394;
+  font: bold 13px Georgia, serif;
+  text-shadow: 0 1px #311813;
+}
+.unknown small { background: #735037; }
+#bestiary canvas {
+  object-fit: contain;
+  min-height: 0;
+  min-width: 0;
+  pointer-events: none;
+}
+#bestiary .unknown canvas { opacity: 0.65; width: 78%; }
+#book-page {
+  grid-template-columns: 42% minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  align-content: safe center;
+  align-items: center;
+  container-type: size;
+  padding: 24px 5%;
+  text-align: left;
+}
+#book-page canvas {
+  width: 100%;
+  height: auto;
+  background: radial-gradient(closest-side, #fff5d9, #f7d8907a 87%, #a46f3544 88% 89%, transparent 90%);
+}
+#book-page h3 {
+  margin: 0 0 12px;
+  font: 900 clamp(20px, 3vw, 32px)/1.2 'Songti SC', serif;
+  color: #722e19;
+}
+#book-page h3:only-child { margin: 0; text-align: center; }
+#book-page b { display: block; line-height: 1.7; color: #215343; }
+#book-page p { margin: 12px 0 0; line-height: 1.6; font-size: 17px; }
+#book-page em {
+  margin-right: 6px;
+  padding: 2px 6px;
+  background: #73331b;
+  color: #ffebae;
+  border-radius: 5px;
+  font-style: normal;
+}
+main:is([data-input='keys'], [data-input='gamepad']) #bestiary button:focus {
+  outline: 3px solid #ffe787;
+  outline-offset: 1px;
+  box-shadow: 0 0 0 6px #6b2b14;
+}
+@media (min-width: 881px) and (min-height: 481px) {
+  #book-list:has(.book-card:nth-child(4):last-child) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-auto-rows: 250px;
+  }
+}
+@media (max-width: 880px) {
+  #book-list { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 176px; }
+  #book-list .book-card { font-size: 15px; }
+}
+@media (max-width: 650px), (max-height: 480px) {
+  #battle-dialog:has(#bestiary:not([hidden])) {
+    width: 100vw;
+    height: 100dvh;
+    --book-gap: 62px;
+  }
+  #bestiary { grid-template-rows: 52px 58px minmax(0, 1fr); }
+  .book-heading { gap: 8px; padding-left: 9px; }
+  #book-title { font-size: 19px; }
+  #book-count { padding: 2px 8px; font-size: 13px; }
+  #bestiary nav { gap: 8px; padding: 0 7px 2px; font-size: 13px; }
+  #bestiary nav button { font-size: 14px; padding: 0; border-radius: 8px; }
+  #book-tabs span { display: block; }
+  #book-list { padding: 10px; gap: 12px; grid-auto-rows: 133px; }
+  #book-list .book-card { font-size: 14px; padding: 4px 4px 8px; }
+  .book-card small { left: 5px; padding: 3px 4px 6px; font-size: 11px; }
+  #book-page { padding: 12px; font-size: 14px; gap: 8px; }
+  #book-page h3 { margin-bottom: 5px; }
+  #book-page p { font-size: 14px; margin-top: 6px; line-height: 1.45; }
+}
+@media (max-width: 650px) and (orientation: portrait) {
+  #book-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #book-page { grid-template-columns: minmax(0, 1fr); align-content: start; }
+  #book-page canvas { width: min(72%, 26dvh, 64cqh); justify-self: center; }
+}
+@media (max-height: 480px) and (orientation: landscape) {
+  #bestiary { grid-template: 'heading nav close' 58px 'body body body' minmax(0, 1fr) / 24% 1fr 56px; }
+  .book-heading { flex-direction: column; gap: 1px; padding: 0; }
+  #book-title { font-size: 16px; }
+  #book-title::before { content: none; }
+  #bestiary nav { padding: 0 5px; font-size: 12px; }
+  #bestiary nav button { font-size: 13px; }
+  #book-list { grid-auto-rows: 116px; }
+  #book-page { grid-template-columns: 32% 1fr; }
+  #book-page canvas { width: min(100%, 42dvh, 100cqh); justify-self: center; align-self: start; }
+}
+@media (max-height: 300px) {
+  #book-list { grid-auto-rows: 90px; }
+  #book-list .book-card { font-size: 12px; }
+}

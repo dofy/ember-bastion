@@ -107,6 +107,15 @@
                 </svg>
                 <span>星盘</span>
               </button>
+              <button id="bestiary-open" class="atlas-footer-btn" aria-label="战地图鉴">
+                <svg viewBox="0 0 40 40" aria-hidden="true">
+                  <path d="M4 7Q12 5 20 10Q28 5 36 7L38 33Q28 31 20 36Q12 31 2 33Z" fill="#ad3926"/>
+                  <path d="M5 4Q13 3 20 8Q27 3 35 4V29Q27 28 20 32Q13 28 5 29Z" fill="#ffdfa2"/>
+                  <path d="M20 8V32M9 12L15 13M9 17L15 18M9 22L15 23" fill="none" stroke="#976136"/>
+                  <path d="M28 10L32 17L28 23L24 17Z" fill="#c94627" stroke-width="1.5"/>
+                </svg>
+                <span>图鉴</span>
+              </button>
             </div>
             <button id="map-back" class="atlas-footer-btn">返回</button>
           </div>
@@ -119,6 +128,21 @@
           </div>
           <nav id="hall-tabs" aria-label="成就分类"></nav>
           <div id="hall-list" role="list" aria-label="成就列表"></div>
+        </section>
+        <section id="bestiary" aria-labelledby="book-title" hidden>
+          <div class="book-heading">
+            <h2 id="book-title">战地图鉴</h2>
+            <strong id="book-count"></strong>
+          </div>
+          <button id="book-close" aria-label="关闭图鉴">×</button>
+          <nav id="book-tabs" aria-label="图鉴分类"></nav>
+          <nav id="book-pager" aria-label="翻页" hidden>
+            <button id="book-prev">‹ 上一页</button>
+            <span id="book-index"></span>
+            <button id="book-next">下一页 ›</button>
+          </nav>
+          <div id="book-list" role="group" aria-label="图鉴条目"></div>
+          <article id="book-page" aria-live="polite" hidden></article>
         </section>
         <section id="talents" aria-labelledby="talent-title" hidden>
           <div id="constellation" role="group" aria-label="选择天赋"></div>

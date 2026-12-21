@@ -10,15 +10,6 @@
 }
 @media (max-width: 1079px) and (min-height: 481px) {
   #title-screen .title-content:has(#title-achievements) {
-    padding-bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 84px);
-  }
-  main:is([data-input='keys'], [data-input='gamepad']):has(#input-hints[data-audio-locked='true'])
-    #title-screen .title-content:has(#title-achievements) {
-    padding-bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 104px);
-  }
-}
-@media (max-width: 360px) and (min-height: 481px) {
-  #title-screen .title-content:has(#title-achievements) {
     padding-bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 104px);
   }
 }
@@ -38,17 +29,19 @@
   }
 }
 @media (orientation: landscape) {
+  :root[data-vv-short='true'] #input-hints[data-context='title'] {
+    max-width: min(275px, calc(50% - 134px));
+    padding-inline: 4px;
+  }
+  :root[data-vv-short='true'] #input-hints[data-context='title'] .hint-audio-unlock {
+    padding-inline: 3px;
+  }
   :root[data-vv-compact-h='true'] #title-screen .title-content:has(#title-achievements) {
     padding-bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 37px);
   }
 }
 @media (orientation: portrait) {
   :root[data-vv-compact-h='true'] #title-screen .title-content:has(#title-achievements) {
-    padding-bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 80px);
-  }
-  :root[data-vv-compact-h='true']
-    main:is([data-input='keys'], [data-input='gamepad']):has(#input-hints[data-audio-locked='true'])
-    #title-screen .title-content:has(#title-achievements) {
     padding-bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 102px);
   }
 }

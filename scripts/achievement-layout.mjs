@@ -104,7 +104,7 @@ export async function titleLayout(browser, url, folder, width, height, dpr, inse
   await page.locator('#title-start').waitFor()
   const pad = (index) => pressPad(page, index)
   const gaps = { locked: [], keys: [], gamepad: [], rotated: [] }
-  const controls = ['title-briefing', 'title-replay', 'title-achievements']
+  const controls = ['title-briefing', 'title-replay', 'title-achievements', 'title-bestiary']
   const check = async (mode, active, group = mode) => {
     const info = await page.evaluate(titleBounds)
     assert.deepEqual([info.input, info.active, info.locked], [mode, active, group === 'locked'], label)
@@ -120,8 +120,8 @@ export async function titleLayout(browser, url, folder, width, height, dpr, inse
     await check('gamepad', id, 'locked')
   }
   await shot('locked')
-  // Walk all three secondary controls from right to left and back.
-  const sweep = [[1, 'ArrowLeft', 14], [0, 'ArrowLeft', 14], [1, 'ArrowRight', 15], [2, 'ArrowRight', 15]]
+  const sweep = [[2, 'ArrowLeft', 14], [1, 'ArrowLeft', 14], [0, 'ArrowLeft', 14],
+    [1, 'ArrowRight', 15], [2, 'ArrowRight', 15], [3, 'ArrowRight', 15]]
   for (const [index, key] of sweep) {
     await page.keyboard.press(key)
     await check('keys', controls[index])
@@ -132,6 +132,8 @@ export async function titleLayout(browser, url, folder, width, height, dpr, inse
     await pad(dpad)
     assert.deepEqual(await check('gamepad', controls[index]), keys.boxes)
   }
+  await pad(14)
+  assert.deepEqual(await check('gamepad', controls[2]), keys.boxes)
   await shot('pad')
   if (width <= 390) {
     await page.setViewportSize({ width: height, height: width })

@@ -1,6 +1,6 @@
 import { skarg } from './skarg.ts'
 import { velsaraBody, velsaraGround } from './velsara.ts'
-import { beetle, golem, shard, valkornBody } from './obsidian.ts'
+import { beetle, golem, shard, valkornBody, valkornPlate } from './obsidian.ts'
 import type { Form } from '../battle/growth.ts'
 import { swordMark } from './warden.ts'
 import { Brush, ink, shade } from './brush.ts'
@@ -254,6 +254,7 @@ export function drawEnemyGround(b: Brush, e: Enemy, t: number) {
 export function drawEnemy(b: Brush, e: Enemy, t: number, flip: boolean, includeGround = true, reduced = false) {
   if (e.kind === 'boss_valkorn') {
     valkornBody(b, e, t, flip, reduced)
+    valkornPlate(b, e)
     return
   }
   if (e.kind === 'boss_velsara') {

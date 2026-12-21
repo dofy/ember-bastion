@@ -59,6 +59,7 @@ import { mountTalents } from './campaign/dial.ts'
 import { mountBriefing } from './campaign/briefing.ts'
 import { mountHall } from './achievements/hall.ts'
 import { mountToasts } from './achievements/toast.ts'
+import { mountBook } from './bestiary/book.ts'
 
 const canvas = document.querySelector('canvas')!
 const ctx = canvas.getContext('2d', { alpha: false })!
@@ -303,7 +304,8 @@ const pwa = mountPwaControls({
     if (scenes.top) dialog.showModal()
     tipReturnFocus?.focus({ preventScroll: true })
     tipReturnFocus = null
-    audio.setPaused(scenes.screen === 'battle' && !scenes.fighting && scenes.top !== 'result')
+    audio.setPaused(scenes.top === 'bestiary' ||
+      (scenes.screen === 'battle' && !scenes.fighting && scenes.top !== 'result'))
     syncClock()
     input.sync()
   },
@@ -492,32 +494,38 @@ const titleScreen = mountTitleScreen({
 })
 
 const toasts = mountToasts(main, reduced)
-const hall = mountHall(store, titleScreen.root, openHall, closeHall)
+const hall = mountHall(store, titleScreen.root, () => openArchive('achievements'), closeArchive)
+const book = mountBook(store, titleScreen.root, () => openArchive('bestiary'), closeArchive)
 store.onUnlock = (entry) => {
   hall.updateCount()
   toasts.enqueue(entry)
 }
-function openHall() {
+function openArchive(layer: 'achievements' | 'bestiary') {
   if (pwa.isTipOpen() || audioControl.isOpen()) return
   if (scenes.top === 'map') atlas.hide()
   else if (scenes.top || scenes.baseScreen !== 'title') return
-  scenes.open('achievements')
+  scenes.open(layer)
   if (!dialog.open) dialog.showModal()
-  hall.show()
+  if (layer === 'bestiary') {
+    book.show()
+    audio.setPaused(true)
+  } else hall.show()
   audio.playSfx({ type: 'ui.click' })
   syncClock()
   input.sync()
 }
-function closeHall() {
-  if (scenes.top !== 'achievements') return
-  hall.panel.hidden = true
+function closeArchive() {
+  if (scenes.top !== 'achievements' && scenes.top !== 'bestiary') return
+  const archive = scenes.top === 'bestiary' ? book : hall
+  archive.panel.hidden = true
   scenes.back()
   if (scenes.screen === 'map') {
-    atlas.resume(hall.opener)
+    atlas.resume(archive.opener)
   } else {
     dialog.close()
-    hall.shortcut.focus({ preventScroll: true })
+    archive.shortcut.focus({ preventScroll: true })
   }
+  audio.setPaused(false)
   audio.playSfx({ type: 'ui.cancel' })
   input.sync()
 }
@@ -624,6 +632,7 @@ function getOpenModal(): HTMLElement | null {
     scenes.top === 'skills' ? dial.panel : null,
     scenes.top === 'briefing' && !briefingPanel.hidden ? briefingPanel : null,
     scenes.top === 'achievements' ? hall.panel : null,
+    scenes.top === 'bestiary' ? book.panel : null,
     scenes.top === 'map' ? byId('atlas') : null,
     dialog.open ? dialog : null,
   ])
@@ -911,7 +920,8 @@ function resume() {
 
 dialog.addEventListener('cancel', (event) => {
   event.preventDefault()
-  if (scenes.top === 'achievements') return closeHall()
+  if (scenes.top === 'achievements') return closeArchive()
+  if (scenes.top === 'bestiary') return book.back()
   if (scenes.top === 'skills') {
     dial.back()
     return
@@ -1505,7 +1515,12 @@ const sceneRouter = createSceneActionRouter({
       }),
     'layer:achievements': (action) => {
       if (action.type === 'focus.move') hall.move(action.dx, action.dy)
-      else handleModalLayer(hall.panel, action, closeHall)
+      else handleModalLayer(hall.panel, action, closeArchive)
+      return true
+    },
+    'layer:bestiary': (action) => {
+      if (action.type === 'focus.move') book.move(action.dx, action.dy)
+      else handleModalLayer(book.panel, action, book.back)
       return true
     },
     'layer:briefing': (action) => handleModalLayer(briefingPanel, action, closeBriefing),
@@ -1607,6 +1622,10 @@ const sceneRouter = createSceneActionRouter({
 })
 
 sceneRouter.register('screen:map', (action, mode) => {
+  if (mode === 'gamepad' && action.type === 'wave.launch') {
+    openArchive('bestiary')
+    return true
+  }
   if (action.type === 'context.secondary') {
     openTalents()
     return true
