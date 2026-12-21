@@ -25,8 +25,9 @@ main[data-input='gamepad'] #talents-open span::before {
     --talents-open-base: 50px;
     left: calc(50% + 10px + (var(--safe-left) - var(--safe-right)) / 2);
     transform: translateX(-50%);
-    padding: 3px;
-    width: 74px;
+    padding: 3px 8px;
+    min-width: 74px;
+    width: max-content;
     font-size: 14px;
   }
   #talents-open svg {
@@ -177,18 +178,18 @@ main[data-input='gamepad'] #talents-open span::before {
   display: flex;
   gap: 10px;
 }
-#battle-dialog .talent-actions button {
+#battle-dialog #talents .talent-actions button {
   flex: 1;
   margin: 0;
   padding: 4px;
   min-height: 46px;
   font-size: 15px;
 }
-#battle-dialog #talent-buy {
+#battle-dialog #talents #talent-buy {
   background: linear-gradient(#388566, #1c523d);
   flex: 1.55;
 }
-#battle-dialog .talent-actions [aria-disabled='true'] {
+#battle-dialog #talents .talent-actions [aria-disabled='true'] {
   cursor: default;
   color: #cdc2b0;
   filter: grayscale(0.85);
@@ -238,6 +239,12 @@ main:has(#talents:not([hidden])) #input-hints[popover]:popover-open {
 @media (max-height: 420px) {
   #talents {
     padding: 6px 10px 48px;
+  }
+  .talent-actions {
+    gap: 8px;
+  }
+  #battle-dialog #talents .talent-actions button {
+    font-size: 14px;
   }
   #talent-detail {
     margin-block: auto;

@@ -62,11 +62,59 @@ export function audit() {
       continue
     }
     if (rect.width < 44 || rect.height < 44) issues.push(name + ' too small')
+    if (!el.dataset.stage) {
+      const beforeRight = parseFloat(getComputedStyle(el, '::before').right)
+      const hitPad = Number.isFinite(beforeRight) && beforeRight < 0 ? -beforeRight : 0
+      if (el.scrollWidth > el.clientWidth + hitPad) {
+        issues.push(name + ' button overflow ' + el.scrollWidth + '>' + el.clientWidth + '+' + hitPad)
+      }
+      const inLeft = rect.left + el.clientLeft
+      const inRight = inLeft + el.clientWidth
+      const minClear = el.closest('#constellation') ? 0 : el.id === 'talents-open' ? 5 : 3
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+      while (walker.nextNode()) {
+        if (!walker.currentNode.textContent.trim()) continue
+        const text = document.createRange()
+        text.selectNodeContents(walker.currentNode)
+        const rects = text.getClientRects()
+        if (rects.length !== 1) issues.push(name + ' wrapped button text ' + rects.length)
+        for (const r of rects) {
+          const lg = +(r.left - inLeft).toFixed(2)
+          const rg = +(inRight - r.right).toFixed(2)
+          if (lg < minClear || rg < minClear) {
+            issues.push(name + ' text inner gap ' + lg + '/' + rg + ' < ' + minClear)
+          }
+        }
+      }
+      for (const child of el.querySelectorAll('*')) {
+        if (!child.checkVisibility()) continue
+        const cb = child.getBoundingClientRect()
+        if (cb.width <= 0 || cb.height <= 0) continue
+        const lg = +(cb.left - inLeft).toFixed(2)
+        const rg = +(inRight - cb.right).toFixed(2)
+        if (lg < minClear || rg < minClear) {
+          issues.push(name + ' child ' + child.tagName.toLowerCase() + ' inner gap ' + lg + '/' + rg + ' < ' + minClear)
+        }
+      }
+    }
     for (const dx of [-21.8, 0, 21.8])
       for (const dy of [-21.8, 0, 21.8]) {
         const hit = document.elementFromPoint(rect.x + rect.width / 2 + dx, rect.y + rect.height / 2 + dy)
         if (hit?.closest('button') !== el) issues.push([name, dx, dy, hit?.id])
       }
+  }
+  if (!panel.hidden) {
+    const preview = panel.querySelector('#talent-preview').getBoundingClientRect()
+    const actions = [...panel.querySelectorAll('.talent-actions button')]
+      .filter((b) => b.checkVisibility())
+      .map((b) => b.getBoundingClientRect())
+    if (actions.length >= 2) {
+      const leftDiff = +(actions[0].left - preview.left).toFixed(2)
+      const rightDiff = +(preview.right - actions.at(-1).right).toFixed(2)
+      if (Math.abs(leftDiff) > 1 || Math.abs(rightDiff) > 1) {
+        issues.push('talent-actions edge mismatch ' + leftDiff + '/' + rightDiff)
+      }
+    }
   }
   return issues
 }
@@ -305,6 +353,10 @@ export async function shortLandscape(browser, url, folder, six, saveKey, width, 
       }
     }
   }
+  await tap('#talent-reset')
+  assert.equal(await page.locator('#talent-buy').textContent(), '确认洗点')
+  await check('confirm-reset')
+  await tap('[data-talent=bow]')
   await pad(page, 1)
   await checkMap('end-pad', 'gamepad')
   if (width === 568 && insets.bottom === 21) {
