@@ -40,7 +40,15 @@ export {
   type GamepadDriver,
   type GamepadDriverOptions,
 } from './gamepad.ts'
-export { formatHintsText, getHintsFor, mountHintsUi, type HintEntry, type HintsUi } from './hints.ts'
+export {
+  AUDIO_UNLOCK_HINT,
+  formatHintsText,
+  getHintsFor,
+  mountHintsUi,
+  type HintEntry,
+  type HintsUi,
+  type HintsUpdateOptions,
+} from './hints.ts'
 export { bindPointerBridge, DRAG_THRESHOLD_PX, isPointerMode, type PointerBridge } from './pointer.ts'
 export {
   createSceneActionRouter,
@@ -115,11 +123,26 @@ export function bindInput(options: BindInputOptions): InputController {
   }
 
   function resolveContext(): FocusContext {
-    if (options.getOpenModal()) return 'modal'
+    const modal = options.getOpenModal()
+    if (modal) return modal.id === 'atlas' ? 'map' : 'modal'
+    const screen = options.getScreenContext?.()
+    if (screen === 'intro') return 'intro'
+    if (screen === 'title') return 'title'
     if (options.getGame().ended) return 'ended'
     if (options.isAiming()) return 'aim'
     if (options.isRingOpen()) return 'ring'
     return 'battlefield'
+  }
+
+  function isNativeDialogModal(modal: HTMLElement | null): boolean {
+    if (!modal) return false
+    if (modal.tagName === 'DIALOG') return Boolean((modal as HTMLDialogElement).open)
+    let cur: HTMLElement | null = modal
+    while (cur) {
+      if (cur.tagName === 'DIALOG') return Boolean((cur as HTMLDialogElement).open)
+      cur = cur.parentElement ?? null
+    }
+    return false
   }
 
   function sync() {
@@ -160,7 +183,11 @@ export function bindInput(options: BindInputOptions): InputController {
       clearRingFocusAttrs()
     }
 
-    hintsUi.update(mode, context)
+    const modal = options.getOpenModal()
+    hintsUi.update(mode, context, {
+      audioLocked: options.isAudioUnlocked ? !options.isAudioUnlocked() : false,
+      topLayer: (context === 'modal' || context === 'map') && isNativeDialogModal(modal),
+    })
   }
 
   function setMode(next: InputMode) {
@@ -342,8 +369,11 @@ export function bindInput(options: BindInputOptions): InputController {
 
     if (e.repeat) return
 
+    const screen = options.getScreenContext?.() ?? 'battle'
+    const nonBattleScreen = screen === 'intro' || screen === 'title'
+
     if (key === 'arrowleft' || key === 'arrowright' || key === 'arrowup' || key === 'arrowdown') {
-      if (isButtonElement(e.target)) (e.target as HTMLElement).blur()
+      if (!nonBattleScreen && isButtonElement(e.target)) (e.target as HTMLElement).blur()
       const dx: AxisStep = key === 'arrowleft' ? -1 : key === 'arrowright' ? 1 : 0
       const dy: AxisStep = key === 'arrowup' ? -1 : key === 'arrowdown' ? 1 : 0
       e.preventDefault()
@@ -359,7 +389,9 @@ export function bindInput(options: BindInputOptions): InputController {
 
     if (key === 'escape') {
       e.preventDefault()
-      if (hasCancellableState()) {
+      if (nonBattleScreen) {
+        emitAction({ type: 'cancel', source: 'keys' }, 'keys')
+      } else if (hasCancellableState()) {
         emitAction({ type: 'cancel', source: 'keys' }, 'keys')
       } else {
         emitAction({ type: 'pause.toggle' }, 'keys')
@@ -373,6 +405,14 @@ export function bindInput(options: BindInputOptions): InputController {
       return
     }
 
+    if (key === 'm') {
+      e.preventDefault()
+      emitAction({ type: 'audio.mute' }, 'keys')
+      return
+    }
+
+    if (nonBattleScreen) return
+
     if (key === 'f') {
       e.preventDefault()
       emitAction({ type: 'skill.cycle', delta: e.shiftKey ? -1 : 1 }, 'keys')
@@ -382,12 +422,6 @@ export function bindInput(options: BindInputOptions): InputController {
     if (key === 'v') {
       e.preventDefault()
       emitAction({ type: 'speed.toggle' }, 'keys')
-      return
-    }
-
-    if (key === 'm') {
-      e.preventDefault()
-      emitAction({ type: 'audio.mute' }, 'keys')
       return
     }
 

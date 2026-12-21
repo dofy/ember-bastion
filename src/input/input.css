@@ -158,7 +158,55 @@ main:is([data-input='keys'], [data-input='gamepad']) #level {
   white-space: nowrap;
   overflow: hidden;
   pointer-events: none;
-  z-index: 16;
+  z-index: 45;
+}
+
+/* Modal / map / intro / title contexts have no corner battle HUD crowding the bottom center,
+   and audio-locked gamepad hints need clear space without clipping. */
+#input-hints[data-context='modal'],
+#input-hints[data-context='map'],
+#input-hints[data-context='intro'],
+#input-hints[data-context='title'],
+#input-hints[data-audio-locked='true'] {
+  max-width: calc(100% - 32px);
+  flex-wrap: wrap;
+  row-gap: 4px;
+  white-space: normal;
+  text-align: center;
+}
+
+/* Top-layer promotion above native <dialog>::backdrop (World Map / Briefing / Pause / Result) */
+#input-hints[popover]:popover-open {
+  position: fixed;
+  inset: auto auto calc(var(--bottom, 16px) + env(safe-area-inset-bottom, 0px)) 50%;
+  margin: 0;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 32px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+  z-index: 45;
+  box-shadow:
+    inset 0 0 0 2px #33251b,
+    0 0 0 3px #1e1714,
+    0 6px 20px rgba(0, 0, 0, 0.72);
+}
+
+/* On short landscape modals (e.g. 844x390), keep top-layer hints compact and clear of #map-back */
+@media (max-height: 480px) {
+  #input-hints[popover]:popover-open {
+    inset: auto auto calc(6px + env(safe-area-inset-bottom, 0px)) 50%;
+    max-width: calc(100vw - 200px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+    padding: 3px 10px;
+    font-size: 11px;
+    gap: 5px;
+  }
+}
+
+#input-hints .hint-audio-unlock {
+  color: #ffe787;
+  font-weight: 700;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(216, 88, 37, 0.28);
+  border: 1px solid #f3af45;
 }
 
 #input-hints .hint-item {
@@ -196,8 +244,9 @@ main:has(output:not(:empty)) #input-hints {
 
 /* Compact landscape mobile (e.g. 844x390): sit cleanly between #speed (header right) and top-right medallions */
 @media (max-width: 1050px), (max-height: 480px) {
-  #input-hints,
-  main:has(output:not(:empty)) #input-hints {
+  #input-hints:not([data-context='modal']):not([data-context='map']):not([data-context='intro']):not([data-context='title']),
+  main:has(output:not(:empty))
+    #input-hints:not([data-context='modal']):not([data-context='map']):not([data-context='intro']):not([data-context='title']) {
     top: var(--top, 9px);
     bottom: auto;
     left: 222px;
@@ -218,8 +267,9 @@ main:has(output:not(:empty)) #input-hints {
 
 /* Narrow portrait viewports: tuck hints cleanly below header so powers/summon stay clear */
 @media (max-width: 720px) {
-  #input-hints,
-  main:has(output:not(:empty)) #input-hints {
+  #input-hints:not([data-context='modal']):not([data-context='map']):not([data-context='intro']):not([data-context='title']),
+  main:has(output:not(:empty))
+    #input-hints:not([data-context='modal']):not([data-context='map']):not([data-context='intro']):not([data-context='title']) {
     top: calc(var(--top, 9px) + 46px);
     bottom: auto;
     left: 50%;

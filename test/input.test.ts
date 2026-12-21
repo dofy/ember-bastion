@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { Battle } from '../src/battle/game.ts'
 import {
+  AUDIO_UNLOCK_HINT,
   bindInput,
   createGamepadDriver,
   createSceneActionRouter,
@@ -887,4 +888,78 @@ test('contract: zero synthetic MouseEvent/PointerEvent dispatch in src/input and
 
   const html = await readFile('index.html', 'utf8')
   equal((html.match(/<canvas\b/g) ?? []).length, 1, 'index.html must keep exactly one canvas')
+})
+
+test('gamepad mode shows audio unlock hint while locked and clears it automatically after unlock', () => {
+  const prevDoc = globalThis.document
+  const { winTarget, mainEl, canvasEl, ringEl, fakeDoc } = createFakeDom()
+  Object.defineProperty(globalThis, 'document', { value: fakeDoc, configurable: true })
+
+  try {
+    const view = viewport(1280, 720, 1)
+    const game = new Battle()
+    let screen: 'intro' | 'title' | 'battle' = 'intro'
+    let audioUnlocked = false
+
+    const controller = bindInput({
+      root: mainEl as unknown as HTMLElement,
+      canvas: canvasEl as unknown as HTMLCanvasElement,
+      getView: () => view,
+      getGame: () => game,
+      isAiming: () => false,
+      isRingOpen: () => false,
+      getActiveSite: () => -1,
+      getOpenModal: () => null,
+      getScreenContext: () => screen,
+      isAudioUnlocked: () => audioUnlocked,
+      getRingElement: () => ringEl as unknown as HTMLElement,
+      onAction: () => {},
+      gamepadEnv: {
+        getGamepads: () => [],
+        window: winTarget,
+        document: fakeDoc,
+        requestAnimationFrame: () => 1,
+        cancelAnimationFrame: () => {},
+      },
+      initialMode: 'mouse',
+    })
+
+    const hintsEl = mainEl.children.find((c) => c.id === 'input-hints')!
+    const focusEl = mainEl.children.find((c) => c.id === 'input-focus')!
+    const collectText = (el: FakeElement): string =>
+      el.textContent + el.children.map((c) => collectText(c)).join(' ')
+
+    // Intro + gamepad + audio locked -> shows skip hint AND audio unlock hint, hides site reticle
+    controller.setMode('gamepad')
+    equal(hintsEl.hidden, false)
+    equal(focusEl.hidden, true)
+    equal(hintsEl.dataset.context, 'intro')
+    equal(hintsEl.dataset.audioLocked, 'true')
+    ok(collectText(hintsEl).includes('跳过开场'))
+    ok(collectText(hintsEl).includes(AUDIO_UNLOCK_HINT))
+
+    // Title + gamepad + audio locked -> shows title selection hint AND audio unlock hint
+    screen = 'title'
+    controller.sync()
+    equal(hintsEl.dataset.context, 'title')
+    ok(collectText(hintsEl).includes('选择'))
+    ok(collectText(hintsEl).includes(AUDIO_UNLOCK_HINT))
+
+    // Once user unlocks audio, hint disappears immediately
+    audioUnlocked = true
+    controller.sync()
+    equal(hintsEl.dataset.audioLocked, undefined)
+    equal(collectText(hintsEl).includes(AUDIO_UNLOCK_HINT), false)
+    ok(formatHintsText('gamepad', 'title', true).includes(AUDIO_UNLOCK_HINT))
+    equal(formatHintsText('gamepad', 'title', false).includes(AUDIO_UNLOCK_HINT), false)
+
+    // Touch mode keeps hints hidden even if audio is locked
+    audioUnlocked = false
+    controller.setMode('touch')
+    equal(hintsEl.hidden, true)
+
+    controller.dispose()
+  } finally {
+    Object.defineProperty(globalThis, 'document', { value: prevDoc, configurable: true })
+  }
 })

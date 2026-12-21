@@ -108,6 +108,26 @@ async function run(width, height, dpr, insets) {
     })
     assert.deepEqual(issues, [], label + ' ' + JSON.stringify(issues))
   }
+  const enterFromTitle = async (expectContinue) => {
+    assert(await page.locator('#intro-overlay').isHidden(), label + ' intro should be hidden on title')
+    assert(await page.locator('#title-screen').isVisible(), label + ' title should be visible')
+    assert.equal(await text('#title-start'), expectContinue ? '继续征程' : '开始守卫', label + ' title CTA')
+    await checkButtons()
+    await touch('#title-start')
+    assert(await page.locator('#atlas').isVisible(), label + ' title start should open world map')
+    await checkButtons()
+    await touch('#chart [data-stage="stage-01"]')
+    assert(await page.locator('#briefing').isVisible(), label + ' stage select should open briefing')
+    await checkButtons()
+    await touch('#deploy')
+    assert(await page.locator('#title-screen').isHidden(), label + ' title should hide after deploy')
+  }
+  await frames(2)
+  assert(await page.locator('#intro-overlay').isVisible(), label + ' intro should auto-play on cold start')
+  assert(await page.locator('#intro-canvas').isVisible(), label + ' intro canvas should be visible')
+  await checkButtons()
+  await touch('#intro-skip')
+  await enterFromTitle(false)
   const field = await box('main > canvas')
   assert.equal(field.x, insets?.left ?? 0)
   assert.equal(field.y, insets?.top ?? 0)
@@ -624,6 +644,8 @@ async function run(width, height, dpr, insets) {
       if (!localFile) assert(response?.fromServiceWorker(), label + ' expected cached game')
       assert.deepEqual(errors, [])
       await frames(1)
+      await enterFromTitle(true)
+      await frames(1)
       assert.equal(await text(power('move') + ' b'), 'Lv.3')
       await touch('#pause')
       await touch('#brief-open')
@@ -689,6 +711,7 @@ async function run(width, height, dpr, insets) {
       gold,
       action,
       checkButtons,
+      enterFromTitle,
       field,
       view,
       label,
@@ -802,6 +825,8 @@ async function run(width, height, dpr, insets) {
           Object.defineProperty(document, key, { value: false })
       })
       await page.reload()
+      await frames(1)
+      await enterFromTitle(false)
       await frames(1)
       await touch('#summon')
       await frames(5)

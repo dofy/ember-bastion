@@ -16,6 +16,7 @@ export async function chapter({
   gold,
   action,
   checkButtons,
+  enterFromTitle,
   field,
   view,
   label,
@@ -120,6 +121,8 @@ export async function chapter({
     const response = await page.reload()
     if (!localFile) assert(response?.fromServiceWorker(), label + ' expected cached game')
     assert.equal(await page.evaluate(() => navigator.onLine), false)
+    await frames(1)
+    await enterFromTitle(true)
     await frames(1)
     await touch('#pause')
   }
