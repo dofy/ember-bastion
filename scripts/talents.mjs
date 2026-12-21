@@ -9,8 +9,9 @@ import { sites, viewport } from '../src/world.ts'
 import { Battle } from '../src/battle/game.ts'
 import { forms } from '../src/battle/growth.ts'
 import { first } from '../src/campaign/rules.ts'
-import { audit, pad, shortLandscape } from './talent-layout.mjs'
+import { audit, mapAudit, pad, shortLandscape } from './talent-layout.mjs'
 import { watchMapTaps } from './map-taps.mjs'
+import { launchWave } from './wave-helpers.mjs'
 
 const folder = process.argv[2] ?? 'output/talents'
 const file = process.argv[3]
@@ -109,7 +110,12 @@ async function run(width, height, dpr, insets) {
     assert(b && b.width >= 44 && b.height >= 44, label + ' hit box ' + selector)
     await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2)
   }
-  const check = async () => assert.deepEqual(await page.evaluate(audit), [], label)
+  const check = async () => {
+    assert.deepEqual(await page.evaluate(audit), [], label)
+    if (await page.locator('#talents').isHidden() && await page.locator('#atlas').isVisible()) {
+      assert.deepEqual((await page.evaluate(mapAudit)).issues, [], label + ' mapAudit')
+    }
+  }
   const revision = (value) => page.waitForFunction(([key, value]) =>
     JSON.parse(localStorage.getItem(key)).talentRevision === value, [saveKey, value], { timeout: 5000 })
 
@@ -191,9 +197,8 @@ async function run(width, height, dpr, insets) {
   await tap('#deploy')
 
   const field = await page.locator('main > canvas').boundingBox()
-  assert.deepEqual([field.x, field.y, width - field.width - field.x, height - field.height - field.y],
-    [insets.left ?? 0, insets.top ?? 0, insets.right ?? 0, insets.bottom ?? 0])
-  const p = viewport(field.width, field.height, dpr).screen(sites[0])
+  assert.deepEqual([field.x, field.y, field.width, field.height], [0, 0, width, height])
+  const p = viewport(field.width, field.height, dpr, insets).screen(sites[0])
   const site = () => page.touchscreen.tap(field.x + p.x, field.y + p.y)
   const buildMagic = async (expected) => {
     await site()
@@ -204,7 +209,7 @@ async function run(width, height, dpr, insets) {
     await tap('#ring .close')
   }
   await buildMagic(49)
-  await tap('#summon')
+  await launchWave(page, tap, { label })
   await tap('#pause')
   const frozen = () => page.locator('main > canvas').evaluate((c) => c.toDataURL())
   const before = await frozen()
@@ -240,7 +245,7 @@ async function run(width, height, dpr, insets) {
     let version = 2
     for (const [id, stat, percent, behavior] of [
       ['bow', 'range', 3, '优先守住原射程，外圈伺机补射'],
-      ['camp', 'hp', 6, '贴身交战优先，同伴分头拦截'],
+      ['camp', 'hp', 6, ''],
     ]) {
       await tap('[data-talent=' + id + ']')
       for (let rank = 0; rank <= 1; rank++) {
@@ -250,6 +255,7 @@ async function run(width, height, dpr, insets) {
         }
         await check()
         assert.equal(await text('#talent-behavior'), behavior)
+        assert.equal(await page.locator('#talent-behavior').isHidden(), !behavior)
         assert((await text('#talent-name')).endsWith(rank + ' 级'))
         assert((await text('#talent-bonus')).endsWith('+' + rank * percent + '% → +' + (rank + 1) * percent + '%'))
         const actual = await page.evaluate(() => {
@@ -257,6 +263,7 @@ async function run(width, height, dpr, insets) {
           const cols = [...document.querySelectorAll('#talent-values span')]
           const fits = hints.every((selector) => {
             const el = document.querySelector(selector)
+            if (el.hidden) return el.textContent === '' && el.getBoundingClientRect().height === 0
             const range = document.createRange()
             range.selectNodeContents(el)
             return range.getClientRects().length === 1 && el.scrollWidth <= el.clientWidth

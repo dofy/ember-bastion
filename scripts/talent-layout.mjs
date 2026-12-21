@@ -2,7 +2,16 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 
 export function audit() {
-  const main = document.querySelector('main').getBoundingClientRect()
+  const tl = document.getElementById('safe-probe-tl')
+  const br = document.getElementById('safe-probe-br')
+  const sTL = tl ? getComputedStyle(tl) : null
+  const sBR = br ? getComputedStyle(br) : null
+  const main = {
+    x: sTL ? parseFloat(sTL.width) || 0 : 0,
+    y: sTL ? parseFloat(sTL.height) || 0 : 0,
+    right: window.innerWidth - (sBR ? parseFloat(sBR.width) || 0 : 0),
+    bottom: window.innerHeight - (sBR ? parseFloat(sBR.height) || 0 : 0),
+  }
   const hints = document.getElementById('input-hints').getBoundingClientRect()
   const issues = []
   const dialog = document.querySelector('#battle-dialog')
@@ -60,6 +69,69 @@ export function audit() {
       }
   }
   return issues
+}
+
+export function mapAudit() {
+  const tl = document.getElementById('safe-probe-tl')
+  const br = document.getElementById('safe-probe-br')
+  const sTL = tl ? getComputedStyle(tl) : null
+  const sBR = br ? getComputedStyle(br) : null
+  const safeBottom = sBR ? parseFloat(sBR.height) || 0 : 0
+  const main = {
+    left: sTL ? parseFloat(sTL.width) || 0 : 0,
+    top: sTL ? parseFloat(sTL.height) || 0 : 0,
+    right: window.innerWidth - (sBR ? parseFloat(sBR.width) || 0 : 0),
+    bottom: window.innerHeight - safeBottom,
+  }
+  const atlas = document.getElementById('atlas').getBoundingClientRect()
+  const open = document.getElementById('talents-open')
+  const rect = open.getBoundingClientRect()
+  const hints = document.getElementById('input-hints').getBoundingClientRect()
+  const input = document.querySelector('main').dataset.input
+  const cs = getComputedStyle(open)
+  const outline = parseFloat(cs.outlineWidth) > 0 ? parseFloat(cs.outlineWidth) + parseFloat(cs.outlineOffset) : 6
+  const gapBetween = (a, b) => Math.hypot(Math.max(0, a.left - b.right, b.left - a.right), Math.max(0, a.top - b.bottom, b.top - a.bottom))
+  const issues = []
+  if (rect.width < 44 || rect.height < 44) issues.push('talents-open too small')
+  if (rect.left < main.left - 0.5 || rect.top < main.top - 0.5 || rect.right > main.right + 0.5 || rect.bottom > main.bottom + 0.5) {
+    issues.push('talents-open outside safe area')
+  }
+  const hasHints = hints.width > 0 && hints.height > 0 && (input === 'keys' || input === 'gamepad')
+  const hintsGap = hasHints ? +(hints.top - (rect.bottom + outline)).toFixed(2) : null
+  if (hasHints) {
+    if (rect.left < hints.right && rect.right > hints.left && rect.top < hints.bottom && rect.bottom > hints.top) {
+      issues.push('talents-open under input hints')
+    }
+    if (hintsGap < 6) issues.push('talents-open focus hints gap ' + hintsGap + ' < 6')
+  }
+  let minControlGap = Infinity
+  for (const id of ['chapter-turn', 'map-back', 'tally']) {
+    const el = document.getElementById(id)
+    if (!el || !el.checkVisibility()) continue
+    const gap = gapBetween(rect, el.getBoundingClientRect())
+    minControlGap = Math.min(minControlGap, gap)
+    if (gap < 8) issues.push('talents-open too close to ' + id + ': ' + gap.toFixed(2))
+  }
+  let minStageGap = Infinity
+  for (const stage of document.querySelectorAll('#atlas [data-stage]')) {
+    if (!stage.checkVisibility()) continue
+    for (const part of [stage, ...stage.querySelectorAll('strong, span, .heroic, .iron')]) {
+      if (!part.checkVisibility()) continue
+      const gap = gapBetween(rect, part.getBoundingClientRect())
+      minStageGap = Math.min(minStageGap, gap)
+      if (gap < 8) issues.push('talents-open too close to ' + stage.dataset.stage + ': ' + gap.toFixed(2))
+    }
+  }
+  return {
+    issues,
+    input,
+    chapter: document.getElementById('chapter-title').textContent,
+    size: [+rect.width.toFixed(2), +rect.height.toFixed(2)],
+    bottomOffset: +(atlas.bottom - safeBottom - rect.bottom).toFixed(2),
+    hintsGap,
+    minControlGap: +minControlGap.toFixed(2),
+    minStageGap: +minStageGap.toFixed(2),
+  }
 }
 
 export async function pad(page, index) {
@@ -159,8 +231,49 @@ export async function shortLandscape(browser, url, folder, six, saveKey, width, 
     assert.deepEqual(await page.evaluate(audit), [], label + ' ' + stage)
   }
   await tap('#title-start')
+  const dragLimit = async (dx, dy) => {
+    const box = await page.locator('#atlas').boundingBox()
+    const x = box.x + box.width / 2, y = box.y + box.height / 2
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + dx, y: y + dy }] })
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  }
+  const checkMap = async (tag, expectedInput, expectedBottom) => {
+    const info = await page.evaluate(mapAudit)
+    console.log('map', label, tag, JSON.stringify(info))
+    assert.deepEqual(info.issues, [], label + ' ' + tag)
+    assert.equal(info.input, expectedInput, label + ' ' + tag + ' input')
+    if (expectedBottom !== undefined) assert(Math.abs(info.bottomOffset - expectedBottom) <= 0.5, label + ' ' + tag + ' bottom ' + info.bottomOffset)
+    assert.deepEqual(await page.evaluate(audit), [], label + ' ' + tag + ' audit')
+  }
+  await checkMap('ch1-touch', 'touch', 10)
+  await pad(page, 14)
+  await checkMap('ch1-pad', 'gamepad')
+  await tap('#chapter-turn')
+  await checkMap('ch2-touch', 'touch', 10)
+  await pad(page, 14)
+  await checkMap('ch2-pad', 'gamepad')
+  for (const [dx, dy, tag] of [[-120, -120, 'pan-nw'], [120, 120, 'pan-se']]) {
+    await dragLimit(dx, dy)
+    await pad(page, 14)
+    await checkMap('ch2-' + tag + '-pad', 'gamepad')
+  }
+  await tap('#chapter-turn')
+  for (const [dx, dy, tag] of [[-120, -120, 'pan-nw'], [120, 120, 'pan-se']]) {
+    await dragLimit(dx, dy)
+    await pad(page, 14)
+    await checkMap('ch1-' + tag + '-pad', 'gamepad')
+  }
   await tap('#talents-open')
   await check('first')
+  await pad(page, 14)
+  await pad(page, 1)
+  await checkMap('returned-from-dial-pad', 'gamepad')
+  if (width === 568 && insets.bottom === 12) {
+    await page.screenshot({ path: join(folder, '568x320-gamepad-map.png') })
+  }
+  await tap('#talents-open')
+  await check('reopened')
   await page.keyboard.press('ArrowRight')
   await check('keys', 'keys')
   await pad(page, 14)
@@ -192,6 +305,49 @@ export async function shortLandscape(browser, url, folder, six, saveKey, width, 
       }
     }
   }
+  await pad(page, 1)
+  await checkMap('end-pad', 'gamepad')
+  if (width === 568 && insets.bottom === 21) {
+    for (const [tag, swapped] of [
+      ['swap-right-notch', { left: 0, right: 47, bottom: 21 }],
+      ['swap-left-notch', { left: 47, right: 0, bottom: 21 }],
+    ]) {
+      await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: swapped })
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+      await checkMap(tag, 'gamepad')
+    }
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets })
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+  }
+  await tap('#chapter-turn')
+  await checkMap('end-touch-restored', 'touch', 10)
+  // Fullscreen tip branch real-input gate on #atlas and #talents
+  await page.addInitScript(() => {
+    for (const key of ['fullscreenEnabled', 'webkitFullscreenEnabled'])
+      Object.defineProperty(document, key, { value: false })
+  })
+  await page.reload()
+  await tap('#title-start')
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Shift+Tab')
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'talents-open')
+  await page.keyboard.press('Alt+f')
+  await page.locator('#fullscreen-tip').waitFor({ state: 'visible', timeout: 2000 })
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'fullscreen-tip-close')
+  await page.keyboard.press('Enter')
+  await page.locator('#fullscreen-tip').waitFor({ state: 'hidden', timeout: 2000 })
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'talents-open')
+  await checkMap('fs-tip-map-closed', 'keys')
+  await tap('#talents-open')
+  const beforeFsTalent = await page.evaluate(() => document.activeElement?.dataset.talent)
+  await page.keyboard.press('Alt+f')
+  await page.locator('#fullscreen-tip').waitFor({ state: 'visible', timeout: 2000 })
+  await page.keyboard.press('ArrowRight')
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'fullscreen-tip-close')
+  await tap('#fullscreen-tip-close')
+  await page.locator('#fullscreen-tip').waitFor({ state: 'hidden', timeout: 2000 })
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.talent), beforeFsTalent)
+  assert.deepEqual(await page.evaluate(audit), [], label + ' fs-tip-dial-closed')
   assert.deepEqual(errors, [])
   await context.close()
 }

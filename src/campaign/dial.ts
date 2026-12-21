@@ -25,7 +25,6 @@ const rose = `<svg class="rose" viewBox="-100 -100 200 200" aria-hidden="true">
 
 const behavior: Partial<Record<Talent, string>> = {
   bow: '优先守住原射程，外圈伺机补射',
-  camp: '贴身交战优先，同伴分头拦截',
 }
 
 function values(id: Talent, rank: number) {
@@ -90,7 +89,10 @@ export function mountTalents(store: CampaignStore, close: () => void) {
     })
     const amount = rank * track.percent
     document.getElementById('talent-values')!.innerHTML = resetting ? '' : values(selected, rank)
-    document.getElementById('talent-behavior')!.textContent = resetting ? '' : behavior[selected] ?? ''
+    const note = resetting ? '' : behavior[selected] ?? ''
+    const behaviorEl = document.getElementById('talent-behavior')!
+    behaviorEl.textContent = note
+    behaviorEl.hidden = !note
     document.getElementById('talent-name')!.textContent = resetting ? '重置所有天赋？' : track.title + ' · ' + rank + ' 级'
     document.getElementById('talent-bonus')!.textContent = resetting
       ? '返还全部 ' + spent + ' 星，保留关卡星级'

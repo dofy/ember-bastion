@@ -28,6 +28,11 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
   let drag: { id: number; start: Point; origin: Point } | undefined
   let moved = false
   const turn = byId('chapter-turn')
+  const talentsOpen = byId('talents-open')
+  const root = panel.closest('main')
+  let watchedHints: HTMLElement | null = null
+  const hintsResize = new ResizeObserver(syncHintsClearance)
+  const hintsMutation = new MutationObserver(syncHintsClearance)
   let page = 0
   function clearDrag(markMoved = false) {
     if (drag && markMoved) moved = true
@@ -53,7 +58,65 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     return button
   })
   let painted = ''
+<<<<<<< HEAD
   let lastInsetsKey = ''
+=======
+  let holdClearance = false
+  root?.addEventListener(
+    'pointerdown',
+    (e) => {
+      if ((e.target as Element | null)?.closest?.('#talents-open')) holdClearance = true
+    },
+    true,
+  )
+  const releaseClearance = () => {
+    if (!holdClearance) return
+    holdClearance = false
+    syncHintsClearance()
+  }
+  const scheduleRelease = () => {
+    if (holdClearance) requestAnimationFrame(releaseClearance)
+  }
+  window.addEventListener('pointerup', scheduleRelease, true)
+  window.addEventListener('pointercancel', scheduleRelease, true)
+  window.addEventListener('click', () => setTimeout(releaseClearance, 0), true)
+  function ensureHintsWatch() {
+    const hints = document.getElementById('input-hints')
+    if (!hints || hints === watchedHints) return hints
+    watchedHints = hints
+    hintsResize.observe(hints)
+    hintsMutation.observe(hints, {
+      attributes: true,
+      attributeFilter: ['hidden', 'data-context', 'data-audio-locked'],
+      childList: true,
+    })
+    return hints
+  }
+  function syncHintsClearance() {
+    const hints = ensureHintsWatch()
+    if (panel.hidden || !panel.clientWidth) return
+    const input = root?.getAttribute('data-input')
+    const active = (input === 'keys' || input === 'gamepad') && !!hints && !hints.hidden
+    const hintsRect = active ? hints.getBoundingClientRect() : null
+    const prev = talentsOpen.style.getPropertyValue('--talents-open-clear')
+    if (!hintsRect || hintsRect.height <= 0 || hintsRect.width <= 0) {
+      if (!holdClearance && prev) {
+        talentsOpen.style.removeProperty('--talents-open-clear')
+        reclamp(false)
+      }
+      return
+    }
+    const frame = panel.getBoundingClientRect()
+    const safeBottom = readInsets().bottom
+    // Leave 6px focus outline plus at least 6px clear gap above the actual hint bar.
+    const needed = Math.ceil(frame.bottom - safeBottom - hintsRect.top + 13)
+    const next = needed > 0 ? needed + 'px' : ''
+    if (next === prev) return
+    if (next) talentsOpen.style.setProperty('--talents-open-clear', next)
+    else talentsOpen.style.removeProperty('--talents-open-clear')
+    reclamp(false)
+  }
+>>>>>>> 96daf1e (fix(talents): drop camp behavior text and clear short-landscape map hints)
   function readInsets() {
     const tl = document.getElementById('safe-probe-tl')
     const br = document.getElementById('safe-probe-br')
@@ -116,6 +179,15 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
       const box = visibleBox(el)
       if (box) avoidBoxes.push(box)
     }
+    const openBox = visibleBox(talentsOpen)
+    if (openBox) {
+      avoidBoxes.push({
+        left: openBox.left - 4,
+        top: openBox.top - 4,
+        right: openBox.right + 4,
+        bottom: openBox.bottom + 4,
+      })
+    }
     return { safeRect, markers: flags.map(flagBounds), avoidBoxes }
   }
   function clampPan(next: Point): Point {
@@ -137,13 +209,14 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
       chart.style.transform = pan.x || pan.y ? 'translate(' + pan.x + 'px,' + pan.y + 'px)' : ''
     }
   }
-  function reclamp() {
+  function reclamp(sync = true) {
     if (panel.hidden || !panel.clientWidth) return
     const insetsKey = formatInsetsKey(readInsets())
     if (insetsKey !== lastInsetsKey) {
       layout()
       return
     }
+    if (sync) syncHintsClearance()
     applyReclamp()
   }
   function layout() {
@@ -153,6 +226,7 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     const insets = readInsets()
     lastInsetsKey = formatInsetsKey(insets)
     const visibleHeight = Math.max(1, panel.clientHeight - insets.top - insets.bottom)
+    syncHintsClearance()
     // The star dial remains on the bottom row even before chapter two unlocks.
     const panelRect = panel.getBoundingClientRect()
     const turnBox = visibleBox(turn)
@@ -161,13 +235,13 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
         ? Math.ceil(panelRect.bottom - turnBox.top) + 86
         : 173 + insets.bottom
     const low = Math.max(0.48, Math.min(0.74, (panel.clientHeight - bottomReserve) / h))
+    const leftY = Math.min(0.58, Math.max(0.34, (panel.clientHeight - insets.bottom - 182) / h))
+    const rightY = visibleHeight <= 360 ? 0.5 : h < 320 ? 0.5 : 0.59
     const pins =
       panel.clientHeight > panel.clientWidth
         ? [point(0.32, low), point(0.69, (low + 0.28) / 2), point(0.32, 0.28)]
-        : visibleHeight <= 360
-          ? [point(0.2, 0.54), point(0.5, 0.4), point(0.8, 0.52)]
-          : [point(0.2, 0.58), point(0.5, 0.42), point(0.8, h < 320 ? 0.5 : 0.59)]
-    const key = [w, h, devicePixelRatio, page, low, limits.x, limits.y].join('/')
+        : [point(0.2, leftY), point(0.5, visibleHeight <= 360 ? 0.4 : 0.42), point(0.8, rightY)]
+    const key = [w, h, devicePixelRatio, page, low, leftY, rightY, limits.x, limits.y].join('/')
     if (painted !== key) {
       clearDrag(true)
       pan = point(0, 0)
@@ -185,6 +259,13 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
   const resize = new ResizeObserver(layout)
   resize.observe(panel)
   resize.observe(chart)
+  if (root) {
+    new MutationObserver(syncHintsClearance).observe(root, {
+      attributes: true,
+      attributeFilter: ['data-input'],
+      childList: true,
+    })
+  }
   // Use the translation at pointerdown, independent of the chart's negative CSS inset.
   chart.onpointerdown = (e) => {
     moved = !e.isPrimary

@@ -214,6 +214,12 @@ html[data-standalone='true'] #battle-dialog:has(#atlas:not([hidden])) {
     padding: 3px 20px;
     font-size: 18px;
   }
+  #atlas #tally {
+    top: calc(var(--vv-top, 0px) + var(--safe-top) + 9px);
+    left: calc(var(--vv-left, 0px) + var(--safe-left) + 10px);
+    padding: 3px 8px;
+    font-size: 14px;
+  }
   #atlas #map-back {
     bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 10px);
     right: calc(var(--vv-right-gap, 0px) + var(--safe-right) + 10px);

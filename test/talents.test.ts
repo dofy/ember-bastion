@@ -242,3 +242,43 @@ test('outer ring waits only while closing, never beyond one interval or through 
     if (motion === 'slow') ok(game.time >= tower.form.interval)
   }
 })
+
+test('camp ranks 1..3 preserve targets, formation slots and blocking while scaling HP once', () => {
+  const snapshot = (talents: Record<string, number>) => {
+    const game = new Battle(undefined, first, { ...progress, talents })
+    ok(game.build('ford', 'camp'))
+    const tower = game.built.get('ford')!
+    const e = enemy(game)
+    e.pos = tower.rally
+    game.enemies = [e]
+    tower.guards.forEach((g, i) => { g.pos = point(e.pos.x + 40 - i * 5, e.pos.y) })
+    const approachBlocked = new Set<Enemy>()
+    game.skirmish(tower, step, approachBlocked)
+    const approach = {
+      targets: tower.guards.map((g) => g.target?.id ?? 0),
+      positions: tower.guards.map((g) => ({ ...g.pos })),
+      blocked: [...approachBlocked].map((foe) => foe.id),
+    }
+    tower.guards[0]!.pos = e.pos
+    tower.guards[2]!.pos = point(e.pos.x + 16, e.pos.y)
+    const engageBlocked = new Set<Enemy>()
+    game.skirmish(tower, step, engageBlocked)
+    return {
+      hp: tower.guards.map((g) => g.maxHp),
+      approach,
+      engage: {
+        targets: tower.guards.map((g) => g.target?.id ?? 0),
+        positions: tower.guards.map((g) => ({ ...g.pos })),
+        blocked: [...engageBlocked].map((foe) => foe.id),
+      },
+    }
+  }
+  const base = snapshot({})
+  for (const rank of [1, 2, 3]) {
+    const ranked = snapshot({ camp: rank })
+    const expectedHp = forms.camp[0]!.hp + Math.round((forms.camp[0]!.hp * rank * 6) / 100)
+    deepEqual(ranked.hp, [expectedHp, expectedHp, expectedHp])
+    deepEqual(ranked.approach, base.approach)
+    deepEqual(ranked.engage, base.engage)
+  }
+})
