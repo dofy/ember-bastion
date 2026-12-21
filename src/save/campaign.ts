@@ -11,6 +11,14 @@ import { fresh, decode, decodeRecord, type Save } from './schema.ts'
 export const saveKey = 'ember-bastion:campaign:v2'
 const previousKey = 'ember-bastion:campaign:v1'
 type StoragePort = Pick<Storage, 'getItem' | 'setItem'>
+export type TalentChangeResult = 'ok' | 'stale' | 'empty' | 'invalid' | 'max' | 'poor'
+type PendingTalentChange = {
+  action: Talent | 'reset'
+  revision: number
+  settled: boolean
+  result?: TalentChangeResult
+  awards?: Entry[]
+}
 
 export function recordResult(save: Save, game: Battle) {
   if (game.phase !== 'won' || game.lives <= 0 || !available(game.mission, save)) return false
@@ -38,6 +46,12 @@ export class CampaignStore {
   onUnlock?: (entry: Entry) => void
   private runs = new WeakMap<Battle, AchievementRun>()
   status: 'local' | 'recovered' | 'session' = 'local'
+  private recoveryPending = false
+  private pendingTalentChanges: PendingTalentChange[] = []
+  private flushAttached = false
+  private readonly handleUnloadFlush = () => {
+    this.flushPendingTalents()
+  }
   private target: StoragePort | undefined
   private previous: string | null = null
   private loaded: string | null = null
@@ -65,7 +79,10 @@ export class CampaignStore {
           this.data = save
           migrate = bookChanged || gatesChanged
           this.previous = raw
-          if (!current && storage.getItem(previousKey) === null) this.status = 'recovered'
+          if (!current && storage.getItem(previousKey) === null) {
+            this.status = 'recovered'
+            this.recoveryPending = true
+          }
         } catch {
           const backup = storage.getItem(saveKey + ':backup')
           if (backup === null) {
@@ -75,6 +92,7 @@ export class CampaignStore {
           this.data = decode(JSON.parse(backup))
           this.previous = backup
           this.status = 'recovered'
+          this.recoveryPending = true
         }
       }
       this.target = storage
@@ -87,7 +105,14 @@ export class CampaignStore {
       }
     } catch {
       this.status = 'session'
+      this.recoveryPending = false
     }
+  }
+  get recoveredFromBackup(): boolean {
+    return this.recoveryPending
+  }
+  dismissRecoveryNotice(): void {
+    this.recoveryPending = false
   }
   observe(game: Battle, event: BattleEvent) {
     if (
@@ -138,39 +163,112 @@ export class CampaignStore {
     this.persist()
     for (const entry of awards) this.onUnlock?.(entry)
   }
-  // Bind each confirmation to the allocation the player actually reviewed.
-  async changeTalents(action: Talent | 'reset', revision: number) {
-    let awards: Entry[] = []
-    const change = () => {
-      awards = []
-      this.refresh()
-      const save = this.data
-      if (revision !== save.talentRevision) return 'stale'
-      const { spent, free } = balance(save)
-      if (action === 'reset') {
-        if (!spent) return 'empty'
-        save.talents = {}
-      } else {
-        if (!talentIds.includes(action)) return 'invalid'
-        const level = save.talents[action] ?? 0
-        const cost = prices[level]
-        if (!cost) return 'max'
-        if (cost > free) return 'poor'
-        save.talents[action] = level + 1
-        investment(save, spent + cost)
-        awards = reconcile(save)
-      }
-      save.talentRevision++
-      this.persist()
-      return 'ok'
+  private get lifecycleTarget(): EventTarget | null {
+    return typeof window !== 'undefined' &&
+      typeof window.addEventListener === 'function' &&
+      typeof window.removeEventListener === 'function'
+      ? window
+      : null
+  }
+  private syncFlushListeners() {
+    const target = this.lifecycleTarget
+    if (!target) return
+    const need = this.pendingTalentChanges.length > 0
+    if (need && !this.flushAttached) {
+      target.addEventListener('pagehide', this.handleUnloadFlush)
+      target.addEventListener('beforeunload', this.handleUnloadFlush)
+      this.flushAttached = true
+    } else if (!need && this.flushAttached) {
+      target.removeEventListener('pagehide', this.handleUnloadFlush)
+      target.removeEventListener('beforeunload', this.handleUnloadFlush)
+      this.flushAttached = false
     }
-    // Serialize concurrent tab confirmations, including a reset racing a purchase.
-    const result =
-      this.target && typeof navigator !== 'undefined' && navigator.locks
-        ? await navigator.locks.request(saveKey, change)
-        : change()
-    for (const entry of awards) this.onUnlock?.(entry)
-    return result
+  }
+  private applyTalentChange(action: Talent | 'reset', revision: number): { result: TalentChangeResult; awards: Entry[] } {
+    let awards: Entry[] = []
+    this.refresh()
+    const save = this.data
+    if (revision !== save.talentRevision) return { result: 'stale', awards }
+    const { spent, free } = balance(save)
+    if (action === 'reset') {
+      if (!spent) return { result: 'empty', awards }
+      save.talents = {}
+    } else {
+      if (!talentIds.includes(action)) return { result: 'invalid', awards }
+      const level = save.talents[action] ?? 0
+      const cost = prices[level]
+      if (!cost) return { result: 'max', awards }
+      if (cost > free) return { result: 'poor', awards }
+      save.talents[action] = level + 1
+      investment(save, spent + cost)
+      awards = reconcile(save)
+    }
+    save.talentRevision++
+    this.persist()
+    return { result: 'ok', awards }
+  }
+  private settleTalentChange(intent: PendingTalentChange): TalentChangeResult {
+    if (intent.settled) return intent.result ?? 'stale'
+    const idx = this.pendingTalentChanges.indexOf(intent)
+    if (idx >= 0) this.pendingTalentChanges.splice(idx, 1)
+    const outcome = this.applyTalentChange(intent.action, intent.revision)
+    intent.settled = true
+    intent.result = outcome.result
+    if (outcome.awards.length) intent.awards = outcome.awards
+    this.syncFlushListeners()
+    return outcome.result
+  }
+  /**
+   * Synchronously flush any confirmed-but-not-yet-locked talent mutation
+   * (e.g. on pagehide/beforeunload immediately after confirmation).
+   * Idempotent with the queued navigator.locks callback via intent.settled and talentRevision.
+   */
+  flushPendingTalents(): boolean {
+    if (!this.pendingTalentChanges.length) return false
+    const queued = [...this.pendingTalentChanges]
+    let flushed = false
+    for (const intent of queued) {
+      if (!intent.settled) {
+        this.settleTalentChange(intent)
+        flushed = true
+      }
+    }
+    this.syncFlushListeners()
+    return flushed
+  }
+  dispose(): void {
+    const target = this.lifecycleTarget
+    if (target && this.flushAttached) {
+      target.removeEventListener('pagehide', this.handleUnloadFlush)
+      target.removeEventListener('beforeunload', this.handleUnloadFlush)
+      this.flushAttached = false
+    }
+  }
+  // Bind each confirmation to the allocation the player actually reviewed.
+  async changeTalents(action: Talent | 'reset', revision: number): Promise<TalentChangeResult> {
+    const intent: PendingTalentChange = { action, revision, settled: false }
+    const useLock = Boolean(this.target && typeof navigator !== 'undefined' && navigator.locks)
+    if (!useLock) {
+      const result = this.settleTalentChange(intent)
+      const awards = intent.awards
+      delete intent.awards
+      if (awards) for (const entry of awards) this.onUnlock?.(entry)
+      return result
+    }
+    this.pendingTalentChanges.push(intent)
+    this.syncFlushListeners()
+    try {
+      // Serialize concurrent tab confirmations, including a reset racing a purchase.
+      const result = await navigator.locks.request(saveKey, () => this.settleTalentChange(intent))
+      const awards = intent.awards
+      delete intent.awards
+      if (awards) for (const entry of awards) this.onUnlock?.(entry)
+      return result
+    } finally {
+      const idx = this.pendingTalentChanges.indexOf(intent)
+      if (idx >= 0) this.pendingTalentChanges.splice(idx, 1)
+      this.syncFlushListeners()
+    }
   }
   refresh() {
     // Another tab may have finished a different mode or upgraded the save.
