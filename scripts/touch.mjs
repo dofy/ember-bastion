@@ -43,6 +43,129 @@ function frameClock() {
   }
 }
 
+async function observeBattleResult(page) {
+  return page.evaluateHandle(() => {
+    const dialog = document.querySelector('#battle-dialog')
+    const reward = document.querySelector('#reward')
+    const resume = document.querySelector('#resume')
+    const pauseSpeed = document.querySelector('#pause-speed')
+    const caption = document.querySelector('#battle-caption')
+    const h1 = dialog?.querySelector('h1')
+    const saveStatus = document.querySelector('#save-status')
+    if (!dialog || !reward || !resume || !pauseSpeed || !caption || !h1 || !saveStatus) {
+      throw new Error('Missing battle result DOM elements')
+    }
+    if (dialog.open) {
+      throw new Error('Expected #battle-dialog to be closed before observing battle result')
+    }
+    let resultOpened = false
+    let resultCount = 0
+    let pauseCount = 0
+    let rewardUpdated = false
+    let captionUpdated = false
+    let saveStatusUpdated = false
+    let prevOpen = dialog.open
+
+    const process = (records) => {
+      for (const record of records) {
+        const target = record.target
+        if (target === reward || reward.contains(target)) {
+          if (record.type === 'childList' || record.type === 'characterData') {
+            rewardUpdated = true
+          }
+        } else if (target === caption || caption.contains(target)) {
+          if (record.type === 'childList' || record.type === 'characterData') {
+            captionUpdated = true
+          }
+        } else if (target === saveStatus || saveStatus.contains(target)) {
+          if (record.type === 'childList' || record.type === 'characterData') {
+            saveStatusUpdated = true
+          }
+        } else if (target === dialog && record.attributeName === 'open') {
+          const nowOpen = dialog.open
+          if (!prevOpen && nowOpen) {
+            if (resume.hidden && pauseSpeed.hidden) {
+              resultOpened = true
+              resultCount++
+            } else {
+              pauseCount++
+              rewardUpdated = false
+              captionUpdated = false
+              saveStatusUpdated = false
+            }
+          }
+          prevOpen = nowOpen
+        }
+      }
+    }
+
+    const observer = new MutationObserver(process)
+    observer.observe(dialog, { attributes: true, attributeFilter: ['open'] })
+    observer.observe(reward, { childList: true, characterData: true, subtree: true })
+    observer.observe(caption, { childList: true, characterData: true, subtree: true })
+    observer.observe(saveStatus, { childList: true, characterData: true, subtree: true })
+
+    return {
+      status() {
+        process(observer.takeRecords())
+        return {
+          settled:
+            resultOpened &&
+            dialog.open &&
+            resume.hidden &&
+            pauseSpeed.hidden &&
+            captionUpdated &&
+            (reward.hidden || rewardUpdated),
+          resultOpened,
+          resultCount,
+          pauseCount,
+          rewardUpdated,
+          captionUpdated,
+          saveStatusUpdated,
+          open: dialog.open,
+          resumeHidden: resume.hidden,
+          pauseSpeedHidden: pauseSpeed.hidden,
+          rewardHidden: reward.hidden,
+          h1: h1.textContent ?? '',
+          reward: reward.textContent ?? '',
+          caption: caption.textContent ?? '',
+          wave: document.querySelector('#wave')?.textContent ?? '',
+          lives: document.querySelector('#lives')?.textContent ?? '',
+          gold: document.querySelector('#gold')?.textContent ?? '',
+          speed: document.querySelector('#speed')?.textContent ?? '',
+        }
+      },
+      dispose() {
+        observer.disconnect()
+      },
+    }
+  })
+}
+
+async function waitForBattleResult(watch, { frames, stepFrames = 5, maxFrames = 360, label, mode }) {
+  let advanced = 0
+  let state = await watch.evaluate((w) => w.status())
+  while (!state.settled && advanced < maxFrames) {
+    const step = Math.min(stepFrames, maxFrames - advanced)
+    await frames(step)
+    advanced += step
+    state = await watch.evaluate((w) => w.status())
+  }
+  assert(
+    state.settled,
+    label +
+      ' ' +
+      mode +
+      ' timed out waiting for battle result after ' +
+      advanced +
+      ' frames (max ' +
+      maxFrames +
+      '): ' +
+      JSON.stringify(state),
+  )
+  return { ...state, advanced }
+}
+
 async function run(width, height, dpr, insets) {
   const context = await browser.newContext({
     viewport: { width, height },
@@ -723,42 +846,50 @@ async function run(width, height, dpr, insets) {
       await capture('briefing')
       await touch('#deploy')
       await frames(1)
-      const iron = mode === 'iron'
-      assert.equal(await text('#lives'), '1')
-      assert.equal(await text('#wave'), iron ? '0 / 3' : '0 / 1')
-      assert.equal(await gold(), iron ? 345 : 495)
-      assert.equal(await page.locator(power('aid')).isHidden(), iron)
-      assert.equal(await page.locator(power('rain')).isHidden(), iron)
-      await choose(1)
-      await checkButtons()
-      assert.equal(await page.locator('[data-action=magic]').count(), 0)
-      assert.equal(await page.locator('[data-action=mortar]').count(), iron ? 0 : 1)
-      await capture('allowed')
-      await touch('#ring .close')
-      await build(1, 'bow')
-      await upgrade(1, 'upgrade', 55)
-      await upgrade(1, 'upgrade', 75)
-      await upgrade(1, 'b', 120)
-      if (!iron) {
-        await build(0, 'camp')
-        await build(4, 'bow')
-        await touch('#pause')
-        await touch('#pause-speed')
-        await touch('#pause-speed')
-        await touch('#resume')
-        await frames(1)
+      // Observe end-of-battle modal & reward DOM updates before combat actions so stale closed DOM text cannot pass.
+      const resultWatch = await observeBattleResult(page)
+      try {
+        const iron = mode === 'iron'
+        assert.equal(await text('#lives'), '1')
+        assert.equal(await text('#wave'), iron ? '0 / 3' : '0 / 1')
+        assert.equal(await gold(), iron ? 345 : 495)
+        assert.equal(await page.locator(power('aid')).isHidden(), iron)
+        assert.equal(await page.locator(power('rain')).isHidden(), iron)
+        await choose(1)
+        await checkButtons()
+        assert.equal(await page.locator('[data-action=magic]').count(), 0)
+        assert.equal(await page.locator('[data-action=mortar]').count(), iron ? 0 : 1)
+        await capture('allowed')
+        await touch('#ring .close')
+        await build(1, 'bow')
+        await upgrade(1, 'upgrade', 55)
+        await upgrade(1, 'upgrade', 75)
+        await upgrade(1, 'b', 120)
+        if (!iron) {
+          await build(0, 'camp')
+          await build(4, 'bow')
+          await touch('#pause')
+          await touch('#pause-speed')
+          await touch('#pause-speed')
+          await touch('#resume')
+          await frames(1)
+        }
+        assert.equal(await text('#speed'), '3×')
+        await launchWave(page, touch, { label })
+        await frames(26)
+        await capture('battle')
+        const settlement = await waitForBattleResult(resultWatch, { frames, label, mode })
+        assert.equal(await text('dialog h1'), '守卫成功', label + ' ' + mode)
+        assert(settlement.rewardUpdated, label + ' ' + mode + ' missing #reward update')
+        assert(await page.locator('#reward').isVisible(), label + ' ' + mode + ' #reward should be visible')
+        assert.equal(await text('#reward'), iron ? '钢铁徽章' : '银翼徽章')
+        await checkButtons()
+        await capture('won')
+        console.log(label, mode, await text('dialog p'), await text('#reward'))
+        await touch('#brief-open')
+      } finally {
+        await resultWatch.dispose().catch(() => {})
       }
-      assert.equal(await text('#speed'), '3×')
-      await launchWave(page, touch, { label })
-      await frames(26)
-      await capture('battle')
-      await frames(195)
-      assert.equal(await text('dialog h1'), '守卫成功', label + ' ' + mode)
-      assert.equal(await text('#reward'), iron ? '钢铁徽章' : '银翼徽章')
-      await checkButtons()
-      await capture('won')
-      console.log(label, mode, await text('dialog p'), await text('#reward'))
-      await touch('#brief-open')
     }
     prefix = ''
     await openRecords()
