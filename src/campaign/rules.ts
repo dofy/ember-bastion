@@ -6,7 +6,7 @@ import { obsidianStages } from './obsidian.ts'
 import { expeditions } from './expeditions.ts'
 import { secretUnlocks } from './gates.ts'
 import type { Form } from '../battle/growth.ts'
-import type { Power } from '../battle/hero.ts'
+import { heroId, heroUnlocked, heroXpFor, type HeroId, type Power } from '../battle/hero.ts'
 import type { Talents } from './talents.ts'
 
 // Display order is independent of the persisted identifiers.
@@ -35,7 +35,7 @@ export const difficulties = { casual: '休闲', normal: '标准', veteran: '老�
 export type Difficulty = keyof typeof difficulties
 export const modes = { campaign: '战役', heroic: '英雄挑战', iron: '钢铁挑战' }
 export type Mode = keyof typeof modes
-export type Orders = { stage: PlayableStageId; mode: Mode; difficulty: Difficulty }
+export type Orders = { stage: PlayableStageId; mode: Mode; difficulty: Difficulty; hero?: HeroId }
 export const first = { stage: 'stage-01', mode: 'campaign', difficulty: 'normal' } satisfies Orders
 export type Wave = { gap: number; units: readonly FoeKind[]; cargo?: number }
 type Encounter = {
@@ -231,12 +231,14 @@ export const difficultyHp = { casual: 0.8, normal: 1, veteran: 1.22 }
 export type Progress = {
   campaignStars: Partial<Record<StageId, number>>
   heroXp: number
+  heroXpById?: Partial<Record<HeroId, number>>
   talents?: Talents
   easterEggsFound?: readonly string[]
 }
 
 export function available(order: Orders, progress: Progress) {
   if (
+    (order.hero !== undefined && !heroUnlocked(order.hero)) ||
     typeof order.difficulty !== 'string' || typeof order.mode !== 'string' ||
     !Object.hasOwn(difficulties, order.difficulty) ||
     !Object.hasOwn(modes, order.mode)
@@ -264,6 +266,7 @@ export function victoryMapStage(order: Orders, progress: Progress): PlayableStag
 
 export function prepare(order: Orders, progress: Progress) {
   if (!available(order, progress)) throw new Error('Mission unavailable')
+  const hero = order.hero ?? heroId
   const stage = playableStages[order.stage]!
   const encounter: Encounter = order.mode !== 'campaign' && 'heroic' in stage
     ? stage[order.mode]
@@ -283,7 +286,8 @@ export function prepare(order: Orders, progress: Progress) {
     field: stage.field,
     lives: order.mode === 'campaign' ? 20 : 1,
     levelCap: stage.levelCap,
-    heroXp: progress.heroXp,
+    hero,
+    heroXp: heroXpFor(hero, progress),
   }
 }
 export type Mission = ReturnType<typeof prepare>

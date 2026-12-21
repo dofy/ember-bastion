@@ -38,6 +38,7 @@ export const SFX_IDS = [
 export type SfxId = (typeof SFX_IDS)[number]
 
 export type SfxDetail = {
+  skillId?: string
   towerKind?: TowerKind
   sourceKind?: DamageSource
   isBoss?: boolean

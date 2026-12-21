@@ -1,8 +1,8 @@
 import { distance, point, type Point } from '../world.ts'
-import { foes } from './roster.ts'
+import { foes, isBoss } from './roster.ts'
 import { restricted } from '../campaign/rules.ts'
 import { bonus, powerBase } from '../campaign/talents.ts'
-import { nearestRoad, unitHoverOffset } from './path.ts'
+import { entryProgress, nearestRoad, unitHoverOffset } from './path.ts'
 import { powers, type Power } from './hero.ts'
 import { canTargetFoe, type AttackChannel } from './targeting.ts'
 import type { Battle, Enemy, Guard } from './game.ts'
@@ -31,13 +31,14 @@ export function guards(pos: Point, hp: number, count: number): Guard[] {
 
 export function canAim(game: Battle, power: Power) {
   const h = game.hero
-  if (game.ended || restricted(game.mission.mode, power) || h.cooldown[power] > 0) return false
+  if (game.ended || !h.order.includes(power) || restricted(game.mission.mode, power) || h.remaining(power) > 0)
+    return false
   if (power !== 'move' && game.phase !== 'running') return false
   return power === 'rain' || power === 'aid' || h.hp > 0
 }
 
 export function waitingForEnemy(game: Battle, power: Power) {
-  return (power === 'rain' || power === 'slash') && game.awaitingFirstEnemy
+  return game.awaitingFirstEnemy && power !== 'move' && power !== 'aid' && power !== 'horn'
 }
 
 export function aimPoint(power: Power, p: Point, closest = nearestRoad): Point | null {
@@ -54,7 +55,6 @@ export function applyPower(game: Battle, power: Power, p: Point) {
   const goal = aimPoint(power, p, game.field.nearestRoad)
   if (!goal || !canAim(game, power) || waitingForEnemy(game, power)) return false
   const { cd, radius } = powers[power]
-  h.cooldown[power] = cd
   switch (power) {
     case 'move':
       h.destination = goal
@@ -84,6 +84,32 @@ export function applyPower(game: Battle, power: Power, p: Point) {
       game.effect(h.pos, 'horn', radius)
       break
     }
+    case 'starfall':
+    case 'roots':
+    case 'quake': {
+      const center = power === 'quake' ? h.pos : goal
+      const channel = power === 'starfall' ? heroRangedChannel : heroMeleeChannel
+      const targets = game.enemies.filter((e) =>
+        e.hp > 0 && e.progress >= entryProgress && e.progress < game.field.routeLength &&
+        canTargetFoe(channel, e.kind) && (power !== 'roots' || !isBoss(e.kind)) &&
+        distance(center, e.pos) <= radius)
+      if (!targets.length) return false
+      const level = h.level
+      for (const e of targets) {
+        if (power === 'roots') e.root = 4
+        else if (power === 'starfall') game.hurt(e, 'hero', 62 + 7 * level)
+        else {
+          game.hurt(e, 'hero', 45 + 5 * level)
+          if (e.hp > 0 && !isBoss(e.kind)) e.stun = 2
+        }
+      }
+      game.effect(center, power, radius)
+      break
+    }
+    case 'bulwark':
+      h.shield = 6
+      game.effect(h.pos, power, radius)
+      break
     case 'rain': {
       const targets = game.enemies
         .filter((e) => e.hp > 0 && canTargetFoe(rainChannel, e.kind) && distance(goal, e.pos) <= radius)
@@ -103,6 +129,7 @@ export function applyPower(game: Battle, power: Power, p: Point) {
       game.effect(goal, 'move')
       break
   }
+  h.cooldown[power] = cd
   return true
 }
 
@@ -160,7 +187,8 @@ export function updatePowers(game: Battle, dt: number, blocked: Set<Enemy>) {
   if (game.aid.length) game.aid = game.aid.filter((s) => s.time > 0 && s.guards.some((g) => g.hp > 0))
   if (h.hp <= 0 || h.moving) return
   const meleeFoe = game.nearestGate(h.pos, 34, blocked, heroMeleeChannel)
-  const foe = meleeFoe ?? game.nearestGate(h.pos, powers.move.radius, undefined, heroRangedChannel)
+  const foe = meleeFoe ?? (h.id === 'hero_borrik' ? null :
+    game.nearestGate(h.pos, h.spec.range, undefined, heroRangedChannel))
   if (!foe) {
     h.hp = Math.min(h.maxHp, h.hp + dt * 5)
     return
@@ -169,13 +197,21 @@ export function updatePowers(game: Battle, dt: number, blocked: Set<Enemy>) {
   if (melee) blocked.add(foe)
   if (h.cool <= 0) {
     h.swing = 0.26
-    h.ranged = !melee
+    h.ranged = !melee || h.id === 'hero_elara'
     h.look = foe.pos
     h.lookHover = melee ? 0 : unitHoverOffset(foe.kind)
-    h.cool = melee ? 0.72 : 1.12
-    game.hurt(foe, 'hero', Math.round((melee ? 16 + h.level * 2 : 10 + h.level) * (h.buff ? 1.45 : 1)))
+    if (h.id === 'hero_elara') {
+      h.cool = 1.18
+      game.hurt(foe, 'hero', 18 + h.level * 2)
+    } else if (h.id === 'hero_borrik') {
+      h.cool = 0.94
+      game.hurt(foe, 'hero', 22 + h.level * 3)
+    } else {
+      h.cool = melee ? 0.72 : 1.12
+      game.hurt(foe, 'hero', Math.round((melee ? 16 + h.level * 2 : 10 + h.level) * (h.buff ? 1.45 : 1)))
+    }
   }
-  if (melee && foe.hp > 0 && foe.attack <= 0) {
+  if (melee && foe.hp > 0 && foe.attack <= 0 && !foe.stun) {
     h.hurt(foes[foe.kind].damage)
     foe.attack = 1
     game.effect(h.pos, 'hit')

@@ -834,12 +834,14 @@ dialog button {
   bottom: var(--bottom);
 }
 #powers button {
+  display: grid;
+  place-items: center;
   width: 52px;
   height: 52px;
   border-radius: 14px;
   background: radial-gradient(ellipse at top, #8a5635, #2e1716);
 }
-#powers button:is([data-power='aid'], [data-power='horn']) {
+#powers button:is([data-power='aid'], [data-slot='E']) {
   background: radial-gradient(ellipse at top, #557193, #141f35);
 }
 #powers svg {
@@ -847,8 +849,6 @@ dialog button {
   margin: auto;
 }
 #powers [data-power='move'] {
-  width: 62px;
-  height: 62px;
   border-radius: 50%;
   background: radial-gradient(circle, #395b45 0 55%, transparent 56%),
     radial-gradient(circle, transparent 66%, #2e1818 67%), conic-gradient(#7dea72 var(--health), #52372a 0);
@@ -862,6 +862,7 @@ dialog button {
   mask: radial-gradient(circle, transparent 62%, #000 64%);
   pointer-events: none;
 }
+#powers b:empty { display: none; }
 #powers b:not(:empty) {
   position: absolute;
   bottom: -3px;
@@ -899,8 +900,14 @@ dialog button {
 }
 main[data-input='keys'] #powers kbd {
   position: absolute;
-  display: block;
-  inset: -5px auto auto -3px;
+  display: grid;
+  place-items: center;
+  inset: -10px auto auto 50%;
+  transform: translateX(-50%);
+  min-width: 18px;
+  height: 17px;
+  line-height: 1;
+  pointer-events: none;
   border: 1px solid #d4b369;
   border-radius: 5px;
   background: var(--ink);
@@ -931,19 +938,14 @@ main:has(#cancel:not([hidden])) output {
     width: 48px;
     height: 48px;
   }
-  #powers button[data-power='move'] {
-    width: 52px;
-    height: 52px;
-  }
   main:has(#cancel:not([hidden])) output {
     left: calc(var(--left) + 281px);
     max-width: calc(var(--vv-width, 100%) - 391px - var(--safe-left) - var(--safe-right));
   }
 }
 @media (max-width: 640px) {
-  #powers:not([data-active='move'], [data-active='slash'], [data-active='horn'])
-    :is([data-power='slash'], [data-power='horn']),
-  #powers:is([data-active='move'], [data-active='slash'], [data-active='horn'])
+  #powers:not([data-expanded]) :is([data-slot='Q'], [data-slot='E']),
+  #powers[data-expanded]
     :is([data-power='rain'], [data-power='aid']) {
     display: none;
   }

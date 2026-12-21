@@ -1,7 +1,7 @@
 import { ringMenuLayout, type Point, type Rect, type RingButtonSlot, type View } from './world.ts'
 import { Battle, refund } from './battle/game.ts'
 import { forms, type Upgrade, type Form } from './battle/growth.ts'
-import { powers, type Power, type Targeting } from './battle/hero.ts'
+import { powers, selfCentered, type Power, type Targeting } from './battle/hero.ts'
 import { restricted } from './campaign/rules.ts'
 import { canAim, waitingForEnemy } from './battle/abilities.ts'
 import { towerKinds, type TowerKind } from './battle/roster.ts'
@@ -63,27 +63,28 @@ export class Menu {
     this.close()
     if (same) return 'ui.cancel' as const
     const meta = powers[power]
+    const name = power === 'move' ? game.hero.spec.name : meta.name
     if (!canAim(game, power)) {
-      const remaining = Math.ceil(game.hero.cooldown[power])
+      const remaining = Math.ceil(game.hero.remaining(power))
       explain(
-        meta.name,
+        name,
         restricted(game.mission.mode, power)
           ? '钢铁挑战禁用全局法术'
-          : remaining
+          : game.hero.hp <= 0 && power !== 'rain' && power !== 'aid'
+            ? game.hero.spec.name + '正在复苏'
+            : remaining
             ? '冷却 ' + remaining + ' 秒'
-            : game.phase === 'ready'
-              ? '迎战后可用'
-              : '凯兰正在复苏',
+            : '迎战后可用',
       )
       cancel.hidden = false
       return 'ui.deny' as const
     }
     this.aim = power
     this.cursor =
-      power === 'horn' ? game.hero.pos : power === 'slash' ? game.hero.look : game.hero.destination
+      selfCentered(power) ? game.hero.pos : power === 'slash' ? game.hero.look : game.hero.destination
     cancel.hidden = false
     this.waiting = waitingForEnemy(game, power)
-    explain(meta.name, this.waiting ? '敌军尚未入场，暂不可释放' : meta.hint)
+    explain(name, this.waiting ? '敌军尚未入场，暂不可释放' : meta.hint)
     return 'ui.click' as const
   }
   aimAt(game: Battle, p: Point) {
@@ -98,6 +99,10 @@ export class Menu {
       // Keep the cancel button and feedback, never queue a future cast.
       return false
     } else if (!game.cast(this.aim, p)) {
+      if (this.aim === 'starfall' || this.aim === 'roots' || this.aim === 'quake') {
+        explain(powers[this.aim].name, '范围内没有有效目标')
+        return false
+      }
       this.close()
       return false
     }
@@ -304,6 +309,7 @@ export class Menu {
   }
 
   refresh(game: Battle) {
+    if (this.aim && this.aim !== 'rally' && !canAim(game, this.aim)) this.close()
     if (this.waiting && this.aim && this.aim !== 'rally' && !game.awaitingFirstEnemy) {
       this.waiting = false
       const meta = powers[this.aim]

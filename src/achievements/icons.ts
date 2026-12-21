@@ -1,5 +1,20 @@
-// The six 32 px badges from the v2.1 artwork sheet.
+// Original hero awards and the six badges from the v2.1 artwork sheet.
 export const icons = {
+  trio: `<svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">
+  <path d="M6 28L24 10M9 5L24 28M16 9V28" fill="none" stroke="#37241C" stroke-width="5"/>
+  <path d="M6 28L24 10M16 9V28" fill="none" stroke="#FFC763" stroke-width="2.5"/>
+  <path d="M3 3L10 6L23 24L20 27L5 10Z" fill="#C6E6ED" stroke-width="1.7"/>
+  <path d="M12 23L22 17" stroke="#FFD070" stroke-width="3"/>
+  <path d="M18 2L14 7L18 10L22 7Q21 16 13 12Q6 7 18 2Z" fill="#83F2FF" stroke-width="1.5"/>
+  <path d="M25 3L31 10L26 16L20 8Z" fill="#EE6B2E" stroke-width="1.8"/>
+  <path d="M16 18L21 23L16 29L11 23Z" fill="#FFDE64" stroke-width="1.8"/>
+</svg>`,
+  mastery: `<svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">
+  <circle cx="16" cy="18" r="12" fill="#FFC34D"/>
+  <circle cx="16" cy="18" r="9" fill="#76371B" stroke="#FFF3AC" stroke-width="1.5"/>
+  <path d="M6 3L12 6L16 1L20 6L26 3L23 11H9Z" fill="#FFE787" stroke-width="1.7"/>
+  <path d="M9 17L12 15V22M17 15H21V22H17Z" fill="none" stroke="#FFF2A8" stroke-width="2.1"/>
+</svg>`,
   cup: `<svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">
   <path d="M9 6H23V13C23 17.2 19.9 20.5 16 20.5C12.1 20.5 9 17.2 9 13V6Z" fill="#E5A93B" stroke="#1E1714" stroke-width="2.4" stroke-linejoin="round"/>
   <path d="M9 8H5.5C5.5 12.2 7 14.5 9.6 14.8M23 8H26.5C26.5 12.2 25 14.5 22.4 14.8" fill="none" stroke="#E5A93B" stroke-width="2.6" stroke-linecap="round"/>

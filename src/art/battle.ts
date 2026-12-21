@@ -9,6 +9,7 @@ import type { Battle, Effect, Shot } from '../battle/game.ts'
 import type { Form } from '../battle/growth.ts'
 import type { Targeting } from '../battle/hero.ts'
 import { groundEffects, specialEffect, swordMark, warden } from './warden.ts'
+import { controlMark } from './heroes.ts'
 import { Brush, ink, type Context } from './brush.ts'
 import { sign } from './bastion.ts'
 import { drawTower } from './towers.ts'
@@ -231,6 +232,11 @@ export function combat(
   // Flying units render above ground Y-sort entities while their shadows remain on the road.
   flyers.sort((a, b) => a.pos.y - b.pos.y)
   for (const obj of flyers) b.at(obj.pos.x, obj.pos.y, obj.size, obj.draw)
+  for (const enemy of game.enemies) {
+    if (!enemy.root && !enemy.stun) continue
+    const p = view.project(enemy.pos)
+    b.at(p.x, p.y, unitSize, () => controlMark(b, enemy, reduced ? 0 : t))
+  }
   for (const m of game.meteors) {
     const p = view.project(m.pos)
     b.oval(p.x, p.y, 28, 14, '#ff522548', '#ff9425', 2)
@@ -249,7 +255,12 @@ export function combat(
       pos.x + (goal.x - pos.x) * f,
       pos.y - 22 + (goalY - pos.y + 10) * f,
       1,
-      () => b.path('M-11 0H7L3 3M7 0L3 -3', null, '#ffdd6b', 3),
+      () => {
+        if (hero.id === 'hero_elara') {
+          b.glow(0, 0, 18, '#7c42ff')
+          b.path('M-14 0L2 -5L8 0L2 5Z', '#b6ffff', '#756aff', 2)
+        } else b.path('M-11 0H7L3 3M7 0L3 -3', null, '#ffdd6b', 3)
+      },
       Math.atan2(goalY - (pos.y - 12), goal.x - pos.x),
     )
   }

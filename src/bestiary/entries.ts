@@ -2,6 +2,8 @@ import { Brush, shade } from '../art/brush.ts'
 import { valkornBody } from '../art/obsidian.ts'
 import { drawTower } from '../art/towers.ts'
 import { drawEnemy } from '../art/units.ts'
+import { warden } from '../art/warden.ts'
+import { heroes, heroUnlocked, powers, Warden } from '../battle/hero.ts'
 import { foes, isBoss, towers, type FoeKind } from '../battle/roster.ts'
 import { canHitAir } from '../battle/targeting.ts'
 import { bosses, regular, towerForms } from './roster.ts'
@@ -39,8 +41,26 @@ function silhouette(b: Brush) {
   b.path('M0 12L7 20L0 28L-7 20Z', '#d3a664', '#3e2a22', 2)
 }
 
-export function entry(id?: string) {
+export function entry(id?: string, xp = 0) {
   if (!id) return { name: '???', paint: silhouette }
+  if (heroUnlocked(id)) {
+    const spec = heroes[id]
+    const hero = new Warden(xp, 10, undefined, id)
+    const [primary, secondary] = spec.skills
+    const q = powers[primary], e = powers[secondary]
+    return {
+      name: `${spec.title}·${spec.name}`,
+      stats: `${spec.role} · Lv.${hero.level} · ${hero.xp} 经验`,
+      base: `生命 ${hero.maxHp}（每级 +${spec.growth}）　射程 ${spec.range}`,
+      detail: `${q.name}（${q.cd} 秒）：${q.hint}。${e.name}（${e.cd} 秒）：${e.hint}。`,
+      tactic: id === 'hero_elara' ? '先缠绕地面敌群，再施放星陨阵。高魔抗会削弱星光。'
+        : id === 'hero_borrik' ? '在弯道迎敌，敌人靠近再重击。首领不受眩晕影响。'
+          : '在兵营附近吹响号角，再朝敌军密集的一侧挥剑。',
+      paint(b: Brush) {
+        b.at(-4, 32, 1.6, () => warden(b, hero, 0, false, false, true))
+      },
+    }
+  }
   const form = towerForms.get(id)
   if (form) {
     const { name, kind, level, branch, damage, range, detail } = form

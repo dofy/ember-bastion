@@ -49,7 +49,6 @@ import { Battle } from './battle/game.ts'
 import type { Upgrade } from './battle/growth.ts'
 import { foes, isBoss, towers, towerKinds, type TowerKind } from './battle/roster.ts'
 import { mountOrders, type BattleOrder } from './orders.ts'
-import { powersOrder } from './battle/hero.ts'
 import { Menu } from './menu.ts'
 import { CampaignStore } from './save/campaign.ts'
 import { available, first, restricted, modes, difficulties, victoryMapStage, type Orders, type PlayableStageId } from './campaign/rules.ts'
@@ -670,7 +669,7 @@ function sendOrder(order: BattleOrder) {
     commitRingAction(order.choice, input.getMode())
     return
   } else {
-    const choices = powersOrder.filter((key) => !restricted(game.mission.mode, key))
+    const choices = game.hero.order.filter((key) => !restricted(game.mission.mode, key))
     const index = choices.findIndex((k) => k === menu.aim)
     const power =
       order.type === 'hero.select'
@@ -1432,7 +1431,7 @@ function handleBattleAction(action: InputAction, mode: InputMode) {
     }
 
     case 'skill.select': {
-      const skill = powersOrder[action.index]
+      const skill = game.hero.order[action.index]
       if (skill) sendOrder(skill === 'move' ? { type: 'hero.select' } : { type: 'skill.select', skill })
       return true
     }

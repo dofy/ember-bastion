@@ -359,6 +359,8 @@ export function eventToSfx(event: BattleEvent): { id: SfxId; detail?: SfxDetail 
     case 'hero.move':
       return { id: 'hero.move' }
     case 'hero.skill':
+      if (event.skillId && event.skillId !== 'slash' && event.skillId !== 'horn')
+        return { id: 'hero.skill', detail: { skillId: event.skillId } }
       return { id: 'hero.skill' }
     case 'spell.cast':
       return { id: 'spell.cast' }
@@ -760,6 +762,24 @@ export function playSynthesizedSfx(
       return
     }
     case 'hero.skill': {
+      switch (detail?.skillId) {
+        case 'starfall':
+          for (const [i, pitch] of [88, 83, 76].entries())
+            playPluck(ctx, destination, midiToFreq(pitch), t + i * 0.08, 0.38, 0.26 * scale)
+          return
+        case 'roots':
+          playFlute(ctx, destination, midiToFreq(74), t, 0.27, 0.25 * scale)
+          playFlute(ctx, destination, midiToFreq(81), t + 0.1, 0.4, 0.22 * scale)
+          return
+        case 'quake':
+          playAnvilStrike(ctx, destination, t, 0.3 * scale, 350)
+          playWarDrum(ctx, destination, t + 0.03, 0.5 * scale, 62)
+          return
+        case 'bulwark':
+          playAnvilStrike(ctx, destination, t, 0.26 * scale, 470)
+          playAnvilStrike(ctx, destination, t + 0.14, 0.2 * scale, 710)
+          return
+      }
       playWarmHorn(ctx, destination, midiToFreq(62), t, 0.2, 0.3 * scale)
       playWarmHorn(ctx, destination, midiToFreq(74), t + 0.09, 0.32, 0.34 * scale)
       playAnvilStrike(ctx, destination, t + 0.06, 0.26 * scale, 640)

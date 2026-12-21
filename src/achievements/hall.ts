@@ -4,6 +4,8 @@ import { saveKey, type CampaignStore } from '../save/campaign.ts'
 import './hall.css'
 
 export function badge(entry: Entry) {
+  if (entry.id === 'ach.prog.all_heroes') return icons.trio
+  if (entry.id === 'ach.prog.hero_max') return icons.mastery
   if (entry.id.includes('.iron_')) return icons.iron
   if (entry.id.includes('.heroic_')) return icons.heroic
   if (entry.category === 'combat') return icons.combat
