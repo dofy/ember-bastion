@@ -12,6 +12,7 @@ import { approachOuterX } from '../src/art/ground.ts'
 import { chartPalette, drawChart, resolveChartTheme } from '../src/art/chart.ts'
 import { first, stages } from '../src/campaign/rules.ts'
 import { CampaignStore, saveKey } from '../src/save/campaign.ts'
+import { bookProgress } from '../src/achievements/engine.ts'
 import { point, spawn, viewport } from '../src/world.ts'
 import { step } from '../src/clock.ts'
 
@@ -526,4 +527,52 @@ test('chart.ts supports Chapter 3 gloomwood parchment theme with independent pal
     Object.defineProperty(globalThis, 'Path2D', { value: prevPath2D, configurable: true })
     Object.defineProperty(globalThis, 'devicePixelRatio', { value: prevDpr, configurable: true })
   }
+})
+
+test('achievement integration: flying kills increment ach.combat.anti_air_50, ground/wraith kills do not, boss_velsara & ch3 bestiary tracked', () => {
+  const mem = new Map<string, string>()
+  const store = new CampaignStore(() => ({
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => {
+      mem.set(k, v)
+    },
+  }))
+  const unlocked: string[] = []
+  store.onUnlock = (entry) => unlocked.push(entry.id)
+  const game: Battle = new Battle((event) => store.observe(game, event), first)
+  game.phase = 'running'
+
+  let seq = 100
+  // Kill 3 ground enemies including ch3 ogre and low-hover ground wraith: must NOT credit anti_air_50
+  for (const kind of ['imp', 'ogre', 'wraith'] as const) {
+    const e = makeEnemy(game, kind, 280, ++seq, 10)
+    game.enemies.push(e)
+    game.hurt(e, 'bow', 100)
+  }
+  equal(store.data.progress['ach.combat.kill_1000'], 3)
+  equal(store.data.progress['ach.combat.anti_air_50'], undefined)
+  equal(store.data.unlocked['ach.combat.anti_air_50'], undefined)
+
+  // Kill 49 flying gargoyles: progresses to 49/50 without unlocking yet
+  for (let i = 0; i < 49; i++) {
+    const e = makeEnemy(game, 'gargoyle', 280, ++seq, 10)
+    game.enemies.push(e)
+    game.hurt(e, 'bow', 100)
+  }
+  equal(store.data.progress['ach.combat.kill_1000'], 52)
+  equal(store.data.progress['ach.combat.anti_air_50'], 49)
+  equal(store.data.unlocked['ach.combat.anti_air_50'], undefined)
+
+  // 50th flying kill via boss_velsara: unlocks anti_air_50 AND records boss_velsara in bossesDefeated
+  const boss = makeEnemy(game, 'boss_velsara', 280, ++seq, 10)
+  game.enemies.push(boss)
+  game.hurt(boss, 'magic', 500)
+  equal(store.data.progress['ach.combat.kill_1000'], 53)
+  equal(store.data.progress['ach.combat.anti_air_50'], 50)
+  ok(store.data.unlocked['ach.combat.anti_air_50'])
+  ok(unlocked.includes('ach.combat.anti_air_50'))
+  ok(store.data.sets.bossesDefeated.includes('boss_velsara'))
+
+  // Bestiary roster recognizes ch3 regular foes and boss_velsara distinctly
+  equal(bookProgress(['ogre', 'gargoyle', 'wraith', 'boss_velsara']), 4)
 })

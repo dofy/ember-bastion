@@ -228,7 +228,6 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
         bottom: box.bottom + 8,
       })
     }
-    }
     return { safeRect, markers: flags.map(flagBounds), avoidBoxes }
   }
   function clampPan(next: Point): Point {
