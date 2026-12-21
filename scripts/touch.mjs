@@ -8,6 +8,7 @@ import { distance, sites, spawn, stream, viewport } from '../src/world.ts'
 import { nearestRoad, onRoad } from '../src/battle/path.ts'
 import { powers } from '../src/battle/hero.ts'
 import { chapter } from './greenvale.mjs'
+import { watchMapTaps } from './map-taps.mjs'
 import { towers } from '../src/battle/roster.ts'
 
 const smoke = process.env.EMBER_SMOKE === '1'
@@ -251,11 +252,38 @@ async function run(width, height, dpr, insets) {
   await capture('map')
   assert(await page.locator('[data-stage=stage-02]').isDisabled())
   const pin = '[data-stage=stage-01]'
+  const taps = cdp && width <= 390 ? await page.evaluateHandle(watchMapTaps) : null
   const expectBriefing = async (captureName) => {
-    if (!(await page.locator('#brief-back').isVisible())) {
-      const trace = await page.evaluate(() => window.mapTrace)
-      assert.fail(label + ' missing #brief-back after first tap ' + JSON.stringify(trace))
+    if (taps) {
+      const result = await taps.evaluate((observer) => observer.result())
+      const { trace } = result
+      const why = label + ' ' + JSON.stringify(result)
+      assert.deepEqual(
+        trace.filter((e) => e.type !== 'pointermove').map((e) => e.type),
+        ['pointerdown', 'pointerup', 'touchend', 'click'],
+        why,
+      )
+      assert(
+        trace.every((e) => e.trusted && e.connected && e.sameFlag && e.stage === 'stage-01'),
+        why,
+      )
+      const click = trace.at(-1)
+      const end = trace.find((e) => e.type === 'touchend')
+      console.log(
+        label,
+        'tap',
+        result.id,
+        'immediate',
+        result.immediate,
+        'touchend to click ms',
+        (click.time - end.time).toFixed(2),
+        'same node',
+        trace.every((e) => e.sameNode),
+        'focus',
+        click.focus,
+      )
     }
+    assert(await page.locator('#brief-back').isVisible(), label + ' missing #brief-back after first tap')
     assert.equal(await text('#stage-name'), '风车哨所')
     await checkButtons()
     if (captureName) await capture(captureName)
@@ -263,20 +291,7 @@ async function run(width, height, dpr, insets) {
     assert(await page.locator('#atlas').isVisible())
     assert.equal(await page.evaluate(() => document.activeElement.dataset.stage), 'stage-01')
   }
-  if (cdp && width <= 390) {
-    await page.evaluate(() => {
-      const chart = document.getElementById('chart')
-      const events = (window.mapTrace = [])
-      for (const type of ['pointerdown', 'pointermove', 'pointercancel', 'pointerup', 'click']) {
-        chart.addEventListener(
-          type,
-          (e) => {
-            events.push([type, e.pointerId, e.target.closest('button')?.dataset.stage, e.clientX, e.clientY])
-          },
-          { capture: true, passive: true },
-        )
-      }
-    })
+  if (taps) {
     const gesture = async (moves, end = 'touchEnd', offset = 0) => {
       const b = await box(pin)
       const x = Math.round(b.x + b.width / 2 + offset)
@@ -313,14 +328,20 @@ async function run(width, height, dpr, insets) {
     await expectMap()
     await gesture([[1, 0]])
     await expectBriefing()
+    await gesture([
+      [62, 0],
+      [0, 0],
+    ])
+    await expectMap()
     await gesture([[-32, -20]], 'touchCancel')
     await expectMap()
     await gesture([[1, 0]], 'touchEnd', 20)
     await expectBriefing()
-    const events = await page.evaluate(() => window.mapTrace)
-    assert.equal(events.filter(([type]) => type === 'pointercancel').length, 1)
+    const events = await taps.evaluate((observer) => observer.finish())
+    await taps.dispose()
+    assert.equal(events.filter((e) => e.type === 'pointercancel').length, 1)
     assert.deepEqual(
-      events.filter(([type]) => type === 'click').map(([, , stage]) => stage),
+      events.filter((e) => e.type === 'click').map((e) => e.stage),
       ['stage-01', 'stage-01', 'stage-01'],
       label + ' expected one stage click per tap',
     )
