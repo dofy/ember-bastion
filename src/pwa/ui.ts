@@ -4,7 +4,7 @@ import { registerServiceWorker, type SwRegisterHandle, type SwUpdateState } from
 
 export type PwaUiOptions = {
   container?: HTMLElement | null
-  pauseDialog?: HTMLDialogElement | null
+  pauseActions?: HTMLElement | null
   onResize: () => void
   isBattleActive: () => boolean
   onPlayUiSound?: (sfx: SfxId) => void
@@ -55,11 +55,11 @@ export function mountPwaControls(options: PwaUiOptions): PwaUiHandle {
 
   // 2. Narrow-screen fullscreen entry inside pause <dialog> (visible <= 360px)
   let dialogFullscreenButton: HTMLButtonElement | null = null
-  if (options.pauseDialog) {
+  if (options.pauseActions) {
     dialogFullscreenButton = document.createElement('button')
     dialogFullscreenButton.id = 'dialog-fullscreen-btn'
     dialogFullscreenButton.type = 'button'
-    options.pauseDialog.append(dialogFullscreenButton)
+    options.pauseActions.append(dialogFullscreenButton)
   }
 
   // 3. Non-<dialog> fullscreen / iOS Add-to-Home-Screen guide modal
