@@ -22,6 +22,7 @@ const symbols = `<svg viewBox="0 0 70 78" aria-hidden="true">
 </svg>`
 export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) {
   let pan = point(0, 0)
+  let limits = point(0, 0)
   let drag: { id: number; start: Point; origin: Point } | undefined
   let moved = false
   const turn = byId('chapter-turn')
@@ -41,14 +42,21 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
   function layout() {
     if (panel.hidden || !panel.clientWidth) return
     const { clientWidth: w, clientHeight: h } = chart
+    // Compare in CSS pixels before rounding. The inset is symmetric on each axis.
+    const map = chart.getBoundingClientRect()
+    const frame = panel.getBoundingClientRect()
+    const reach = (overflow: number) => (overflow > 1 ? overflow / 2 : 0)
+    limits = point(reach(map.width - frame.width), reach(map.height - frame.height))
+    chart.dataset.pannable = String(limits.x > 0 || limits.y > 0)
     // Leave room for the stars, chapter control and input hints at full pan.
     const low = turn.hidden ? 0.74 : Math.max(0.6, Math.min(0.74, (panel.clientHeight - 173) / h))
     const pins =
       panel.clientHeight > panel.clientWidth
         ? [point(0.32, low), point(0.69, (low + 0.28) / 2), point(0.32, 0.28)]
         : [point(0.2, 0.58), point(0.5, 0.42), point(0.8, h < 320 ? 0.5 : 0.59)]
-    const key = [w, h, devicePixelRatio, page, low].join('/')
+    const key = [w, h, devicePixelRatio, page, low, limits.x, limits.y].join('/')
     if (painted !== key) {
+      if (drag) moved = true
       drag = undefined
       pan = point(0, 0)
       chart.style.transform = ''
@@ -61,7 +69,9 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
       flag.style.top = p.y * 100 + '%'
     })
   }
-  new ResizeObserver(layout).observe(panel)
+  const resize = new ResizeObserver(layout)
+  resize.observe(panel)
+  resize.observe(chart)
   // Use the translation at pointerdown, independent of the chart's negative CSS inset.
   chart.onpointerdown = (e) => {
     moved = !e.isPrimary
@@ -72,12 +82,11 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     const dx = e.clientX - drag.start.x
     const dy = e.clientY - drag.start.y
     if (!moved && Math.hypot(dx, dy) <= DRAG_THRESHOLD_PX) return
+    // A drag must never activate a flag, even when the entire chart fits.
     moved = true
+    if (!limits.x && !limits.y) return
     const clamp = (value: number, limit: number) => Math.max(-limit, Math.min(limit, value))
-    pan = point(
-      clamp(drag.origin.x + dx, (chart.clientWidth - panel.clientWidth) / 2),
-      clamp(drag.origin.y + dy, (chart.clientHeight - panel.clientHeight) / 2),
-    )
+    pan = point(clamp(drag.origin.x + dx, limits.x), clamp(drag.origin.y + dy, limits.y))
     chart.style.transform = 'translate(' + pan.x + 'px,' + pan.y + 'px)'
   }
   // The chart owns a pan. Consume its native scrolling gesture so the next
