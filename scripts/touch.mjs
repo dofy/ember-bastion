@@ -1085,11 +1085,11 @@ async function run(width, height, dpr, insets) {
         await touch('#map-open')
         await page.keyboard.press('ArrowLeft')
         assert.equal(await activeAtlasControl(), 'stage-01')
-        for (const expected of ['achievements-open', 'talents-open', 'map-back', 'stage-01']) {
+        for (const expected of ['achievements-open', 'talents-open', 'bestiary-open', 'map-back', 'stage-01']) {
           await page.keyboard.press('Tab')
           assert.equal(await activeAtlasControl(), expected)
         }
-        for (const expected of ['map-back', 'talents-open', 'achievements-open', 'stage-01']) {
+        for (const expected of ['map-back', 'bestiary-open', 'talents-open', 'achievements-open', 'stage-01']) {
           await page.keyboard.press('Shift+Tab')
           assert.equal(await activeAtlasControl(), expected)
         }

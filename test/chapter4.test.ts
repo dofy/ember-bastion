@@ -101,7 +101,7 @@ test('only the ten regular foes, four bosses and twenty forms count once, never 
   for (const id of ['golem', 'beetle', 'boss_valkorn', 'archer_4b']) {
     const missing = all.filter((k) => k !== id)
     equal(bookProgress(missing), 33)
-    equal(bookProgress(missing, all), 33)
+    equal(bookProgress([...missing, ...missing, 'unknown', 'shard']), 33)
   }
   for (const kind of ['beetle', 'golem', 'shard', 'boss_valkorn'] as const) {
     equal(foes[kind].flying, false)

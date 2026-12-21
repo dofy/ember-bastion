@@ -16,7 +16,16 @@ export function chapterThreeSave() {
   }
   s.sets.heroesClearedWith = ['hero_kaelen']
   s.sets.bossesDefeated = ['boss_grulk', 'boss_skarg', 'boss_velsara']
+  s.sets.bestiarySeen = ['boss_grulk', 'boss_skarg', 'boss_velsara']
   s.easterEggsFound = [...mainEggIds].filter((id) => id.startsWith('egg.s0'))
   reconcile(s)
   return s
 }
+
+// The chapter four opening wave includes imp; the nine plans cover both branches of every line.
+export const chapterFourBook = [
+  'imp', 'brute', 'knight', 'wolf', 'shaman', 'ogre', 'gargoyle', 'wraith', 'beetle', 'golem',
+  'boss_grulk', 'boss_skarg', 'boss_velsara', 'boss_valkorn',
+  ...['archer', 'barracks', 'mage', 'artillery'].flatMap((name) =>
+    ['1', '2', '3', '4a', '4b'].map((tier) => name + '_' + tier)),
+].sort()

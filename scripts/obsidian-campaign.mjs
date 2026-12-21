@@ -12,7 +12,7 @@ import { talentIds } from '../src/campaign/talents.ts'
 import { saveKey } from '../src/save/campaign.ts'
 import { viewport } from '../src/world.ts'
 import { purchases } from '../test/obsidian-plans.ts'
-import { chapterThreeSave } from '../test/obsidian-save.ts'
+import { chapterFourBook, chapterThreeSave } from '../test/obsidian-save.ts'
 import { launchWave } from './wave-helpers.mjs'
 
 const folder = process.argv[2] ?? 'output/obsidian-campaign'
@@ -345,14 +345,16 @@ async function campaign([width, height, dpr, insets]) {
     assert.equal(final.easterEggsFound.length, 26)
     assert.equal(final.progress['ach.egg.all'], 26)
     assert.equal(final.progress['ach.prog.upgrades_25'], 36)
-    assert.deepEqual(final.sets.bestiarySeen, [])
+    assert.deepEqual(final.sets.bestiarySeen.toSorted(), chapterFourBook)
+    assert.equal(final.progress['ach.collection.bestiary'], 34)
+    assert(final.unlocked['ach.collection.bestiary'])
     assert.deepEqual(final.secretStages.cleared, [])
     assert.deepEqual(final.sets.heroesClearedWith, ['hero_kaelen'])
     assert.equal(final.sets.bossesDefeated.length, 4)
     for (const id of ['combat.all_bosses', 'egg.great_eagles', 'challenge.all_36_stars', 'challenge.heroic_all',
       'challenge.iron_all', 'prog.campaign_clear', 'prog.upgrades_25', ...(full ? ['challenge.veteran_all'] : [])])
       assert(final.unlocked[`ach.${id}`], id)
-    for (const id of ['egg.all', 'egg.secret_stages', 'prog.all_heroes', 'collection.bestiary'])
+    for (const id of ['egg.all', 'egg.secret_stages', 'prog.all_heroes'])
       assert(!final.unlocked[`ach.${id}`])
     for (const mode of ['heroic', 'iron']) assert.equal(new Set(final.challengeBadges[mode]).size, 12)
     await page.reload()

@@ -2778,9 +2778,11 @@ async function verifyAtlasMultiChapterAlignment() {
             const tally = box(document.getElementById('tally'))
             const talentsEl = document.getElementById('talents-open')
             const achEl = document.getElementById('achievements-open')
+            const bookEl = document.getElementById('bestiary-open')
             const backEl = document.getElementById('map-back')
             const talents = box(talentsEl)
             const achievements = box(achEl)
+            const book = box(bookEl)
             const back = box(backEl)
             const hints = box(document.getElementById('input-hints'))
             const overlap = (a, b) => a && b && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
@@ -2810,6 +2812,7 @@ async function verifyAtlasMultiChapterAlignment() {
             const footerItems = [
               ['#talents-open', talents],
               ['#achievements-open', achievements],
+              ['#bestiary-open', book],
               ['#map-back', back],
             ]
             for (const [name, b] of footerItems) {
@@ -2834,9 +2837,7 @@ async function verifyAtlasMultiChapterAlignment() {
               ['#chapter-prev', prev],
               ['#chapter-next', next],
               ['#tally', tally],
-              ['#talents-open', talents],
-              ['#achievements-open', achievements],
-              ['#map-back', back],
+              ...footerItems,
             ]) {
               if (!b) continue
               if (b.left < safe.left - 0.5 || b.top < safe.top - 0.5 || b.right > safe.right + 0.5 || b.bottom > safe.bottom + 0.5)
@@ -2861,6 +2862,7 @@ async function verifyAtlasMultiChapterAlignment() {
               for (const [name, el, b] of [
                 ['#talents-open', talentsEl, talents],
                 ['#achievements-open', achEl, achievements],
+                ['#bestiary-open', bookEl, book],
                 ['#map-back', backEl, back],
               ]) {
                 if (!b || !el) continue
@@ -2875,8 +2877,8 @@ async function verifyAtlasMultiChapterAlignment() {
             return {
               issues,
               topH: title?.height ?? 0,
-              footerH: [talents?.height ?? 0, achievements?.height ?? 0, back?.height ?? 0],
-              footerTop: [talents?.top ?? 0, achievements?.top ?? 0, back?.top ?? 0],
+              footerH: footerItems.map(([, b]) => b?.height ?? 0),
+              footerTop: footerItems.map(([, b]) => b?.top ?? 0),
             }
           },
           { width: cfg.width, height: cfg.height, insets: cfg.insets, tag },

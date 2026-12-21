@@ -5,7 +5,7 @@ import type { Battle } from '../battle/game.ts'
 import { heroId } from '../battle/hero.ts'
 import { starsFor } from '../campaign/rules.ts'
 import { balance, prices, talentIds, type Talent } from '../campaign/talents.ts'
-import { fresh, decode, type Save } from './schema.ts'
+import { fresh, decode, decodeRecord, type Save } from './schema.ts'
 
 export const saveKey = 'ember-bastion:campaign:v2'
 const previousKey = 'ember-bastion:campaign:v1'
@@ -40,6 +40,7 @@ export class CampaignStore {
       const current = storage.getItem(saveKey)
       this.loaded = current
       const raw = current ?? storage.getItem(previousKey) ?? storage.getItem(saveKey + ':backup')
+      let migrateBook = false
       if (raw !== null) {
         try {
           const value: unknown = JSON.parse(raw)
@@ -53,8 +54,10 @@ export class CampaignStore {
             this.status = 'session'
             return
           }
-          this.data = decode(value)
-          this.previous = JSON.stringify(this.data)
+          const { save, bookChanged } = decodeRecord(value)
+          this.data = save
+          migrateBook = bookChanged
+          this.previous = bookChanged ? raw : JSON.stringify(save)
           if (!current && storage.getItem(previousKey) === null) this.status = 'recovered'
         } catch {
           const backup = storage.getItem(saveKey + ':backup')
@@ -69,13 +72,17 @@ export class CampaignStore {
       }
       this.target = storage
       // Restore only achievements proven by old records. No burst of old toasts on launch.
-      if (reconcile(this.data).length && this.status === 'local') this.persist()
+      if ((reconcile(this.data).length || migrateBook) && this.status === 'local') {
+        this.refresh()
+        if (this.loaded === current) this.persist()
+      }
     } catch {
       this.status = 'session'
     }
   }
   observe(game: Battle, event: BattleEvent) {
     if (
+      event.type === 'enemy.enter' ||
       event.type === 'enemy.death' ||
       event.type === 'tower.upgrade' ||
       event.type === 'tower.build' ||

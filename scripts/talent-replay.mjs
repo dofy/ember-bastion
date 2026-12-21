@@ -68,7 +68,7 @@ function play(order, talents, { kind, offset } = {}, delay = 0) {
       wait = 0
     }
     if (e.type === 'enemy.leak') leak = [frame, tick, e.enemyId]
-    if (!audit) return
+    if (!audit || e.type === 'enemy.enter') return
     count++
     if (e.type === 'tower.fire') firstFire ??= frame
     if (e.type === 'enemy.hit') firstHit ??= frame

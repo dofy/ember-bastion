@@ -316,8 +316,10 @@ export function playAnvilStrike(
   })
 }
 
-export function eventToSfx(event: BattleEvent): { id: SfxId; detail?: SfxDetail } {
+export function eventToSfx(event: BattleEvent): { id: SfxId; detail?: SfxDetail } | null {
   switch (event.type) {
+    case 'enemy.enter':
+      return null
     case 'tower.build':
       return { id: 'tower.build', detail: { towerKind: event.towerKind } }
     case 'tower.upgrade':

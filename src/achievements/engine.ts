@@ -1,19 +1,13 @@
 import type { BattleEvent, TowerKind } from '../battle/events.ts'
 import type { Battle } from '../battle/game.ts'
-import type { FoeKind } from '../battle/roster.ts'
+import { bookProgress, bosses, formId, specializations } from '../bestiary/roster.ts'
 import { starsFor, storyIds } from '../campaign/rules.ts'
 import { mainEggIds, secretUnlocks, type Save } from '../save/schema.ts'
 import { entries, type AchievementId, type Entry } from './catalog.ts'
 
-const names = { bow: 'archer', camp: 'barracks', magic: 'mage', mortar: 'artillery' }
-const towers = Object.values(names).flatMap((kind) =>
-  ['1', '2', '3', '4a', '4b'].map((tier) => kind + '_' + tier))
-const specializations = towers.filter((id) => /_4[ab]$/.test(id))
-const bosses = ['boss_grulk', 'boss_skarg', 'boss_velsara', 'boss_valkorn']
+export { bookProgress }
+
 const heroes = ['hero_kaelen', 'hero_elara', 'hero_borrik']
-const regular = [
-  'imp', 'brute', 'knight', 'wolf', 'shaman', 'ogre', 'gargoyle', 'wraith', 'beetle', 'golem',
-] satisfies FoeKind[]
 const individual: Partial<Record<AchievementId, string>> = {
   'ach.egg.morning_meal': 'egg.s01.windmill_meal',
   'ach.egg.waterfall_whisper': 'egg.s01.waterfall_vault',
@@ -31,12 +25,6 @@ function count(list: readonly string[], allowed: readonly string[]) {
 
 export function include<T>(list: T[], item: T) {
   if (!list.includes(item)) list.push(item)
-}
-
-// Only the bestiary can report seen entries. Its roster expands with the campaign.
-export function bookProgress(seen: string[], roster?: readonly string[]) {
-  const species = roster?.filter((id) => id !== 'shard' && !bosses.includes(id) && !towers.includes(id)) ?? regular
-  return Math.min(10, count(seen, species)) + count(seen, bosses) + count(seen, towers)
 }
 
 export function investment(save: Save, spent: number) {
@@ -125,17 +113,27 @@ export class AchievementRun {
   observe(game: Battle, event: BattleEvent, save: Save): AchievementId[] | undefined {
     if (this.ended) return
     const awards: AchievementId[] = []
+    const { bestiarySeen, lv4BranchesBuilt } = save.sets
     switch (event.type) {
-      case 'tower.build':
-        this.used.add(event.towerKind)
-        this.peak = Math.max(this.peak, game.built.size)
-        if (new Set([...game.built.values()].map((t) => t.kind)).size < 4) return
-        awards.push('ach.combat.four_towers')
+      case 'enemy.enter':
+        if (bestiarySeen.includes(event.foeKind)) return
+        bestiarySeen.push(event.foeKind)
         break
+      case 'tower.build':
       case 'tower.upgrade': {
         const tower = game.built.get(event.siteId ?? '')
-        if (!tower?.form.branch) return
-        include(save.sets.lv4BranchesBuilt, names[tower.kind] + '_4' + tower.form.branch)
+        if (!tower) return
+        const id = formId(tower.form)
+        const newBranch = event.type === 'tower.upgrade' && tower.form.branch && !lv4BranchesBuilt.includes(id)
+        if (newBranch) lv4BranchesBuilt.push(id)
+        if (event.type === 'tower.build') {
+          this.used.add(tower.kind)
+          this.peak = Math.max(this.peak, game.built.size)
+          if (new Set([...game.built.values()].map((t) => t.kind)).size === 4)
+            awards.push('ach.combat.four_towers')
+        }
+        if (!newBranch && !awards.length && bestiarySeen.includes(id)) return
+        include(bestiarySeen, id)
         break
       }
       case 'spell.cast':

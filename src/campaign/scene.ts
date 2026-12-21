@@ -1,5 +1,5 @@
 export type Screen = 'splash' | 'intro' | 'title' | 'map' | 'battle'
-export type Layer = 'map' | 'fullscreen' | 'pause' | 'result' | 'briefing' | 'achievements' | 'skills'
+export type Layer = 'map' | 'fullscreen' | 'pause' | 'result' | 'briefing' | 'achievements' | 'bestiary' | 'skills'
 export class Scenes {
   private base: Screen = 'battle'
   private layers: Layer[] = []

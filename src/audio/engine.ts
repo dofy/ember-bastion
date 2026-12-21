@@ -462,7 +462,7 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
 
   function playSfx(event: BattleEvent): boolean {
     const mapped = eventToSfx(event)
-    return play(mapped.id, mapped.detail)
+    return mapped !== null && play(mapped.id, mapped.detail)
   }
 
   function setMusicScene(scene: MusicSceneId): void {

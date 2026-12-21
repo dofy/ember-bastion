@@ -140,6 +140,9 @@ export function valkornBody(b: Brush, e: Enemy, t: number, flip: boolean, reduce
     b.path('M-3 -73L1 -81L5 -73L1 -67Z', '#ffe88d', magma, 1.6)
     if (e.hit > 0) b.glow(0, -48, 44, '#fffbeccc')
   })
+}
+
+export function valkornPlate(b: Brush, e: Enemy) {
   const c = b.c
   const transform = c.getTransform()
   if (transform.f < 140 * transform.d) c.translate(0, 154)

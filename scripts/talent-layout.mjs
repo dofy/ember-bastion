@@ -167,7 +167,7 @@ export function mapAudit() {
     }
     if (hintsGap < 6) issues.push('talents-open focus hints gap ' + hintsGap + ' < 6')
   }
-  const footerIds = ['talents-open', 'achievements-open', 'map-back']
+  const footerIds = ['talents-open', 'achievements-open', 'bestiary-open', 'map-back']
   const turnIds = ['chapter-prev', 'chapter-next']
   const bottomRow = []
   const turnBoxes = []
@@ -299,7 +299,7 @@ export function mapAudit() {
       issues.push(`chapter-title off-center: ${titleMid.toFixed(1)} vs ${headerMid.toFixed(1)}`)
     }
   }
-  // Bottom-bar group: all visible .atlas-footer-btn (#talents-open, #achievements-open, #map-back) share height/top/bottom/centerY (<= 1px)
+  // All visible footer buttons share height/top/bottom/centerY (<= 1px).
   checkRowAlign('atlas-footer', [...document.querySelectorAll('#atlas .atlas-footer-btn')])
   // Narrow portrait (<=540px): #tally sits centered right below #chapter-title
   const tallyEl = document.getElementById('tally')
@@ -440,8 +440,10 @@ export async function shortLandscape(browser, url, folder, six, saveKey, width, 
   const cdp = await context.newCDPSession(page)
   await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets })
   await page.addInitScript(({ six, saveKey }) => {
+    if (sessionStorage.getItem('seeded')) return
     localStorage.setItem('ember-bastion:intro-seen:v1', '1')
     localStorage.setItem(saveKey, JSON.stringify(six))
+    sessionStorage.setItem('seeded', '1')
   }, { six, saveKey })
   await page.goto(url)
   const tap = (selector) => page.locator(selector).tap()
@@ -571,6 +573,8 @@ export async function shortLandscape(browser, url, folder, six, saveKey, width, 
   await page.reload()
   await tap('#title-start')
   await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Shift+Tab')
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'bestiary-open')
   await page.keyboard.press('Shift+Tab')
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'talents-open')
   await page.keyboard.press('Alt+f')
