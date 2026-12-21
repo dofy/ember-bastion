@@ -73,7 +73,7 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
   root?.addEventListener(
     'pointerdown',
     (e) => {
-      if ((e.target as Element | null)?.closest?.('#talents-open')) {
+      if ((e.target as Element | null)?.closest?.('#talents-open, #achievements-open')) {
         if (releaseTimer) {
           clearTimeout(releaseTimer)
           releaseTimer = 0
@@ -117,10 +117,10 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     const input = root?.getAttribute('data-input')
     const active = (input === 'keys' || input === 'gamepad') && !!hints && !hints.hidden
     const hintsRect = active ? hints.getBoundingClientRect() : null
-    const prev = talentsOpen.style.getPropertyValue('--talents-open-clear')
+    const prev = panel.style.getPropertyValue('--talents-open-clear')
     if (!hintsRect || hintsRect.height <= 0 || hintsRect.width <= 0) {
       if (!holdClearance && prev) {
-        talentsOpen.style.removeProperty('--talents-open-clear')
+        panel.style.removeProperty('--talents-open-clear')
         reclamp(false)
       }
       return
@@ -131,8 +131,8 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     const needed = Math.ceil(frame.bottom - safeBottom - hintsRect.top + 13)
     const next = needed > 0 ? needed + 'px' : ''
     if (next === prev) return
-    if (next) talentsOpen.style.setProperty('--talents-open-clear', next)
-    else talentsOpen.style.removeProperty('--talents-open-clear')
+    if (next) panel.style.setProperty('--talents-open-clear', next)
+    else panel.style.removeProperty('--talents-open-clear')
     reclamp(false)
   }
   function readInsets() {
@@ -197,14 +197,17 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
       const box = visibleBox(el)
       if (box) avoidBoxes.push(box)
     }
-    const openBox = visibleBox(talentsOpen)
-    if (openBox) {
-      avoidBoxes.push({
-        left: openBox.left - 4,
-        top: openBox.top - 4,
-        right: openBox.right + 4,
-        bottom: openBox.bottom + 4,
-      })
+    for (const el of [talentsOpen, document.getElementById('achievements-open')]) {
+      if (!el) continue
+      const box = visibleBox(el)
+      if (box) {
+        avoidBoxes.push({
+          left: box.left - 4,
+          top: box.top - 4,
+          right: box.right + 4,
+          bottom: box.bottom + 4,
+        })
+      }
     }
     return { safeRect, markers: flags.map(flagBounds), avoidBoxes }
   }
@@ -369,9 +372,9 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
   }
   return {
     show,
-    resume() {
+    resume(focusTarget: HTMLElement = talentsOpen) {
       show(chapters[page]!.stages[0]!)
-      byId('talents-open').focus({ preventScroll: true })
+      focusTarget.focus({ preventScroll: true })
     },
     hide() {
       if (releaseTimer) {

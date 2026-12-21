@@ -127,7 +127,7 @@ export function updatePowers(game: Battle, dt: number, blocked: Set<Enemy>) {
       if (m.target && m.target.hp > 0) m.pos = m.target.pos
       if ((m.remaining -= dt) > 0) return true
       const damage = powerBase.rain + bonus(game.talents, 'rain', powerBase.rain)
-      for (const e of game.enemies) if (distance(e.pos, m.pos) <= 62) game.hurt(e, 'spell', damage)
+      for (const e of game.enemies) if (distance(e.pos, m.pos) <= 62) game.hurt(e, 'spell', damage, 0, 'rain')
       game.effect(m.pos, 'burst')
       return false
     })

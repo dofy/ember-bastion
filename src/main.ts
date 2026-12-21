@@ -54,6 +54,8 @@ import { Scenes } from './campaign/scene.ts'
 import { mountAtlas } from './campaign/atlas.ts'
 import { mountTalents } from './campaign/dial.ts'
 import { mountBriefing } from './campaign/briefing.ts'
+import { mountHall } from './achievements/hall.ts'
+import { mountToasts } from './achievements/toast.ts'
 
 const canvas = document.querySelector('canvas')!
 const ctx = canvas.getContext('2d', { alpha: false })!
@@ -331,11 +333,10 @@ function createBattle(orders: Orders): Battle {
     (event) => {
       if (game !== instance) return
       audio.playSfx(event)
-      if (event.type === 'enemy.death' && event.bossId) store.defeat(event.bossId)
+      store.observe(instance, event)
       if (event.type === 'wave.start') {
         audio.setMusicScene(event.isBoss ? 'boss' : 'battle')
       } else if (event.type === 'battle.win') {
-        store.finish(instance)
         audio.setMusicScene('victory')
       } else if (event.type === 'battle.lose') {
         audio.setMusicScene('defeat')
@@ -410,6 +411,37 @@ const titleScreen = mountTitleScreen({
     sceneGate.setScene('intro')
   },
 })
+
+const toasts = mountToasts(main, reduced)
+const hall = mountHall(store, titleScreen.root, openHall, closeHall)
+store.onUnlock = (entry) => {
+  hall.updateCount()
+  toasts.enqueue(entry)
+}
+function openHall() {
+  if (pwa.isTipOpen() || audioControl.isOpen()) return
+  if (scenes.top === 'map') atlas.hide()
+  else if (scenes.top || scenes.baseScreen !== 'title') return
+  scenes.open('achievements')
+  if (!dialog.open) dialog.showModal()
+  hall.show()
+  audio.playSfx({ type: 'ui.click' })
+  syncClock()
+  input.sync()
+}
+function closeHall() {
+  if (scenes.top !== 'achievements') return
+  hall.panel.hidden = true
+  scenes.back()
+  if (scenes.screen === 'map') {
+    atlas.resume(hall.opener)
+  } else {
+    dialog.close()
+    hall.shortcut.focus({ preventScroll: true })
+  }
+  audio.playSfx({ type: 'ui.cancel' })
+  input.sync()
+}
 
 const sceneGate = createSceneGate({
   scenes,
@@ -510,6 +542,7 @@ function getOpenModal(): HTMLElement | null {
     audioControl.isOpen() ? audioControl.panel : null,
     scenes.top === 'skills' ? dial.panel : null,
     scenes.top === 'briefing' && !briefingPanel.hidden ? briefingPanel : null,
+    scenes.top === 'achievements' ? hall.panel : null,
     scenes.top === 'map' ? byId('atlas') : null,
     dialog.open ? dialog : null,
   ])
@@ -633,6 +666,28 @@ function render(alpha = 0) {
   else if (!whisper.hidden && !reduced.matches && age > 2.3) whisper.style.opacity = String((2.6 - age) / 0.3)
   combat(ctx, view, game, t, menu.active, hover, menu.preview, reduced.matches, menu.aim, menu.cursor)
   hud()
+  if (toasts.pending)
+    toasts.render(
+      !scenes.fighting ||
+        !whisper.hidden ||
+        !ring.hidden ||
+        !!menu.aim ||
+        audioControl.isOpen() ||
+        incoming.getAttribute('aria-expanded') === 'true',
+      [view.width, view.height, game.wave, game.canLaunch, input.getMode()].join('/'),
+      () => {
+        const radius = Math.max(24, 39 * view.scale)
+        const pads = game.field.sites.map((site) => {
+          const { x, y } = view.screen(site)
+          const head = game.built.has(site.id) ? Math.max(radius, 65 * view.scale) : radius
+          return { left: x - radius, right: x + radius, top: y - head, bottom: y + radius }
+        })
+        return [
+          ...pads,
+          ...spots.map(({ screen: { x, y } }) => ({ left: x - 23, right: x + 23, top: y - 23, bottom: y + 23 })),
+        ]
+      },
+    )
 }
 
 function paintField() {
@@ -677,6 +732,10 @@ function resize() {
 
 function frame(now: number) {
   if (!scenes.fighting) return
+  const box = canvas.getBoundingClientRect()
+  if (box.width >= 1 && box.height >= 1 && (!view || box.width !== view.width || box.height !== view.height)) {
+    resizeActiveScene()
+  }
   const alpha = clock.advance(now, (dt) => {
     // Reuse the three-note chime when the pins fall, without emitting a sale.
     const impact = discoveries.active === 'ball' && discoveries.age < 0.6
@@ -693,6 +752,7 @@ function frame(now: number) {
 }
 
 function syncClock() {
+  if (!scenes.fighting) toasts.hide()
   cancelAnimationFrame(frameId)
   clock.reset()
   if (!document.hidden && !dialog.open && !pwa.isTipOpen() && scenes.fighting)
@@ -722,6 +782,7 @@ function showDialog() {
   scenes.open(game.ended ? 'result' : 'pause')
   briefing.hide()
   briefing.summary(game)
+  if (game.ended && toasts.pending) byId('battle-caption').textContent += '　成就 +' + toasts.pending
   byId('pause-speed').hidden = game.ended
   const message = game.phase === 'lost' ? '城门失守' : game.phase === 'won' ? '守卫成功' : '暂歇片刻'
   updateText(dialog.querySelector('h1')!, message)
@@ -760,6 +821,11 @@ function resume() {
 
 dialog.addEventListener('cancel', (event) => {
   event.preventDefault()
+  if (scenes.top === 'achievements') return closeHall()
+  if (scenes.top === 'skills') {
+    dial.back()
+    return
+  }
   if (scenes.top === 'map') {
     closeMap()
     return
@@ -1347,6 +1413,11 @@ const sceneRouter = createSceneActionRouter({
         audio.playSfx({ type: 'ui.cancel' })
         audioControl.close()
       }),
+    'layer:achievements': (action) => {
+      if (action.type === 'focus.move') hall.move(action.dx, action.dy)
+      else handleModalLayer(hall.panel, action, closeHall)
+      return true
+    },
     'layer:briefing': (action) => handleModalLayer(briefingPanel, action, closeBriefing),
     'layer:skills': (action) => handleModalLayer(dial.panel, action, dial.back),
     'layer:pause': (action) => {

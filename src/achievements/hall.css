@@ -1,0 +1,407 @@
+/* Center the whole strip. Auto width only gets the half to the right of left: 50%. */
+#input-hints[data-context='title'] {
+  width: max-content;
+  gap: 2px 4px;
+  padding: 3px 6px;
+}
+/* Keep title actions stationary across touch, mouse, keys, and gamepad transitions. */
+#title-screen .title-content:has(#title-achievements) {
+  padding-bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 68px);
+}
+@media (max-width: 1079px) and (min-height: 481px) {
+  #title-screen .title-content:has(#title-achievements) {
+    padding-bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 84px);
+  }
+  main:is([data-input='keys'], [data-input='gamepad']):has(#input-hints[data-audio-locked='true'])
+    #title-screen .title-content:has(#title-achievements) {
+    padding-bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 104px);
+  }
+}
+@media (max-width: 360px) and (min-height: 481px) {
+  #title-screen .title-content:has(#title-achievements) {
+    padding-bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 104px);
+  }
+}
+@media (orientation: landscape) and (max-height: 480px) {
+  #input-hints[data-context='title'] .hint-item {
+    flex-shrink: 1;
+    min-width: 0;
+    max-width: 100%;
+  }
+  #input-hints[data-context='title'] .hint-audio-unlock {
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
+  }
+  #title-screen .title-content:has(#title-achievements) {
+    padding-bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 37px);
+  }
+}
+@media (orientation: landscape) {
+  :root[data-vv-compact-h='true'] #title-screen .title-content:has(#title-achievements) {
+    padding-bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 37px);
+  }
+}
+@media (orientation: portrait) {
+  :root[data-vv-compact-h='true'] #title-screen .title-content:has(#title-achievements) {
+    padding-bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 80px);
+  }
+  :root[data-vv-compact-h='true']
+    main:is([data-input='keys'], [data-input='gamepad']):has(#input-hints[data-audio-locked='true'])
+    #title-screen .title-content:has(#title-achievements) {
+    padding-bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 102px);
+  }
+}
+.title-secondary-row .title-cta-secondary {
+  padding-inline: 2px;
+  letter-spacing: 0;
+  font-size: clamp(13px, 4vw, 15px);
+}
+#atlas-bar {
+  display: contents;
+}
+#atlas-left-actions {
+  position: absolute;
+  left: calc(var(--vv-left, 0px) + var(--safe-left) + 16px);
+  bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + max(var(--talents-open-base, 16px), var(--talents-open-clear, 0px)));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  pointer-events: none;
+}
+#battle-dialog #atlas-left-actions button {
+  position: relative;
+  inset: auto;
+  transform: none;
+  pointer-events: auto;
+}
+#battle-dialog #talents-open {
+  order: 1;
+}
+#battle-dialog #achievements-open {
+  order: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 44px;
+  min-height: 46px;
+  margin: 0;
+  padding: 4px 10px;
+  white-space: nowrap;
+  background: linear-gradient(#7c4123, #3f241b);
+  border-color: #ebb458;
+}
+#achievements-open .hall-label::before {
+  content: '成就殿堂';
+}
+#achievements-open svg {
+  width: 31px;
+}
+#battle-dialog:has(#achievements:not([hidden])) {
+  width: min(92vw, 920px);
+  height: min(86dvh, 620px);
+  padding: 0;
+  border: 3px solid #d8a44e;
+  box-shadow: inset 0 0 0 3px #29170e, 0 0 0 4px #211915, 0 14px 36px #170d0b88;
+  overflow: hidden;
+  touch-action: auto;
+}
+#battle-dialog:has(#achievements:not([hidden])) > :not(#achievements) {
+  display: none;
+}
+#achievements {
+  height: 100%;
+  display: grid;
+  grid-template-rows: 74px auto minmax(0, 1fr);
+  background:
+    repeating-linear-gradient(4deg, #1d130d16 0 2px, transparent 3px 9px),
+    radial-gradient(ellipse at top, #784828, #2e1e1a 80%);
+  border: 3px solid #381e15;
+  border-radius: 16px;
+  overflow: hidden;
+}
+.hall-head, #hall-tabs {
+  display: flex;
+  align-items: center;
+}
+.hall-head {
+  padding: 0 16px;
+  gap: 14px;
+  border-bottom: 1px solid #b07d4b;
+}
+#hall-title {
+  margin: 0;
+  font: 900 29px/1.1 'Songti SC', serif;
+  letter-spacing: 0.14em;
+  text-shadow: 0 3px #1c120d;
+}
+#hall-title::before {
+  content: '✦';
+  color: #f9c65b;
+  margin-right: 9px;
+}
+#hall-count {
+  border: 1px solid #b48a54;
+  border-radius: 20px;
+  padding: 3px 12px;
+  background: #301d17;
+  color: #ffe17b;
+}
+#battle-dialog #hall-close {
+  margin: 0 0 0 auto;
+  padding: 0;
+  background: linear-gradient(#ba5134, #7b301a);
+  font-size: 26px;
+  border-radius: 50%;
+}
+#hall-tabs {
+  gap: 10px;
+  padding: 8px;
+  overflow-x: auto;
+  touch-action: pan-x;
+  overscroll-behavior: contain;
+  scroll-padding-inline: 8px;
+  scrollbar-width: none;
+}
+#battle-dialog #hall-tabs button {
+  margin: 0;
+  flex: 1 0 auto;
+  padding: 5px 11px;
+  border-radius: 8px;
+  font-size: 15px;
+}
+#battle-dialog #hall-tabs [aria-pressed='true'] {
+  background: linear-gradient(#478774, #1c5147);
+  color: #fff8da;
+  border-color: #ffe482;
+}
+main:is([data-input='keys'], [data-input='gamepad']) #achievements button:focus {
+  outline: 3px solid #ffe787;
+  outline-offset: 2px;
+}
+#hall-list {
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  overflow-y: auto;
+  padding: 14px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-content: start;
+  gap: 10px;
+  background: radial-gradient(ellipse, #fff3cf, #edd5a7);
+  border-top: 3px solid #b08043;
+  box-shadow: inset 0 0 23px #7a452965;
+  scrollbar-color: #7e482d transparent;
+  scrollbar-width: thin;
+}
+main:is([data-input='keys'], [data-input='gamepad']) #hall-list {
+  padding-bottom: 50px;
+}
+#hall-list article {
+  text-shadow: none;
+  display: grid;
+  text-align: left;
+  grid-template-columns: 32px 1fr;
+  grid-template-rows: auto 1fr auto;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 10px 12px;
+  min-height: 116px;
+  color: #422519;
+  border: 2px solid #ac8558;
+  border-radius: 10px;
+  background: #b49c766b;
+  box-shadow: inset 0 1px #fff3ce, 0 2px 0 #92582533;
+  font-size: 13px;
+  line-height: 1.4;
+}
+#hall-list h3 {
+  margin: 0;
+  font: 900 17px/1.2 'Songti SC', serif;
+}
+#hall-list svg, #achievement-toast svg { width: 32px; height: 32px; }
+#hall-list .locked svg { filter: grayscale(0.94); }
+#hall-list .sealed {
+  background: #4a345c24;
+  color: #4d295f;
+  border-color: #94748d;
+}
+.sealed .hall-hint { font-style: italic; }
+#hall-list .earned {
+  background: #fff7e2;
+  border-color: #d69b2e;
+}
+#hall-list time {
+  color: #166450;
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+  font-size: 11px;
+}
+#hall-list .earned h3 { grid-area: 1/2; padding-right: 77px; }
+.hall-hint, .hall-meter { grid-column: 1/-1; }
+.hall-meter {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.hall-meter progress {
+  flex: 1;
+  width: 0;
+  height: 6px;
+  border: none;
+  border-radius: 5px;
+  background: #76533c55;
+  accent-color: #2e725c;
+}
+.hall-meter progress::-webkit-progress-bar { background: transparent; }
+.hall-meter progress::-webkit-progress-value { background: #2e725c; border-radius: 5px; }
+main:has(#achievements:not([hidden])) #input-hints[popover]:popover-open {
+  top: auto;
+  bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 8px);
+  max-width: calc(var(--vv-width, 100vw) - 32px - var(--vv-left, 0px) - var(--vv-right-gap, 0px) - var(--safe-left) - var(--safe-right));
+  width: max-content;
+  padding: 3px 5px;
+  font-size: 11px;
+  gap: 4px;
+}
+@media (max-width: 880px) {
+  #battle-dialog:has(#achievements:not([hidden])) { width: 92vw; height: 84dvh; }
+  #hall-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #achievements-open .hall-label { display: none; }
+}
+@media (max-width: 540px), (max-height: 420px) {
+  #battle-dialog:has(#achievements:not([hidden])) {
+    width: calc(var(--vv-width, 100vw) - var(--vv-left, 0px) - var(--vv-right-gap, 0px) - var(--safe-left) - var(--safe-right) - 16px);
+    height: calc(var(--vv-height, 100dvh) - var(--vv-top, 0px) - var(--vv-bottom-gap, 0px) - var(--safe-top) - var(--safe-bottom) - 16px);
+    max-width: none;
+    max-height: none;
+  }
+  #achievements { grid-template-rows: 48px auto minmax(0, 1fr); }
+  #hall-title { font-size: 20px; }
+  .hall-head { padding: 0 6px; gap: 6px; }
+  #hall-list { padding: 8px; gap: 7px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #hall-list article { padding: 7px; min-height: 100px; }
+  #battle-dialog #hall-tabs button { padding: 3px 7px; font-size: 14px; }
+}
+@media (max-height: 420px) {
+  #atlas-left-actions {
+    --talents-open-base: 10px;
+    left: calc(var(--vv-left, 0px) + var(--safe-left) + 10px);
+    gap: 8px;
+  }
+  #battle-dialog #achievements-open { padding: 2px 6px; }
+}
+@media (max-width: 540px) and (min-height: 421px) {
+  #hall-list { grid-template-columns: 1fr; }
+  #atlas-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    position: absolute;
+    left: calc(var(--vv-left, 0px) + var(--safe-left) + 10px);
+    right: calc(var(--vv-right-gap, 0px) + var(--safe-right) + 10px);
+    bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + max(50px, var(--talents-open-clear, 0px)));
+    pointer-events: none;
+  }
+  #battle-dialog #atlas #atlas-bar button {
+    position: relative;
+    inset: auto;
+    transform: none;
+    flex-shrink: 0;
+    pointer-events: auto;
+    white-space: nowrap;
+  }
+  #atlas-left-actions {
+    position: static;
+    gap: 8px;
+  }
+  #battle-dialog #chapter-turn[hidden] + #atlas-left-actions {
+    margin-right: auto;
+  }
+  #battle-dialog #achievements-open {
+    padding: 3px 8px;
+    font-size: 14px;
+    gap: 4px;
+  }
+  #achievements-open svg { width: 24px; }
+}
+@media (max-width: 360px) and (min-height: 421px) {
+  #atlas-bar {
+    left: calc(var(--vv-left, 0px) + var(--safe-left) + 6px);
+    right: calc(var(--vv-right-gap, 0px) + var(--safe-right) + 6px);
+    gap: 6px;
+  }
+  #atlas-left-actions { gap: 6px; }
+  #battle-dialog #chapter-turn {
+    font-size: 12px;
+    padding: 4px 6px;
+  }
+  #battle-dialog #talents-open {
+    font-size: 12px;
+    gap: 2px;
+    padding: 3px 6px;
+    min-width: 44px;
+  }
+  #talents-open svg { width: 20px; }
+  #battle-dialog #achievements-open {
+    font-size: 12px;
+    gap: 2px;
+    padding: 3px 6px;
+    min-width: 44px;
+  }
+  #achievements-open svg { width: 20px; }
+  #battle-dialog #atlas #map-back {
+    font-size: 13px;
+    padding: 4px 6px;
+    min-width: 48px;
+  }
+}
+#achievement-toast {
+  z-index: 4;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(348px, 100% - 24px);
+  height: 62px;
+  background: rgba(34, 24, 19, 0.94);
+  border-radius: 13px;
+  border: 2.5px solid #1e1714;
+  box-shadow: inset 0 0 0 1.5px #e5a93b, 0 4px 6px #1e171450;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  text-align: left;
+  font-size: 12px;
+  color: #ffcf70;
+  touch-action: none;
+}
+#achievement-toast svg { flex: none; }
+#achievement-toast.compact svg { display: none; }
+#achievement-toast.compact strong { font-size: 14px; }
+#achievement-toast strong { display: block; color: #fff7e2; font-size: 17px; }
+#achievement-toast[data-secret='true'] { box-shadow: inset 0 0 0 2px #b16ceb, 0 4px 6px #1e171450; }
+@media (max-width: 540px) {
+  #achievement-toast { width: min(336px, 100% - 24px); }
+}
+@media (max-height: 420px) {
+  #achievement-toast { height: 50px; width: min(300px, 100% - 24px); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #achievement-toast { animation: seal-in 260ms ease-out; }
+  #achievement-toast > * { animation: seal-drop 260ms cubic-bezier(.2,1.4,.45,1); }
+  #achievement-toast[data-secret='true'] {
+    animation: seal-in 260ms ease-out, glimmer 1s infinite alternate;
+  }
+  #achievement-toast.leaving { animation: seal-out 220ms ease-in forwards; }
+  #achievement-toast.leaving > * { animation: seal-drop 220ms ease-in reverse; }
+  #achievement-toast > * { pointer-events: none; }
+  @keyframes seal-drop { from { translate: 0 -8px; } }
+  @keyframes seal-in { from { opacity: 0; } }
+  @keyframes seal-out { to { opacity: 0; } }
+  @keyframes glimmer { to { box-shadow: inset 0 0 0 2px #ffe787, 0 4px 6px #1e171450; } }
+}

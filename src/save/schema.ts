@@ -99,7 +99,7 @@ function mainStages(raw: unknown, legacy: boolean) {
 }
 
 // Use stable IDs only. No discovery hints, rewards or story content live in the save.
-const mainEggIds = new Set([
+export const mainEggIds = new Set([
   'egg.s01.fluffy_sheep',
   'egg.s01.waterfall_vault',
   'egg.s01.windmill_meal',

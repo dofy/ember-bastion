@@ -67,6 +67,7 @@
       <button class="panel" id="cancel" hidden>✕ 取消</button>
       <output class="panel" aria-live="polite"></output>
       <div id="whisper" role="status" hidden></div>
+      <button id="achievement-toast" role="status" tabindex="-1" hidden></button>
       <dialog class="panel" id="battle-dialog">
         <div class="dialog-body">
           <div class="dialog-summary">
@@ -88,17 +89,31 @@
         <section id="atlas" aria-label="世界地图" hidden>
           <div id="chart"></div>
           <h2 id="chapter-title">翠谷古道</h2>
-          <button id="chapter-turn" hidden></button>
           <span id="tally"></span>
-          <button id="talents-open" aria-label="天赋星盘">
-            <svg viewBox="0 0 40 40" aria-hidden="true">
-              <circle cx="20" cy="20" r="17" fill="#195377" stroke="#ce9d52"/>
-              <path d="M20 1 24 14 38 14 27 23 31 37 20 29 9 37 13 23 2 14 16 14Z" fill="#ffdb69"/>
-              <path d="M20 9 23 19 32 17 22 22 20 29 18 21 10 17 18 19Z" fill="#fff8c4" stroke="none"/>
-            </svg>
-            <span>星盘</span>
-          </button>
-          <button id="map-back">返回</button>
+          <div id="atlas-bar">
+            <button id="chapter-turn" hidden></button>
+            <div id="atlas-left-actions">
+              <button id="achievements-open" aria-label="成就殿堂"></button>
+              <button id="talents-open" aria-label="天赋星盘">
+                <svg viewBox="0 0 40 40" aria-hidden="true">
+                  <circle cx="20" cy="20" r="17" fill="#195377" stroke="#ce9d52"/>
+                  <path d="M20 1 24 14 38 14 27 23 31 37 20 29 9 37 13 23 2 14 16 14Z" fill="#ffdb69"/>
+                  <path d="M20 9 23 19 32 17 22 22 20 29 18 21 10 17 18 19Z" fill="#fff8c4" stroke="none"/>
+                </svg>
+                <span>星盘</span>
+              </button>
+            </div>
+            <button id="map-back">返回</button>
+          </div>
+        </section>
+        <section id="achievements" aria-labelledby="hall-title" hidden>
+          <div class="hall-head">
+            <h2 id="hall-title">成就殿堂</h2>
+            <strong id="hall-count"></strong>
+            <button id="hall-close" aria-label="关闭成就殿堂">×</button>
+          </div>
+          <nav id="hall-tabs" aria-label="成就分类"></nav>
+          <div id="hall-list" role="list" aria-label="成就列表"></div>
         </section>
         <section id="talents" aria-labelledby="talent-title" hidden>
           <div id="constellation" role="group" aria-label="选择天赋"></div>
