@@ -7,6 +7,7 @@ import {
   difficulties,
 } from '../campaign/rules.ts'
 import { earnedStars, readTalents, spentStars, talentAchievement, type Talents } from '../campaign/talents.ts'
+import { restoreBook } from '../bestiary/roster.ts'
 
 export interface AchievementSaveV2 {
   version: 2
@@ -138,6 +139,10 @@ export function secretUnlocks(found: readonly string[]): SecretId[] {
 }
 
 export function decode(value: unknown): Save {
+  return decodeRecord(value).save
+}
+
+export function decodeRecord(value: unknown) {
   const r = object(value)
   const legacy = r.version === 1
   if (!legacy && r.version !== 2) throw new Error('Unsupported save format')
@@ -182,8 +187,12 @@ export function decode(value: unknown): Save {
   const peak = Math.max(s.progress[talentAchievement] ?? 0, spentStars(s.talents))
   if (peak) s.progress[talentAchievement] = Math.min(earnedStars(s.campaignStars), peak)
   const sets = object(r.sets)
-  for (const k of ['bossesDefeated', 'lv4BranchesBuilt', 'bestiarySeen', 'heroesClearedWith'] as const)
+  for (const k of ['bossesDefeated', 'lv4BranchesBuilt', 'heroesClearedWith'] as const)
     s.sets[k] = list(sets[k])
   s.sets.veteranStagesCleared = mainStages(sets.veteranStagesCleared, legacy)
-  return s
+  const seen = restoreBook(list(sets.bestiarySeen), s.sets.bossesDefeated, s.sets.lv4BranchesBuilt)
+  s.sets.bestiarySeen = seen
+  const bookChanged = JSON.stringify(sets.bestiarySeen ?? []) !== JSON.stringify(seen) ||
+    (s.progress['ach.collection.bestiary'] ?? 0) !== seen.length
+  return { save: s, bookChanged }
 }

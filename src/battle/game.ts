@@ -143,6 +143,7 @@ export class Battle {
   awaitingFirstEnemy = false
   approaching: Enemy[] = []
   enemies: Enemy[] = []
+  private readonly seenFoes = new Set<FoeKind>()
   private pending: Enemy[] = []
   shots: Shot[] = []
   effects: Effect[] = []
@@ -561,13 +562,21 @@ export class Battle {
     this.enemies = this.enemies.filter((e) => e.hp > 0)
   }
 
+  private enter(enemy: Enemy) {
+    this.enemies.push(enemy)
+    const foeKind = enemy.kind
+    if (foeKind === 'shard' || this.seenFoes.has(foeKind)) return
+    this.seenFoes.add(foeKind)
+    this.emit({ type: 'enemy.enter', foeKind })
+  }
+
   update(dt: number) {
     if (this.ended) return
     // Enter combat at the beginning of the tick after reaching the line.
     // Retain any fraction of a stride beyond it, then march exactly once.
     this.approaching = this.approaching.filter((enemy) => {
       if (enemy.progress < entryProgress) return true
-      this.enemies.push(enemy)
+      this.enter(enemy)
       if (enemy.kind === 'boss_valkorn') this.valkornEntered = true
       this.awaitingFirstEnemy = false
       return false
@@ -620,7 +629,7 @@ export class Battle {
     this.marchIn(dt)
     // Summons join after all area damage and movement, but before the victory check.
     if (this.pending.length) {
-      this.enemies.push(...this.pending)
+      for (const enemy of this.pending) this.enter(enemy)
       this.pending.length = 0
     }
     if (this.lives === 0) {

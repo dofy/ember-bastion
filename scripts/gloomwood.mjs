@@ -103,13 +103,22 @@ async function openContext(w, h, dpr, insets = {}, seedSave = null) {
     hasTouch: w < 1200,
     isMobile: w < 900,
     reducedMotion: 'reduce',
+    offline: Boolean(fileArg),
+    serviceWorkers: 'block',
   })
   await context.addInitScript(installRafClock)
   await context.addInitScript((s) => {
     try {
-      localStorage.setItem('ember-bastion:intro-seen:v1', '1')
-      if (s && !localStorage.getItem('ember-bastion:campaign:v2')) {
-        localStorage.setItem('ember-bastion:campaign:v2', JSON.stringify(s))
+      if (!sessionStorage.getItem('seeded')) {
+        localStorage.setItem('ember-bastion:intro-seen:v1', '1')
+        if (s) localStorage.setItem('ember-bastion:campaign:v2', JSON.stringify(s))
+        sessionStorage.setItem('seeded', '1')
+      }
+      window.writes = 0
+      const set = Storage.prototype.setItem
+      Storage.prototype.setItem = function (k, v) {
+        if (k.startsWith('ember-bastion:campaign:')) window.writes++
+        set.call(this, k, v)
       }
     } catch {}
   }, seedSave)
@@ -120,6 +129,7 @@ async function openContext(w, h, dpr, insets = {}, seedSave = null) {
     if (m.type() === 'error') errors.push(m.text())
   })
   await page.goto(baseUrl, { waitUntil: 'domcontentloaded' })
+  assert.equal(await page.evaluate(() => navigator.onLine), !fileArg)
   if (insets.top || insets.right || insets.bottom || insets.left) {
     await page.evaluate((ins) => {
       const s = document.documentElement.style
@@ -156,6 +166,7 @@ async function runFullCampaign(w, h, dpr) {
   const gold = async () => Number(await text('#gold'))
   const view = viewport(w, h, dpr)
 
+  assert.deepEqual((await readSave(page)).sets.bestiarySeen, ['boss_grulk', 'boss_skarg'])
   await tapEl(page, '#title-start', isTouch)
   await frames(2)
   assert(await visible('#atlas'), `${label} title CTA should open world map`)
@@ -327,6 +338,16 @@ async function runFullCampaign(w, h, dpr) {
   await upgradeOnce(1)
   assert.equal(await text('#talent-stars'), '可用 ★ 2　已投 25 / 27')
   const beforeReload = await readSave(page)
+  const expectedBook = [
+    'imp', 'brute', 'knight', 'wolf', 'shaman', 'ogre', 'gargoyle', 'wraith',
+    'boss_grulk', 'boss_skarg', 'boss_velsara',
+    ...['archer', 'barracks', 'mage', 'artillery'].flatMap((name) =>
+      ['1', '2', '3', '4b'].map((tier) => name + '_' + tier)),
+    'archer_4a', 'mage_4a',
+  ]
+  assert.deepEqual(beforeReload.sets.bestiarySeen.toSorted(), expectedBook.sort())
+  assert.equal(beforeReload.progress['ach.collection.bestiary'], 29)
+  assert(!beforeReload.unlocked['ach.collection.bestiary'])
   assert.equal(beforeReload.progress['ach.prog.upgrades_25'], 25)
   assert(beforeReload.unlocked['ach.prog.upgrades_25'])
 
@@ -334,6 +355,8 @@ async function runFullCampaign(w, h, dpr) {
   await page.reload({ waitUntil: 'domcontentloaded' })
   await frames(4)
   const afterReload = await readSave(page)
+  assert.deepEqual(afterReload, beforeReload)
+  assert.equal(await page.evaluate(() => window.writes), 0)
   assert.equal(
     Object.values(afterReload.campaignStars).reduce((a, b) => a + b, 0),
     27,

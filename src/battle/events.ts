@@ -10,6 +10,7 @@ export type BattleEvent =
   | { type: 'tower.sell'; towerKind: TowerKind; siteId?: string; refund?: number }
   | { type: 'tower.rally'; towerKind?: 'camp'; siteId?: string }
   | { type: 'tower.fire'; towerKind: TowerKind; siteId?: string }
+  | { type: 'enemy.enter'; foeKind: Exclude<FoeKind, 'shard'> }
   | { type: 'enemy.hit'; sourceKind: DamageSource; enemyId?: number }
   | {
       type: 'enemy.death'

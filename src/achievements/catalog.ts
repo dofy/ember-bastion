@@ -1,3 +1,5 @@
+import { bookIds } from '../bestiary/roster.ts'
+
 export const sections = {
   combat: '战斗',
   collection: '彩蛋与收集',
@@ -36,7 +38,7 @@ export const entries = [
     scope: 'cumulative', hint: '奥瑞利亚每片树叶、山岩与秘境都藏着故事', secret: true },
   { id: 'ach.egg.secret_stages', category: 'collection', name: '秘境行者', target: 2,
     scope: 'cumulative', hint: '传闻奥瑞利亚的地图边缘还藏着两处秘境', secret: true },
-  { id: 'ach.collection.bestiary', category: 'collection', name: '博物学者', target: 34,
+  { id: 'ach.collection.bestiary', category: 'collection', name: '博物学者', target: bookIds.length,
     scope: 'cumulative', hint: '图鉴收录 10 种敌军、4 位首领与 20 种塔形态', secret: false },
   { id: 'ach.egg.morning_meal', category: 'collection', name: '再来一顿早茶', target: 1,
     scope: 'once_ever', hint: '去《风车哨所》仔细看看那座磨坊', secret: true },

@@ -265,11 +265,12 @@ test('isolated future progress requires real sets, 24/25/36 simultaneous stars, 
   for (const id of ['prog.hero_max', 'prog.all_heroes', 'prog.campaign_clear', 'challenge.all_36_stars',
     'challenge.heroic_all', 'challenge.iron_all', 'challenge.veteran_all', 'challenge.greenvale_3star'])
     ok(save.unlocked['ach.' + id])
-  const roster = Array.from({ length: 10 }, (_, i) => 'enemy_' + i)
+  const roster = ['imp', 'brute', 'knight', 'wolf', 'shaman', 'ogre', 'gargoyle', 'wraith', 'beetle', 'golem']
   const forms = ['archer', 'barracks', 'mage', 'artillery'].flatMap((kind) =>
     ['1', '2', '3', '4a', '4b'].map((tier) => kind + '_' + tier))
   const seen = [...roster, ...forms, 'boss_grulk', 'boss_skarg', 'boss_velsara', 'boss_valkorn']
-  equal(bookProgress([...seen, ...seen, 'unknown'], roster), 34)
+  equal(bookProgress([...seen, ...seen, 'unknown']), 34)
+  equal(bookProgress(Array.from({ length: 34 }, (_, i) => 'enemy_' + i)), 0)
   equal(bookProgress(Array(34).fill('unknown')), 0)
 })
 

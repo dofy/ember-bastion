@@ -11,7 +11,7 @@ import { CampaignStore, saveKey } from '../src/save/campaign.ts'
 import { mainEggIds } from '../src/save/schema.ts'
 import { viewport } from '../src/world.ts'
 import { purchases } from './obsidian-plans.ts'
-import { chapterThreeSave } from './obsidian-save.ts'
+import { chapterFourBook, chapterThreeSave } from './obsidian-save.ts'
 
 const ids = ['stage-10', 'stage-11', 'stage-12'] as const
 const zero = { heroXp: 90, campaignStars: Object.fromEntries(storyIds.map((id) => [id, 3])) }
@@ -266,13 +266,14 @@ test('one v2 seed: 27 to 36 stars, independent challenges, veteran, retry and re
   deepEqual(after.challengeBadges, prior.challengeBadges)
   deepEqual(after.clears, prior.clears)
   deepEqual(after.talents, prior.talents)
-  deepEqual(after.sets.bestiarySeen, [])
+  deepEqual(after.sets.bestiarySeen.toSorted(), chapterFourBook)
+  equal(after.progress['ach.collection.bestiary'], 34)
   deepEqual(after.secretStages.cleared, [])
   for (const id of ['challenge.veteran_all', 'challenge.heroic_all', 'challenge.iron_all', 'challenge.all_36_stars',
-    'combat.all_bosses', 'prog.campaign_clear', 'prog.hero_max', 'prog.upgrades_25']) {
+    'combat.all_bosses', 'prog.campaign_clear', 'prog.hero_max', 'prog.upgrades_25', 'collection.bestiary']) {
     ok(prior.unlocked['ach.' + id])
     equal(after.unlocked['ach.' + id], prior.unlocked['ach.' + id])
   }
-  for (const id of ['collection.bestiary', 'prog.all_heroes', 'egg.secret_stages', 'egg.all'])
+  for (const id of ['prog.all_heroes', 'egg.secret_stages', 'egg.all'])
     equal(after.unlocked['ach.' + id], undefined)
 })
