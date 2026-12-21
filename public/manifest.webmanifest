@@ -3,13 +3,13 @@
   "short_name": "余烬堡垒",
   "description": "原创中土奇幻俯视塔防游戏，守护余烬堡垒，抵御灰烬氏族。",
   "lang": "zh-CN",
-  "display": "fullscreen",
+  "display": "standalone",
   "display_override": ["fullscreen", "standalone"],
   "orientation": "any",
   "scope": "/ember-bastion/",
   "start_url": "/ember-bastion/",
-  "background_color": "#1e1714",
-  "theme_color": "#1e1714",
+  "background_color": "#140e0e",
+  "theme_color": "#140e0e",
   "icons": [
     {
       "src": "/ember-bastion/icons/icon-192.png",

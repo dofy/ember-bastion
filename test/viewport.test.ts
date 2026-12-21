@@ -50,11 +50,19 @@ class FakeTarget {
   }
 }
 
-test('index.html declares iPhone full-bleed viewport-fit=cover and black-translucent PWA status bar', async () => {
+test('index.html declares iPhone full-bleed viewport-fit=cover, #140e0e first-frame bg, and black-translucent PWA status bar', async () => {
   const html = await readFile('index.html', 'utf8')
   ok(
     /<meta\s+name="viewport"\s+content="[^"]*viewport-fit=cover[^"]*"/i.test(html),
     'index.html must include viewport-fit=cover',
+  )
+  ok(
+    /<meta\s+name="theme-color"\s+content="#140e0e"/i.test(html),
+    'index.html theme-color must match root background #140e0e',
+  )
+  ok(
+    /<style>html,body\{margin:0;padding:0;background:#140e0e;\}<\/style>/i.test(html),
+    'index.html head must inline synchronous first-frame #140e0e background style',
   )
   ok(
     /<meta\s+name="apple-mobile-web-app-capable"\s+content="yes"/i.test(html),
@@ -81,8 +89,10 @@ test('CSS stage is full-bleed inset:0 with dual single-side probes, unified --sa
     readFile('src/campaign/briefing.css', 'utf8'),
   ])
 
-  // Root fallback color and full-viewport height
-  ok(styleCss.includes('min-height: 100dvh;'), 'html/body must declare min-height: 100dvh')
+  // Root fallback color and full-viewport lvh / standalone height
+  ok(styleCss.includes('min-height: -webkit-fill-available;'), 'html/body must declare -webkit-fill-available')
+  ok(styleCss.includes('min-height: 100lvh;'), 'html/body must declare min-height: 100lvh')
+  ok(styleCss.includes('var(--ios-standalone-h, 100lvh)'), 'standalone root/main must honor --ios-standalone-h')
   ok(styleCss.includes('background: #140e0e;'), 'root fallback must be #140e0e')
   equal(styleCss.includes('#172d31'), false, 'old teal fallback #172d31 must be removed')
 
@@ -90,24 +100,34 @@ test('CSS stage is full-bleed inset:0 with dual single-side probes, unified --sa
   ok(styleCss.includes('#safe-probe-tl'), 'missing #safe-probe-tl')
   ok(styleCss.includes('#safe-probe-br'), 'missing #safe-probe-br')
 
-  // --safe-* folded into --top/--right/--bottom/--left
+  // --safe-* and --vv-* folded into --top/--right/--bottom/--left; single env(safe-area-inset-*) contract across entire repo
+  const vvMap: Record<string, string> = {
+    top: 'var(--vv-top, 0px)',
+    right: 'var(--vv-right-gap, 0px)',
+    bottom: 'var(--vv-bottom-gap, 0px)',
+    left: 'var(--vv-left, 0px)',
+  }
   for (const side of ['top', 'right', 'bottom', 'left']) {
     ok(styleCss.includes(`--safe-${side}: env(safe-area-inset-${side}, 0px);`), `missing --safe-${side}`)
     ok(
-      styleCss.includes(`--${side}: calc(var(--safe-${side}) + var(--pad-${side}));`),
-      `missing --${side} composition`,
+      styleCss.includes(`--${side}: calc(${vvMap[side]} + var(--safe-${side}) + var(--pad-${side}));`),
+      `missing --${side} composition with ${vvMap[side]}`,
     )
   }
+  const allCss = [styleCss, introCss, inputCss, atlasCss, audioCss, pwaCss, briefingCss].join('\n')
   equal(
-    (styleCss.match(/env\(safe-area-inset-/g) ?? []).length,
+    (allCss.match(/env\(safe-area-inset-/g) ?? []).length,
     4,
-    'only the 4 :root --safe-* declarations may reference env(safe-area-inset-*)',
+    'only the 4 :root --safe-* declarations in src/style.css may reference env(safe-area-inset-*)',
   )
 
-  // <main> must be full-bleed inset: 0, never shrunk by safe-area-inset-*
-  const mainBlock = styleCss.match(/main\s*\{[^}]*\}/)?.[0] ?? ''
+  // <main> must be full-bleed inset: 0 and NEVER clipped by --vv-height / --vv-width
+  const mainBlock = styleCss.match(/^main\s*\{[^}]*\}/m)?.[0] ?? ''
   ok(mainBlock.includes('inset: 0;'), 'main must be full-bleed inset: 0')
+  ok(mainBlock.includes('min-height: 100lvh;'), 'main must stretch to 100lvh')
   equal(mainBlock.includes('safe-area-inset'), false, 'main must not be inset by safe-area-inset-*')
+  equal(mainBlock.includes('--vv-height'), false, 'main must NEVER be clipped by --vv-height')
+  equal(mainBlock.includes('--vv-width'), false, 'main must NEVER be clipped by --vv-width')
 
   // #summon moved inside #scout; fragile sibling selectors and floating bottom #summon removed
   const html = await readFile('index.html', 'utf8')
@@ -130,12 +150,16 @@ test('CSS stage is full-bleed inset:0 with dual single-side probes, unified --sa
     'right micro-pill must leave 4px clearance from #incoming countdown ring',
   )
 
-  // World map dialog must be full-bleed
+  // World map dialog must be full-bleed and NEVER clipped by --vv-height / --vv-width
   const atlasDialog = atlasCss.match(/#battle-dialog:has\(#atlas:not\(\[hidden\]\)\)\s*\{[^}]*\}/)?.[0] ?? ''
+  ok(atlasDialog.includes('inset: 0;'), 'atlas dialog must be full-bleed inset: 0')
+  ok(atlasDialog.includes('min-height: 100lvh;'), 'atlas dialog must stretch to 100lvh')
   ok(atlasDialog.includes('max-width: none;'), 'atlas dialog must allow full-bleed width')
   ok(atlasDialog.includes('max-height: none;'), 'atlas dialog must allow full-bleed height')
-  ok(atlasCss.includes('calc(var(--safe-top) + 12px)'), 'atlas header must respect --safe-top')
-  ok(atlasCss.includes('calc(var(--safe-bottom) + 16px)'), 'atlas back button must respect --safe-bottom')
+  equal(atlasDialog.includes('--vv-height'), false, 'atlas dialog must NEVER be clipped by --vv-height')
+  equal(atlasDialog.includes('--vv-width'), false, 'atlas dialog must NEVER be clipped by --vv-width')
+  ok(atlasCss.includes('calc(var(--vv-top, 0px) + var(--safe-top) + 12px)'), 'atlas header must respect --vv-top + --safe-top')
+  ok(atlasCss.includes('calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 16px)'), 'atlas back button must respect --vv-bottom-gap + --safe-bottom')
   ok(
     atlasCss.includes("#chart[data-pannable='true'][data-dragging='true']"),
     'atlas grabbing cursor must bind to active drag state (not :active pseudo-class)',
@@ -143,7 +167,7 @@ test('CSS stage is full-bleed inset:0 with dual single-side probes, unified --sa
   equal(atlasCss.includes("#chart[data-pannable='true']:active"), false, 'remove :active grabbing cursor')
 
   // Visual viewport anchoring for overlays
-  ok(inputCss.includes('--vv-bottom-gap'), '#input-hints popover must anchor to --vv-bottom-gap')
+  ok(inputCss.includes('--vv-bottom-gap'), '#input-hints must anchor to --vv-bottom-gap')
   ok(briefingCss.includes('--vv-height'), '#battle-dialog must constrain max-height to --vv-height')
   ok(audioCss.includes('--vv-height'), '#audio-panel must constrain max-height to --vv-height')
 
@@ -153,15 +177,29 @@ test('CSS stage is full-bleed inset:0 with dual single-side probes, unified --sa
     false,
     '#input-hints popover must not double-add safe-area-inset-bottom on top of --bottom',
   )
-  ok(introCss.includes('calc(var(--safe-top) +'), 'title/splash content must add --safe-top padding')
-  ok(introCss.includes('calc(var(--safe-bottom) +'), 'title/splash content must add --safe-bottom padding')
+  equal(
+    inputCss.includes('calc(var(--vv-bottom-gap, 0px) + var(--bottom'),
+    false,
+    '#input-hints popover must not double-add --vv-bottom-gap on top of --bottom',
+  )
+  ok(introCss.includes('var(--vv-top, 0px) + var(--safe-top)'), 'title/splash content must combine --vv-top + --safe-top padding')
+  ok(introCss.includes('var(--vv-bottom-gap, 0px) + var(--safe-bottom)'), 'title/splash content & footer must combine --vv-bottom-gap + --safe-bottom')
+  ok(introCss.includes('.title-footer'), 'intro.css must style .title-footer')
+  ok(
+    /@media \(orientation: landscape\)\s*\{\s*:root\[data-vv-compact-h='true'\]/.test(introCss),
+    'landscape vv-compact-h title/footer overrides must be scoped to @media (orientation: landscape) to stay symmetric with input.css',
+  )
+  ok(
+    /@media \(orientation: portrait\)\s*\{\s*:root\[data-vv-compact-h='true'\]/.test(introCss),
+    'portrait vv-compact-h must have dedicated stacked layout rules for title content and footer',
+  )
   const splashContent = introCss.match(/\.splash-content\s*\{[^}]*\}/)?.[0] ?? ''
   ok(splashContent.includes('var(--safe-top)'), '.splash-content must apply --safe-top padding')
   ok(splashContent.includes('var(--safe-bottom)'), '.splash-content must apply --safe-bottom padding')
   ok(splashContent.includes('var(--safe-left)'), '.splash-content must apply --safe-left padding')
   ok(splashContent.includes('var(--safe-right)'), '.splash-content must apply --safe-right padding')
   ok(audioCss.includes('var(--safe-left)'), 'audio panel must use unified --safe-left')
-  ok(pwaCss.includes('calc(var(--safe-top) + 16px)'), 'fullscreen-tip must pad by --safe-*')
+  ok(pwaCss.includes('var(--vv-top, 0px) + var(--safe-top) + 16px'), 'fullscreen-tip must pad by --vv-* + --safe-*')
 })
 
 test('visualViewport sync tracks Safari toolbar, sets compact flags, and resizes viewport without rebuilding Battle', () => {
@@ -297,6 +335,149 @@ test('visualViewport sync tracks Safari toolbar, sets compact flags, and resizes
   battle.update(0.5)
   ok(battle.time >= timeBeforeResize + 0.49)
   controller.destroy()
+})
+
+test('syncVisualViewport handles iOS standalone bottom-chin recovery, iPad Split View guard, and Safari floating bottom bar', () => {
+  const makeEnv = (opts: {
+    innerWidth: number
+    innerHeight: number
+    screenWidth: number
+    screenHeight: number
+    rootWidth?: number
+    rootHeight?: number
+    vvWidth?: number
+    vvHeight?: number
+    vvTop?: number
+    standalone: boolean
+    userAgent: string
+  }) => {
+    const props = new Map<string, string>()
+    const attrs = new Map<string, string>()
+    const doc: FullscreenDocumentLike = {
+      documentElement: {
+        style: {
+          setProperty: (k: string, v: string) => {
+            props.set(k, v)
+          },
+          removeProperty: (k: string) => {
+            props.delete(k)
+          },
+        },
+        setAttribute: (k: string, v: string) => {
+          attrs.set(k, v)
+        },
+        removeAttribute: (k: string) => {
+          attrs.delete(k)
+        },
+        getBoundingClientRect: () => ({
+          width: opts.rootWidth ?? opts.innerWidth,
+          height: opts.rootHeight ?? opts.innerHeight,
+        }),
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    }
+    const win: FullscreenWindowLike = {
+      innerWidth: opts.innerWidth,
+      innerHeight: opts.innerHeight,
+      screen: { width: opts.screenWidth, height: opts.screenHeight },
+      matchMedia: (q) => ({ matches: opts.standalone && q.includes('standalone') }),
+      visualViewport: {
+        width: opts.vvWidth ?? opts.innerWidth,
+        height: opts.vvHeight ?? opts.innerHeight,
+        offsetTop: opts.vvTop ?? 0,
+        offsetLeft: 0,
+        scale: 1,
+        addEventListener() {},
+        removeEventListener() {},
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    }
+    const nav = { userAgent: opts.userAgent, standalone: opts.standalone }
+    return { doc, win, nav, props, attrs }
+  }
+
+  const iosUa =
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1'
+
+  // 1. iOS standalone WebKit bottom-chin shrink (screen 393x852, WebKit reports 393x750):
+  // sets data-standalone="true", sets --ios-standalone-h: 852px, clears --vv-* gaps!
+  const iphoneStandalone = makeEnv({
+    innerWidth: 393,
+    innerHeight: 750,
+    screenWidth: 393,
+    screenHeight: 852,
+    rootWidth: 393,
+    rootHeight: 750,
+    vvWidth: 393,
+    vvHeight: 750,
+    standalone: true,
+    userAgent: iosUa,
+  })
+  syncVisualViewport(iphoneStandalone)
+  equal(iphoneStandalone.attrs.get('data-standalone'), 'true')
+  equal(iphoneStandalone.props.get('--ios-standalone-h'), '852px')
+  equal(iphoneStandalone.props.has('--vv-bottom-gap'), false)
+  equal(iphoneStandalone.props.has('--vv-top'), false)
+  equal(iphoneStandalone.attrs.has('data-vv-portrait-compact'), false)
+
+  // Calling syncVisualViewport again after CSS applied 852px to rootRect stays idempotent (no oscillation!)
+  iphoneStandalone.doc.documentElement!.getBoundingClientRect = () => ({ width: 393, height: 852 })
+  syncVisualViewport(iphoneStandalone)
+  equal(iphoneStandalone.props.get('--ios-standalone-h'), '852px')
+  equal(iphoneStandalone.props.has('--vv-bottom-gap'), false)
+
+  // 2. iOS standalone landscape (screen 393x852 rotated -> 852x393, WebKit reports 852x350)
+  const iphoneLandscapeStandalone = makeEnv({
+    innerWidth: 852,
+    innerHeight: 350,
+    screenWidth: 393,
+    screenHeight: 852,
+    vvWidth: 852,
+    vvHeight: 350,
+    standalone: true,
+    userAgent: iosUa,
+  })
+  syncVisualViewport(iphoneLandscapeStandalone)
+  equal(iphoneLandscapeStandalone.props.get('--ios-standalone-h'), '393px')
+  equal(iphoneLandscapeStandalone.props.has('--vv-bottom-gap'), false)
+
+  // 3. iPad Split View guard: width mismatch (500 vs 1024/768) MUST NOT set --ios-standalone-h
+  const ipadSplit = makeEnv({
+    innerWidth: 500,
+    innerHeight: 700,
+    screenWidth: 768,
+    screenHeight: 1024,
+    vvWidth: 500,
+    vvHeight: 700,
+    standalone: true,
+    userAgent:
+      'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1',
+  })
+  syncVisualViewport(ipadSplit)
+  equal(ipadSplit.attrs.get('data-standalone'), 'true')
+  equal(ipadSplit.props.has('--ios-standalone-h'), false)
+
+  // 4. Non-standalone Safari floating bottom bar: root 100lvh = 844, vv.height = 730 -> sets --vv-bottom-gap: 114px
+  const safariBar = makeEnv({
+    innerWidth: 390,
+    innerHeight: 730,
+    screenWidth: 390,
+    screenHeight: 844,
+    rootWidth: 390,
+    rootHeight: 844,
+    vvWidth: 390,
+    vvHeight: 730,
+    vvTop: 0,
+    standalone: false,
+    userAgent: iosUa,
+  })
+  syncVisualViewport(safariBar)
+  equal(safariBar.attrs.has('data-standalone'), false)
+  equal(safariBar.props.has('--ios-standalone-h'), false)
+  equal(safariBar.props.get('--vv-bottom-gap'), '114px')
+  equal(safariBar.props.get('--vv-height'), '730px')
 })
 
 test('inspectFullBleedImage rejects 5px root border, 24px single-side black bar, and flat monochrome canvas', () => {

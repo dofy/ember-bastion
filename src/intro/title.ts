@@ -2,6 +2,24 @@ import type { Save } from '../save/schema.ts'
 import { renderTitleBackdrop } from './artwork.ts'
 import { isShortLandscapeViewport, SHORT_LANDSCAPE_CASTLE_SHIFT_PX } from './splash.ts'
 
+export const TITLE_COPYRIGHT = '© 2026 Ember Bastion'
+
+export function formatTitleBuildFooter(version: string, buildSha?: string): string {
+  const cleanVersion = version.trim().replace(/^v/i, '') || '0.0.0'
+  const rawSha = (buildSha ?? '').trim()
+  const cleanSha = /^[0-9a-f]{7,40}$/i.test(rawSha) ? rawSha.slice(0, 7).toLowerCase() : ''
+  return cleanSha
+    ? `v${cleanVersion} · ${cleanSha} · ${TITLE_COPYRIGHT}`
+    : `v${cleanVersion} · ${TITLE_COPYRIGHT}`
+}
+
+export function resolveTitleBuildInfo(): { version: string; buildSha: string } {
+  const version =
+    typeof __APP_VERSION__ === 'string' && __APP_VERSION__.trim() ? __APP_VERSION__.trim() : '0.0.0'
+  const buildSha = typeof __BUILD_SHA__ === 'string' ? __BUILD_SHA__.trim() : ''
+  return { version, buildSha }
+}
+
 export type TitleProgressSummary = {
   hasProgress: boolean
   totalStars: number
@@ -36,6 +54,7 @@ export function summarizeSaveProgress(save: Save): TitleProgressSummary {
 export type TitleScreenOptions = {
   container: HTMLElement
   reducedMotion?: () => boolean
+  buildInfo?: { version: string; buildSha?: string }
   onStart: () => void
   onBriefing: () => void
   onReplayIntro: () => void
@@ -46,6 +65,7 @@ export type TitleScreenHandle = {
   startButton: HTMLButtonElement
   briefingButton: HTMLButtonElement
   replayButton: HTMLButtonElement
+  footerElement: HTMLElement
   show(save: Save): void
   refresh(save: Save): void
   hide(): void
@@ -152,8 +172,15 @@ export function mountTitleScreen(options: TitleScreenOptions): TitleScreenHandle
   secondaryRow.append(briefingButton, replayButton)
   actions.append(startButton, secondaryRow)
 
+  const buildInfo = options.buildInfo ?? resolveTitleBuildInfo()
+  const footerElement = document.createElement('footer')
+  footerElement.id = 'title-footer'
+  footerElement.className = 'title-footer'
+  footerElement.setAttribute('aria-label', '版本与版权信息')
+  footerElement.textContent = formatTitleBuildFooter(buildInfo.version, buildInfo.buildSha)
+
   inner.append(brand, actions)
-  root.append(inner)
+  root.append(inner, footerElement)
   options.container.append(root)
 
   const ctx = canvas.getContext('2d', { alpha: false })
@@ -261,6 +288,7 @@ export function mountTitleScreen(options: TitleScreenOptions): TitleScreenHandle
     startButton,
     briefingButton,
     replayButton,
+    footerElement,
     show(save) {
       refresh(save)
       visible = true

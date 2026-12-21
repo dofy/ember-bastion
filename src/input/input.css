@@ -155,7 +155,7 @@ main:is([data-input='keys'], [data-input='gamepad']) #level {
 /* Adaptive bottom input hints bar (#input-hints) */
 #input-hints {
   bottom: var(--bottom, 16px);
-  left: 50%;
+  left: calc(50% + (var(--vv-left, 0px) + var(--safe-left) - var(--vv-right-gap, 0px) - var(--safe-right)) / 2);
   transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
@@ -163,7 +163,7 @@ main:is([data-input='keys'], [data-input='gamepad']) #level {
   flex-wrap: nowrap;
   gap: 7px;
   padding: 6px 13px;
-  max-width: calc(100% - 490px - var(--safe-left) - var(--safe-right));
+  max-width: calc(var(--vv-width, 100%) - 490px - var(--safe-left) - var(--safe-right));
   color: #ffefcf;
   font-size: 13px;
   font-weight: 600;
@@ -182,7 +182,8 @@ main:is([data-input='keys'], [data-input='gamepad']) #level {
 #input-hints[data-context='intro'],
 #input-hints[data-context='title'],
 #input-hints[data-audio-locked='true'] {
-  max-width: calc(100% - 32px - var(--safe-left) - var(--safe-right));
+  width: max-content;
+  max-width: calc(var(--vv-width, 100%) - 32px - var(--safe-left) - var(--safe-right));
   flex-wrap: wrap;
   row-gap: 4px;
   white-space: normal;
@@ -192,7 +193,7 @@ main:is([data-input='keys'], [data-input='gamepad']) #level {
 /* Top-layer promotion above native <dialog>::backdrop (World Map / Briefing / Pause / Result) */
 #input-hints[popover]:popover-open {
   position: fixed;
-  inset: auto auto calc(var(--vv-bottom-gap, 0px) + var(--bottom, 16px))
+  inset: auto auto var(--bottom, 16px)
     calc(var(--vv-left, 0px) + var(--vv-width, 100vw) / 2 + (var(--safe-left) - var(--safe-right)) / 2);
   margin: 0;
   transform: translateX(-50%);
@@ -220,6 +221,22 @@ main:is([data-input='keys'], [data-input='gamepad']) #level {
 @media (orientation: landscape) and (max-height: 480px) {
   #input-hints[data-context='title'],
   #input-hints[data-context='splash'] {
+    top: var(--top, 9px);
+    bottom: auto;
+    left: var(--left, 10px);
+    transform: none;
+    max-width: min(275px, calc(50% - 120px));
+    justify-content: flex-start;
+    text-align: left;
+    padding: 4px 10px;
+    gap: 5px;
+    font-size: 11px;
+  }
+}
+
+@media (orientation: landscape) {
+  :root[data-vv-compact-h='true'] #input-hints[data-context='title'],
+  :root[data-vv-compact-h='true'] #input-hints[data-context='splash'] {
     top: var(--top, 9px);
     bottom: auto;
     left: var(--left, 10px);
@@ -281,7 +298,7 @@ main:is([data-input='keys'], [data-input='gamepad']) #level {
 main:has(output:not(:empty)) #input-hints {
   top: var(--top, 14px);
   bottom: auto;
-  max-width: calc(100% - 560px - var(--safe-left) - var(--safe-right));
+  max-width: calc(var(--vv-width, 100%) - 560px - var(--safe-left) - var(--safe-right));
 }
 
 /* Compact landscape mobile (e.g. 844x390): sit cleanly between #speed (header right) and top-right medallions */
@@ -291,11 +308,11 @@ main:has(output:not(:empty)) #input-hints {
     #input-hints:not([data-context='modal']):not([data-context='map']):not([data-context='splash']):not([data-context='intro']):not([data-context='title']) {
     top: var(--top, 9px);
     bottom: auto;
-    left: calc(var(--safe-left) + 222px);
-    right: calc(var(--safe-right) + 164px);
+    left: calc(var(--vv-left, 0px) + var(--safe-left) + 222px);
+    right: calc(var(--vv-right-gap, 0px) + var(--safe-right) + 164px);
     transform: none;
     width: fit-content;
-    max-width: calc(100% - 386px - var(--safe-left) - var(--safe-right));
+    max-width: calc(var(--vv-width, 100%) - 386px - var(--safe-left) - var(--safe-right));
     margin-inline: auto;
     padding: 4px 10px;
     gap: 5px;
@@ -314,7 +331,7 @@ main:has(output:not(:empty)) #input-hints {
     #input-hints:not([data-context='modal']):not([data-context='map']):not([data-context='splash']):not([data-context='intro']):not([data-context='title']) {
     top: calc(var(--top, 9px) + 46px);
     bottom: auto;
-    left: 50%;
+    left: calc(50% + (var(--vv-left, 0px) - var(--vv-right-gap, 0px)) / 2);
     right: auto;
     transform: translateX(-50%);
     max-width: calc(100% - var(--left, 10px) - var(--right, 10px));
@@ -326,5 +343,14 @@ main:has(output:not(:empty)) #input-hints {
   #input-hints kbd {
     font-size: 10px;
     padding: 0 4px;
+  }
+}
+
+/* Compact title hints on narrow portrait so single-line keys hints leave ample vertical room for #title-footer */
+@media (max-width: 500px) and (min-height: 481px) {
+  #input-hints[data-context='title'] {
+    padding: 4px 9px;
+    gap: 5px;
+    font-size: 11px;
   }
 }

@@ -55,8 +55,11 @@ export {
 } from './storyboard.ts'
 export {
   buildCrestSvg,
+  formatTitleBuildFooter,
   mountTitleScreen,
+  resolveTitleBuildInfo,
   summarizeSaveProgress,
+  TITLE_COPYRIGHT,
   type TitleProgressSummary,
   type TitleScreenHandle,
   type TitleScreenOptions,

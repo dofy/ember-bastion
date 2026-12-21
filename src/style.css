@@ -9,14 +9,18 @@
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
+  --vv-top: 0px;
+  --vv-right-gap: 0px;
+  --vv-bottom-gap: 0px;
+  --vv-left: 0px;
   --pad-top: 14px;
   --pad-bottom: 16px;
   --pad-left: 17px;
   --pad-right: 17px;
-  --top: calc(var(--safe-top) + var(--pad-top));
-  --bottom: calc(var(--safe-bottom) + var(--pad-bottom));
-  --left: calc(var(--safe-left) + var(--pad-left));
-  --right: calc(var(--safe-right) + var(--pad-right));
+  --top: calc(var(--vv-top, 0px) + var(--safe-top) + var(--pad-top));
+  --bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + var(--pad-bottom));
+  --left: calc(var(--vv-left, 0px) + var(--safe-left) + var(--pad-left));
+  --right: calc(var(--vv-right-gap, 0px) + var(--safe-right) + var(--pad-right));
 }
 html,
 body {
@@ -24,10 +28,30 @@ body {
   padding: 0;
   width: 100%;
   height: 100%;
-  min-height: 100dvh;
+  min-height: 100%;
+  min-height: -webkit-fill-available;
+  min-height: 100lvh;
   overflow: hidden;
   background: #140e0e;
   overscroll-behavior: none;
+}
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  html,
+  body {
+    height: 100vh;
+    height: 100lvh;
+    height: var(--ios-standalone-h, 100lvh);
+    min-height: 100vh;
+    min-height: 100lvh;
+  }
+}
+html[data-standalone='true'],
+html[data-standalone='true'] body {
+  height: 100vh;
+  height: 100lvh;
+  height: var(--ios-standalone-h, 100lvh);
+  min-height: 100vh;
+  min-height: 100lvh;
 }
 body {
   color: #fff5dd;
@@ -38,15 +62,23 @@ body {
 main {
   position: fixed;
   inset: 0;
-  top: var(--vv-top, 0px);
-  left: var(--vv-left, 0px);
-  width: var(--vv-width, 100%);
-  height: var(--vv-height, 100%);
+  width: 100%;
+  height: 100%;
+  min-height: 100vh;
+  min-height: 100lvh;
   user-select: none;
   overscroll-behavior: none;
   touch-action: none;
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
+}
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  main {
+    height: var(--ios-standalone-h, 100lvh);
+  }
+}
+html[data-standalone='true'] main {
+  height: var(--ios-standalone-h, 100lvh);
 }
 #safe-probe-tl,
 #safe-probe-br {
@@ -333,7 +365,7 @@ dialog button:hover {
   }
 }
 #scout {
-  left: calc(50% + (var(--safe-left) - var(--safe-right)) / 2);
+  left: calc(50% + (var(--vv-left, 0px) + var(--safe-left) - var(--vv-right-gap, 0px) - var(--safe-right)) / 2);
   top: calc(var(--top) + 52px);
   transform: translateX(-50%);
   display: inline-flex;
@@ -407,7 +439,7 @@ dialog button:hover {
 }
 #level {
   bottom: var(--bottom);
-  left: calc(50% + (var(--safe-left) - var(--safe-right)) / 2);
+  left: calc(50% + (var(--vv-left, 0px) + var(--safe-left) - var(--vv-right-gap, 0px) - var(--safe-right)) / 2);
   transform: translateX(-50%);
   font-family: 'Songti SC', serif;
   letter-spacing: 0.16em;
@@ -519,14 +551,14 @@ dialog button {
 }
 output {
   bottom: var(--bottom);
-  left: calc(50% + (var(--safe-left) - var(--safe-right)) / 2);
+  left: calc(50% + (var(--vv-left, 0px) + var(--safe-left) - var(--vv-right-gap, 0px) - var(--safe-right)) / 2);
   transform: translateX(-50%);
   text-align: center;
   color: #ffefcf;
   padding: 9px 15px;
   pointer-events: none;
   width: max-content;
-  max-width: calc(95% - var(--safe-left) - var(--safe-right));
+  max-width: calc(95% - var(--vv-left, 0px) - var(--vv-right-gap, 0px) - var(--safe-left) - var(--safe-right));
   font-size: 14px;
   line-height: 1.5;
   text-wrap: balance;
@@ -866,7 +898,7 @@ main:has(#cancel:not([hidden])) #powers[data-active=''] {
 main:has(#cancel:not([hidden])) output {
   left: calc(var(--left) + 327px);
   transform: none;
-  max-width: calc(100% - 460px - var(--safe-left) - var(--safe-right));
+  max-width: calc(var(--vv-width, 100%) - 460px - var(--safe-left) - var(--safe-right));
 }
 @media (max-width: 950px), (max-height: 480px) {
   #level {
@@ -885,7 +917,7 @@ main:has(#cancel:not([hidden])) output {
   }
   main:has(#cancel:not([hidden])) output {
     left: calc(var(--left) + 281px);
-    max-width: calc(100% - 391px - var(--safe-left) - var(--safe-right));
+    max-width: calc(var(--vv-width, 100%) - 391px - var(--safe-left) - var(--safe-right));
   }
 }
 @media (max-width: 640px) {
@@ -896,14 +928,14 @@ main:has(#cancel:not([hidden])) output {
     display: none;
   }
   main:has(#cancel:not([hidden])) output {
-    left: calc(var(--safe-left) + 176px);
-    max-width: calc(100% - 280px - var(--safe-left) - var(--safe-right));
+    left: calc(var(--vv-left, 0px) + var(--safe-left) + 176px);
+    max-width: calc(var(--vv-width, 100%) - 280px - var(--safe-left) - var(--safe-right));
     padding-block: 4px;
   }
 }
 @media (orientation: portrait) and (max-width: 640px) {
   main:has(#cancel:not([hidden])) output {
-    bottom: calc(var(--safe-bottom) + 72px);
+    bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 72px);
     left: var(--left);
     max-width: 43%;
     line-height: 1.25;
@@ -916,8 +948,8 @@ main:has(#cancel:not([hidden])) output {
 @media (max-width: 365px), (max-height: 340px), (orientation: portrait) and (max-height: 705px) {
   #powers {
     gap: 4px;
-    left: calc(var(--safe-left) + 7px);
-    bottom: calc(var(--safe-bottom) + 4px);
+    left: calc(var(--vv-left, 0px) + var(--safe-left) + 7px);
+    bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 4px);
   }
   #powers button,
   #powers button[data-power='move'] {
@@ -929,7 +961,7 @@ main:has(#cancel:not([hidden])) output {
     bottom: -1px;
   }
   main:has(#cancel:not([hidden])) output {
-    bottom: calc(var(--safe-bottom) + 58px);
+    bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 58px);
   }
 }
 
@@ -937,8 +969,8 @@ main:has(#cancel:not([hidden])) output {
 :root[data-vv-short='true'] #powers,
 main[data-safe-compact='true'] #powers {
   gap: 4px;
-  left: calc(var(--safe-left) + 7px);
-  bottom: calc(var(--safe-bottom) + 4px);
+  left: calc(var(--vv-left, 0px) + var(--safe-left) + 7px);
+  bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 4px);
 }
 :root[data-vv-portrait-compact='true'] #powers :is(button, button[data-power='move']),
 :root[data-vv-short='true'] #powers :is(button, button[data-power='move']),
@@ -955,14 +987,14 @@ main[data-safe-compact='true'] #powers b:not(:empty) {
 :root[data-vv-portrait-compact='true'] main:has(#cancel:not([hidden])) output,
 :root[data-vv-short='true'] main:has(#cancel:not([hidden])) output,
 main[data-safe-compact='true']:has(#cancel:not([hidden])) output {
-  bottom: calc(var(--safe-bottom) + 58px);
+  bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 58px);
 }
 
 @media (orientation: landscape) and (max-height: 340px) {
   main:has(#cancel:not([hidden])) output {
-    bottom: calc(var(--safe-bottom) + 5px);
-    left: calc(var(--safe-left) + 160px);
-    max-width: calc(100% - 265px - var(--safe-left) - var(--safe-right));
+    bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 5px);
+    left: calc(var(--vv-left, 0px) + var(--safe-left) + 160px);
+    max-width: calc(var(--vv-width, 100%) - 265px - var(--safe-left) - var(--safe-right));
   }
 }
 

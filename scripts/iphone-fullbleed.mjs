@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdir } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { chromium, webkit } from 'playwright-core'
@@ -16,6 +17,21 @@ import { launchWave, peekScout } from './wave-helpers.mjs'
 const outDir = process.argv[2] ?? '/tmp/ember-iphone-shots'
 const localFile = process.argv[3]
 await mkdir(outDir, { recursive: true })
+
+const pkgJson = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+const expectedAppVersion = String(pkgJson.version)
+const expectedBuildSha = (() => {
+  const envSha = process.env.GITHUB_SHA?.trim()
+  if (envSha && /^[0-9a-f]{7,40}$/i.test(envSha)) return envSha.slice(0, 7).toLowerCase()
+  try {
+    return execFileSync('git', ['rev-parse', '--short=7', 'HEAD'], { encoding: 'utf8' }).trim().toLowerCase()
+  } catch {
+    return ''
+  }
+})()
+const expectedFooterText = expectedBuildSha
+  ? `v${expectedAppVersion} · ${expectedBuildSha} · © 2026 Ember Bastion`
+  : `v${expectedAppVersion} · © 2026 Ember Bastion`
 
 const server = localFile ? null : await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
 const url = localFile ? pathToFileURL(localFile).href : server.resolvedUrls.local[0]
@@ -1754,6 +1770,922 @@ async function verifyGate5EntryHeroAndCombatLineClearance() {
   }
 }
 
+/**
+ * iOS standalone bottom-chin contract check (simulated 750px WebKit ICB truncation on 393x852 screen).
+ * Note: Headless Chromium cannot natively reproduce iOS WebKit's standalone ICB shrink bug; this test
+ * injects a 750px ICB truncation style + mocked innerHeight/vv.height=750 to verify that our JS/CSS
+ * html[data-standalone="true"] + --ios-standalone-h: 852px override recovers full 852px across title,
+ * atlas, and battle (while disabling that override under the same 750px ICB fails assertFullBleed with
+ * a 102px bottom black chin). Real-device iOS WebKit behavior still requires final Owner hardware check.
+ */
+async function verifyIosStandaloneChinRecovery() {
+  const width = 393
+  const height = 852
+  const dpr = 2
+  const insets = { top: 59, bottom: 34 }
+  const context = await browser.newContext({
+    viewport: { width, height },
+    deviceScaleFactor: dpr,
+    hasTouch: true,
+    isMobile: true,
+    userAgent:
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+  })
+  const page = await context.newPage()
+  const errors = []
+  page.on('console', (m) => {
+    if (['warning', 'error'].includes(m.type())) errors.push(m.text())
+  })
+  page.on('pageerror', (e) => errors.push(e.message))
+  const cdp = await context.newCDPSession(page)
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets })
+  await page.addInitScript(frameClock)
+  await page.addInitScript(standalonePatch)
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'screen', {
+      configurable: true,
+      value: { width: 393, height: 852, availWidth: 393, availHeight: 852 },
+    })
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 393 })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 750 })
+    if (window.visualViewport) {
+      Object.defineProperty(window.visualViewport, 'width', { configurable: true, value: 393 })
+      Object.defineProperty(window.visualViewport, 'height', { configurable: true, value: 750 })
+      Object.defineProperty(window.visualViewport, 'offsetTop', { configurable: true, value: 0 })
+      Object.defineProperty(window.visualViewport, 'offsetLeft', { configurable: true, value: 0 })
+    }
+  })
+
+  try {
+    await page.goto(url)
+    // Simulate WebKit's truncated 750px ICB (100% / 100lvh resolving to 750px without standalone override).
+    // Specificity matches base html/body/main and #battle-dialog:has(#atlas:not([hidden])), so only
+    // html[data-standalone='true'] + var(--ios-standalone-h) overrides it to 852px.
+    await page.addStyleTag({
+      content:
+        'html, body, main { height: 750px; min-height: 750px; }\n' +
+        '#battle-dialog:has(#atlas:not([hidden])) { height: 750px; min-height: 750px; }',
+    })
+    const frames = (n) => page.evaluate((count) => window.advanceFrames(count), n)
+    const tap = async (selector) => {
+      const b = await page.locator(selector).boundingBox()
+      assert(b && b.width >= 44 && b.height >= 44, `ios-standalone: tap target too small: ${selector}`)
+      await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2)
+    }
+    await frames(2)
+    if (await page.locator('#intro-splash').isVisible()) {
+      const sb = await page.locator('#intro-splash').boundingBox()
+      await page.touchscreen.tap(sb.x + sb.width / 2, sb.y + sb.height * 0.72)
+      await page.locator('#intro-splash').waitFor({ state: 'hidden', timeout: 2500 })
+      await frames(2)
+    }
+    await tap('#intro-skip')
+    await frames(2)
+
+    const rootMeta = await page.evaluate(() => {
+      const root = document.documentElement
+      const cs = getComputedStyle(root)
+      const mainRect = document.querySelector('main').getBoundingClientRect()
+      const titleCanvas = document.getElementById('title-canvas')
+      return {
+        standaloneAttr: root.dataset.standalone,
+        iosStandaloneH: cs.getPropertyValue('--ios-standalone-h').trim(),
+        vvBottomGap: cs.getPropertyValue('--vv-bottom-gap').trim(),
+        mainH: mainRect.height,
+        titleCanvasH: titleCanvas.getBoundingClientRect().height,
+        titleCanvasPixelsH: titleCanvas.height,
+      }
+    })
+    assert.equal(rootMeta.standaloneAttr, 'true', 'ios-standalone: html[data-standalone] must be true')
+    assert.equal(rootMeta.iosStandaloneH, '852px', 'ios-standalone: --ios-standalone-h must be 852px')
+    assert.equal(rootMeta.vvBottomGap, '0px', 'ios-standalone: --vv-bottom-gap must remain 0px')
+    assert(Math.abs(rootMeta.mainH - 852) < 0.5, `ios-standalone: <main> height ${rootMeta.mainH} != 852`)
+    assert(Math.abs(rootMeta.titleCanvasH - 852) < 0.5, `ios-standalone: #title-canvas height ${rootMeta.titleCanvasH} != 852`)
+    assert.equal(rootMeta.titleCanvasPixelsH, 852 * dpr, 'ios-standalone: #title-canvas backing height != 1704')
+
+    const titleRes = await assertFullBleed(page, {
+      width,
+      height,
+      insets,
+      scene: 'title',
+      label: 'ios-standalone-852',
+      screenshotPath: join(outDir, 'title-ios-standalone-852.png'),
+    })
+
+    // Honest negative control under the same simulated 750px ICB: removing data-standalone + --ios-standalone-h
+    // reproduces the 102px bottom black chin (main height drops to 750px) and assertFullBleed MUST fail.
+    await page.evaluate(() => {
+      document.documentElement.removeAttribute('data-standalone')
+      document.documentElement.style.removeProperty('--ios-standalone-h')
+    })
+    await frames(2)
+    let negFailed = false
+    let negReason = ''
+    try {
+      await assertFullBleed(page, { width, height, insets, scene: 'title', label: 'ios-standalone-750-neg' })
+    } catch (err) {
+      negFailed = true
+      negReason = err.message
+    }
+    assert.equal(negFailed, true, 'ios-standalone negative control: 750px truncated ICB without override MUST fail')
+    // Restore override via resize event so syncVisualViewport re-applies data-standalone + --ios-standalone-h
+    await page.evaluate(() => window.dispatchEvent(new Event('resize')))
+    await frames(2)
+
+    await tap('#title-start')
+    await frames(2)
+    const atlasH = await page.evaluate(() => document.getElementById('atlas').getBoundingClientRect().height)
+    assert(Math.abs(atlasH - 852) < 0.5, `ios-standalone: #atlas height ${atlasH} != 852`)
+    const atlasRes = await assertFullBleed(page, {
+      width,
+      height,
+      insets,
+      scene: 'atlas',
+      label: 'ios-standalone-852',
+      screenshotPath: join(outDir, 'atlas-ios-standalone-852.png'),
+    })
+
+    await tap('#chart [data-stage="stage-01"]')
+    await frames(1)
+    await tap('#deploy')
+    await frames(2)
+    const battleMeta = await page.evaluate(() => {
+      const c = document.querySelector('main > canvas')
+      return { rectH: c.getBoundingClientRect().height, pixelsH: c.height }
+    })
+    assert(Math.abs(battleMeta.rectH - 852) < 0.5, `ios-standalone: battle canvas height ${battleMeta.rectH} != 852`)
+    assert.equal(battleMeta.pixelsH, 852 * dpr, 'ios-standalone: battle canvas backing height != 1704')
+    const battleRes = await assertFullBleed(page, {
+      width,
+      height,
+      insets,
+      scene: 'battle',
+      label: 'ios-standalone-852',
+      screenshotPath: join(outDir, 'battle-ios-standalone-852.png'),
+    })
+    assert.deepEqual(errors, [], 'ios-standalone: unexpected errors')
+    return {
+      ok: true,
+      simulatedIcbTruncatedTo750px: true,
+      icbNegControlRejected: negFailed,
+      icbNegReason: negReason,
+      rootMeta,
+      title: titleRes.edgeStats.outermost,
+      atlas: atlasRes.edgeStats.outermost,
+      battle: battleRes.edgeStats.outermost,
+    }
+  } finally {
+    await context.close()
+  }
+}
+
+/** Safari floating bottom bar (layout 390x844, vv.height=730, safe bottom=34): full-bleed 844px bg + interactive HUD <= 696px */
+async function verifySafariFloatingBottomBar() {
+  const width = 390
+  const height = 844
+  const vvH = 730
+  const insets = { top: 59, bottom: 34 }
+  const safeBottomLimit = vvH - insets.bottom // 696
+  const { context, page, errors, frames, tap, dismissSplash } = await openContext({
+    width,
+    height,
+    insets,
+    unlockedSave: true,
+  })
+  const applyVv = async () => {
+    await page.evaluate((targetH) => {
+      Object.defineProperty(visualViewport, 'width', { configurable: true, value: 390 })
+      Object.defineProperty(visualViewport, 'height', { configurable: true, value: targetH })
+      Object.defineProperty(visualViewport, 'offsetTop', { configurable: true, value: 0 })
+      Object.defineProperty(visualViewport, 'offsetLeft', { configurable: true, value: 0 })
+      visualViewport.dispatchEvent(new Event('resize'))
+    }, vvH)
+    await page.waitForTimeout(100)
+    await frames(2)
+  }
+
+  try {
+    await frames(2)
+    await dismissSplash()
+    await tap('#intro-skip')
+    await frames(2)
+    await applyVv()
+
+    // Title: background full-bleed 844px, buttons & #title-footer strictly <= 696px
+    const titleGeom = await page.evaluate(() => {
+      const box = (sel) => {
+        const el = document.querySelector(sel)
+        if (!el) return null
+        const r = el.getBoundingClientRect()
+        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, height: r.height }
+      }
+      return {
+        main: box('main'),
+        titleCanvas: box('#title-canvas'),
+        start: box('#title-start'),
+        briefing: box('#title-briefing'),
+        replay: box('#title-replay'),
+        footer: box('#title-footer'),
+      }
+    })
+    assert(Math.abs(titleGeom.main.height - height) < 0.5, `safari-bar title: <main> clipped to ${titleGeom.main.height}`)
+    assert(Math.abs(titleGeom.titleCanvas.height - height) < 0.5, `safari-bar title: #title-canvas clipped to ${titleGeom.titleCanvas.height}`)
+    for (const [k, b] of [
+      ['#title-start', titleGeom.start],
+      ['#title-briefing', titleGeom.briefing],
+      ['#title-replay', titleGeom.replay],
+      ['#title-footer', titleGeom.footer],
+    ]) {
+      assert(b && b.bottom <= safeBottomLimit + 0.5, `safari-bar title: ${k} bottom ${b?.bottom} > ${safeBottomLimit}`)
+    }
+    await assertFullBleed(page, { width, height, insets, scene: 'title', label: 'safari-bar-730' })
+
+    // Atlas: #atlas full-bleed 844px, map buttons & pins strictly <= 696px
+    await tap('#title-start')
+    await frames(2)
+    const atlasGeom = await page.evaluate(() => {
+      const box = (el) => {
+        const r = el.getBoundingClientRect()
+        return { top: r.top, bottom: r.bottom, height: r.height }
+      }
+      const stages = Array.from(document.querySelectorAll('#chart [data-stage]')).map((el) => {
+        let bottom = el.getBoundingClientRect().bottom
+        for (const ch of el.children) {
+          const cb = ch.getBoundingClientRect()
+          if (cb.height > 0) bottom = Math.max(bottom, cb.bottom)
+        }
+        return { stage: el.dataset.stage, bottom }
+      })
+      return {
+        atlas: box(document.getElementById('atlas')),
+        mapBack: box(document.getElementById('map-back')),
+        chapterTurn: document.getElementById('chapter-turn').hidden
+          ? null
+          : box(document.getElementById('chapter-turn')),
+        stages,
+      }
+    })
+    assert(Math.abs(atlasGeom.atlas.height - height) < 0.5, `safari-bar atlas: #atlas clipped to ${atlasGeom.atlas.height}`)
+    assert(atlasGeom.mapBack.bottom <= safeBottomLimit + 0.5, `safari-bar atlas: #map-back bottom ${atlasGeom.mapBack.bottom} > ${safeBottomLimit}`)
+    if (atlasGeom.chapterTurn) {
+      assert(atlasGeom.chapterTurn.bottom <= safeBottomLimit + 0.5, `safari-bar atlas: #chapter-turn bottom ${atlasGeom.chapterTurn.bottom} > ${safeBottomLimit}`)
+    }
+    for (const s of atlasGeom.stages) {
+      assert(s.bottom <= safeBottomLimit + 0.5, `safari-bar atlas: ${s.stage} bottom ${s.bottom} > ${safeBottomLimit}`)
+    }
+    await assertFullBleed(page, { width, height, insets, scene: 'atlas', label: 'safari-bar-730' })
+
+    // Briefing dialog stays <= 696px
+    await tap('#chart [data-stage="stage-01"]')
+    await frames(2)
+    const dialogBottom = await page.evaluate(() => document.getElementById('battle-dialog').getBoundingClientRect().bottom)
+    assert(dialogBottom <= safeBottomLimit + 0.5, `safari-bar briefing: dialog bottom ${dialogBottom} > ${safeBottomLimit}`)
+
+    // Battle: canvas full-bleed 844px, #powers & #incoming strictly <= 696px
+    await tap('#deploy')
+    await frames(2)
+    const battleGeom = await page.evaluate(() => {
+      const box = (sel) => {
+        const el = document.querySelector(sel)
+        if (!el) return null
+        const r = el.getBoundingClientRect()
+        return { top: r.top, bottom: r.bottom, height: r.height }
+      }
+      return {
+        canvas: box('main > canvas'),
+        powers: box('#powers'),
+        incoming: box('#incoming'),
+        pill: box('#incoming-pill'),
+      }
+    })
+    assert(Math.abs(battleGeom.canvas.height - height) < 0.5, `safari-bar battle: canvas clipped to ${battleGeom.canvas.height}`)
+    assert(battleGeom.powers.bottom <= safeBottomLimit + 0.5, `safari-bar battle: #powers bottom ${battleGeom.powers.bottom} > ${safeBottomLimit}`)
+    assert(battleGeom.incoming.bottom <= safeBottomLimit + 0.5, `safari-bar battle: #incoming bottom ${battleGeom.incoming.bottom} > ${safeBottomLimit}`)
+    assert(battleGeom.pill.bottom <= safeBottomLimit + 0.5, `safari-bar battle: #incoming-pill bottom ${battleGeom.pill.bottom} > ${safeBottomLimit}`)
+    await assertFullBleed(page, { width, height, insets, scene: 'battle', label: 'safari-bar-730' })
+
+    assert.deepEqual(errors, [], 'safari-bar: unexpected errors')
+    return { ok: true, safeBottomLimit, titleFooterBottom: Number(titleGeom.footer.bottom.toFixed(1)), battlePowersBottom: Number(battleGeom.powers.bottom.toFixed(1)) }
+  } finally {
+    await context.close()
+  }
+}
+
+/** Post-first-paint viewport height expansion (730 -> 844): #title-canvas, #atlas, battle <canvas> pixel height syncs to 844 * dpr */
+async function verifyPostFirstPaintHeightExpansion() {
+  const width = 390
+  const startH = 730
+  const endH = 844
+  const dpr = 2
+  const insets = { top: 59, bottom: 34 }
+  const { context, page, errors, frames, tap, dismissSplash } = await openContext({
+    width,
+    height: startH,
+    dpr,
+    insets,
+  })
+  try {
+    await frames(2)
+    await dismissSplash()
+    await tap('#intro-skip')
+    await frames(2)
+
+    // 1. Expand on Title: 730 -> 844
+    const titleBefore = await page.evaluate(() => document.getElementById('title-canvas').height)
+    assert.equal(titleBefore, startH * dpr, 'post-paint: initial #title-canvas height != 730*2')
+    await page.setViewportSize({ width, height: endH })
+    await page.waitForFunction(
+      (eh) => document.getElementById('title-canvas')?.height === eh,
+      endH * dpr,
+      { polling: 20, timeout: 4000 },
+    )
+    await frames(2)
+    await assertFullBleed(page, { width, height: endH, insets, scene: 'title', label: 'post-paint-expand' })
+
+    // 2. Shrink back to 730, open Atlas, then expand 730 -> 844
+    await page.setViewportSize({ width, height: startH })
+    await frames(2)
+    await tap('#title-start')
+    await frames(2)
+    await page.setViewportSize({ width, height: endH })
+    await page.waitForFunction(
+      (eh) => Math.abs(document.getElementById('atlas').getBoundingClientRect().height - eh) < 0.5,
+      endH,
+      { polling: 20, timeout: 4000 },
+    )
+    await frames(2)
+    await assertFullBleed(page, { width, height: endH, insets, scene: 'atlas', label: 'post-paint-expand' })
+
+    // 3. Shrink back to 730, enter Battle, then expand 730 -> 844
+    await page.setViewportSize({ width, height: startH })
+    await frames(2)
+    await tap('#chart [data-stage="stage-01"]')
+    await frames(1)
+    await tap('#deploy')
+    await frames(2)
+    const battleBefore = await page.evaluate(() => document.querySelector('main > canvas').height)
+    assert.equal(battleBefore, startH * dpr, 'post-paint: initial battle canvas height != 730*2')
+    await page.setViewportSize({ width, height: endH })
+    await page.waitForFunction(
+      (eh) => document.querySelector('main > canvas')?.height === eh,
+      endH * dpr,
+      { polling: 20, timeout: 4000 },
+    )
+    await frames(2)
+    await assertFullBleed(page, { width, height: endH, insets, scene: 'battle', label: 'post-paint-expand' })
+
+    assert.deepEqual(errors, [], 'post-paint-expand: unexpected errors')
+    return { ok: true, expandedPixelHeight: endH * dpr }
+  } finally {
+    await context.close()
+  }
+}
+
+/** Title version & copyright footer (#title-footer) layout, safe-area & anti-collision verification + Designer screenshots */
+async function verifyTitleFooterMatrixAndScreenshots() {
+  const rectsOverlap = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+  const cases = [
+    {
+      name: 'desktop-1280x720',
+      width: 1280,
+      height: 720,
+      dpr: 1,
+      isMobile: false,
+      insets: null,
+      mode: 'mouse',
+      shot: 'title-desktop-1280x720.png',
+    },
+    {
+      name: 'portrait-390x844-safe',
+      width: 390,
+      height: 844,
+      dpr: 2,
+      isMobile: true,
+      insets: { top: 59, bottom: 34 },
+      mode: 'touch',
+      shot: 'title-portrait-390x844-safe.png',
+    },
+    {
+      name: 'portrait-320x568-safe',
+      width: 320,
+      height: 568,
+      dpr: 2,
+      isMobile: true,
+      insets: { top: 20, bottom: 16 },
+      mode: 'touch',
+      shot: 'title-portrait-320x568-safe.png',
+    },
+    {
+      name: 'landscape-844x390-safe',
+      width: 844,
+      height: 390,
+      dpr: 2,
+      isMobile: true,
+      insets: { left: 59, right: 59, bottom: 21 },
+      mode: 'touch',
+      shot: 'title-landscape-844x390-safe.png',
+    },
+    {
+      name: 'desktop-1280x720-keys',
+      width: 1280,
+      height: 720,
+      dpr: 1,
+      isMobile: false,
+      insets: null,
+      mode: 'keys',
+      shot: 'title-desktop-keys-hints.png',
+    },
+    {
+      name: 'portrait-390x844-keys',
+      width: 390,
+      height: 844,
+      dpr: 2,
+      isMobile: true,
+      insets: { top: 59, bottom: 34 },
+      mode: 'keys',
+      shot: 'title-portrait-390x844-keys-hints.png',
+    },
+    {
+      name: 'portrait-390x844-gamepad',
+      width: 390,
+      height: 844,
+      dpr: 2,
+      isMobile: true,
+      insets: { top: 59, bottom: 34 },
+      mode: 'gamepad',
+      shot: null,
+    },
+    {
+      name: 'portrait-320x568-keys',
+      width: 320,
+      height: 568,
+      dpr: 2,
+      isMobile: true,
+      insets: { top: 20, bottom: 16 },
+      mode: 'keys',
+      shot: null,
+    },
+    {
+      name: 'landscape-844x390-gamepad',
+      width: 844,
+      height: 390,
+      dpr: 2,
+      isMobile: true,
+      insets: { left: 59, right: 59, bottom: 21 },
+      mode: 'gamepad',
+      shot: 'title-landscape-844x390-gamepad-hints.png',
+    },
+  ]
+
+  const results = []
+  for (const c of cases) {
+    const { context, page, errors, frames, tap, dismissSplash } = await openContext({
+      width: c.width,
+      height: c.height,
+      dpr: c.dpr,
+      insets: c.insets,
+      isMobile: c.isMobile,
+    })
+    try {
+      await frames(2)
+      if (c.mode === 'gamepad') {
+        await page.evaluate(() => {
+          const buttons = Array.from({ length: 17 }, () => ({ pressed: false, value: 0 }))
+          const pad = { buttons, axes: [0, 0, 0, 0], connected: true, index: 0, mapping: 'standard' }
+          Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [pad] })
+          window.dispatchEvent(new Event('gamepadconnected'))
+          window.__tapPad = (idx) => {
+            buttons[idx] = { pressed: true, value: 1 }
+            window.advanceFrames(2)
+            buttons[idx] = { pressed: false, value: 0 }
+            window.advanceFrames(1)
+          }
+        })
+      }
+      await dismissSplash()
+      await tap('#intro-skip')
+      await frames(2)
+      assert(await page.locator('#title-screen').isVisible(), `${c.name}: title screen visible`)
+
+      if (c.mode === 'keys') {
+        await page.keyboard.press('ArrowDown')
+        await frames(2)
+        assert.equal(await page.locator('main').getAttribute('data-input'), 'keys', `${c.name}: keys mode`)
+      } else if (c.mode === 'gamepad') {
+        await page.evaluate(() => window.__tapPad(13)) // D-pad down
+        await frames(2)
+        assert.equal(await page.locator('main').getAttribute('data-input'), 'gamepad', `${c.name}: gamepad mode`)
+      }
+
+      const geom = await page.evaluate(() => {
+        const rectOf = (el) => {
+          if (!el) return null
+          const r = el.getBoundingClientRect()
+          return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }
+        }
+        const footer = document.getElementById('title-footer')
+        const hints = document.getElementById('input-hints')
+        const actions = Array.from(document.querySelectorAll('.title-actions button')).map((b) => ({
+          id: b.id,
+          rect: rectOf(b),
+        }))
+        const hintsVisible = !!hints && hints.checkVisibility({ visibilityProperty: true })
+        return {
+          text: footer?.textContent?.trim() ?? '',
+          footer: rectOf(footer),
+          footerOverflowX: footer ? footer.scrollWidth > footer.clientWidth + 1 : true,
+          hints: hintsVisible ? rectOf(hints) : null,
+          actions,
+        }
+      })
+
+      assert.equal(geom.text, expectedFooterText, `${c.name}: unexpected #title-footer text "${geom.text}"`)
+      assert(geom.footer && geom.footer.width > 0 && geom.footer.height > 0, `${c.name}: missing #title-footer`)
+      assert.equal(geom.footerOverflowX, false, `${c.name}: #title-footer overflows horizontally`)
+
+      const safe = {
+        left: c.insets?.left ?? 0,
+        top: c.insets?.top ?? 0,
+        right: c.width - (c.insets?.right ?? 0),
+        bottom: c.height - (c.insets?.bottom ?? 0),
+      }
+      assert(
+        geom.footer.left >= safe.left - 0.5 &&
+          geom.footer.top >= safe.top - 0.5 &&
+          geom.footer.right <= safe.right + 0.5 &&
+          geom.footer.bottom <= safe.bottom + 0.5,
+        `${c.name}: #title-footer ${JSON.stringify(geom.footer)} outside safe ${JSON.stringify(safe)}`,
+      )
+
+      // Check clearance from all .title-actions buttons (including 6px focus ring: 3px outline + 3px offset)
+      const isPortraitHints = (c.mode === 'keys' || c.mode === 'gamepad') && c.width < 1080 && c.height > 480
+      const minBtnGap = isPortraitHints ? 6 : 8
+      let minObservedBtnGap = Infinity
+      for (const a of geom.actions) {
+        const focusRingBox = {
+          left: a.rect.left - 6,
+          top: a.rect.top - 6,
+          right: a.rect.right + 6,
+          bottom: a.rect.bottom + 6,
+        }
+        assert.equal(
+          rectsOverlap(geom.footer, focusRingBox),
+          false,
+          `${c.name}: #title-footer overlaps ${a.id} focus ring (${JSON.stringify(geom.footer)} vs ${JSON.stringify(focusRingBox)})`,
+        )
+        const vGap = geom.footer.top - focusRingBox.bottom
+        if (vGap < minObservedBtnGap) minObservedBtnGap = vGap
+        assert(
+          vGap >= minBtnGap - 0.5,
+          `${c.name}: #title-footer vertical clearance from ${a.id} focus ring is ${vGap.toFixed(1)}px < ${minBtnGap}px`,
+        )
+      }
+
+      let hintsGap = null
+      if (geom.hints) {
+        assert.equal(
+          rectsOverlap(geom.footer, geom.hints),
+          false,
+          `${c.name}: #title-footer overlaps #input-hints (${JSON.stringify(geom.footer)} vs ${JSON.stringify(geom.hints)})`,
+        )
+        if (isPortraitHints) {
+          hintsGap = geom.hints.top - geom.footer.bottom
+          assert(
+            hintsGap >= 6 - 0.5,
+            `${c.name}: portrait #title-footer gap to #input-hints is ${hintsGap.toFixed(1)}px < 6px`,
+          )
+        } else {
+          hintsGap = Math.max(
+            geom.hints.left - geom.footer.right,
+            geom.footer.left - geom.hints.right,
+            geom.footer.top - geom.hints.bottom,
+            geom.hints.top - geom.footer.bottom,
+          )
+          assert(hintsGap >= 8 - 0.5, `${c.name}: #title-footer gap to #input-hints is ${hintsGap.toFixed(1)}px < 8px`)
+        }
+      }
+
+      if (c.shot) {
+        await page.screenshot({ path: join(outDir, c.shot), animations: 'disabled' })
+      }
+      assert.deepEqual(errors, [], `${c.name}: unexpected errors`)
+      results.push({
+        name: c.name,
+        text: geom.text,
+        minBtnFocusGapPx: Number(minObservedBtnGap.toFixed(1)),
+        hintsGapPx: hintsGap !== null ? Number(hintsGap.toFixed(1)) : null,
+      })
+    } finally {
+      await context.close()
+    }
+  }
+  return results
+}
+
+/** PR #22 R2 Fix 1: Open #atlas at 390x844 (top 59, bottom 34, Ch2 unlocked) -> shrink vv 844->664 -> pan + tap star bar -> restore 844 */
+async function verifyAtlasOpenThenSafariBarCycle() {
+  const width = 390
+  const height = 844
+  const insets = { top: 59, bottom: 34 }
+  const shrunkVvH = 664
+  const safeBottom664 = shrunkVvH - insets.bottom // 630
+  const { context, page, cdp, errors, frames, tap, dismissSplash } = await openContext({
+    width,
+    height,
+    insets,
+    unlockedSave: true,
+  })
+  const setVvHeight = async (targetH) => {
+    await page.evaluate((h) => {
+      Object.defineProperty(visualViewport, 'width', { configurable: true, value: 390 })
+      Object.defineProperty(visualViewport, 'height', { configurable: true, value: h })
+      Object.defineProperty(visualViewport, 'offsetTop', { configurable: true, value: 0 })
+      Object.defineProperty(visualViewport, 'offsetLeft', { configurable: true, value: 0 })
+      visualViewport.dispatchEvent(new Event('resize'))
+    }, targetH)
+    await page.waitForTimeout(100)
+    await frames(2)
+  }
+  const readAtlasState = () =>
+    page.evaluate(() => {
+      const box = (el) => {
+        const r = el.getBoundingClientRect()
+        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }
+      }
+      const atlas = box(document.getElementById('atlas'))
+      const chart = document.getElementById('chart')
+      const turn = box(document.getElementById('chapter-turn'))
+      const back = box(document.getElementById('map-back'))
+      const stages = Array.from(document.querySelectorAll('#chart [data-stage]')).map((el) => {
+        const b = el.getBoundingClientRect()
+        let left = b.left
+        let top = b.top
+        let right = b.right
+        let bottom = b.bottom
+        for (const ch of el.children) {
+          const cb = ch.getBoundingClientRect()
+          if (cb.width <= 0 || cb.height <= 0) continue
+          left = Math.min(left, cb.left)
+          top = Math.min(top, cb.top)
+          right = Math.max(right, cb.right)
+          bottom = Math.max(bottom, cb.bottom)
+        }
+        const sp = el.querySelector('span')?.getBoundingClientRect() ?? null
+        return {
+          stage: el.dataset.stage,
+          left,
+          top,
+          right,
+          bottom,
+          span: sp ? { left: sp.left, top: sp.top, right: sp.right, bottom: sp.bottom } : null,
+        }
+      })
+      return {
+        atlas,
+        turn,
+        back,
+        pannable: chart.dataset.pannable,
+        transform: chart.style.transform,
+        stages,
+      }
+    })
+  const rectsOverlap = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+
+  try {
+    await frames(2)
+    await dismissSplash()
+    await tap('#intro-skip')
+    await frames(1)
+    await tap('#title-start')
+    await frames(2)
+
+    // 1. Baseline open at vv.height=844
+    const initial = await readAtlasState()
+    assert(Math.abs(initial.atlas.height - height) < 0.5, `atlas-cycle: initial #atlas height ${initial.atlas.height} != 844`)
+    const initialStage1Bottom = initial.stages.find((s) => s.stage === 'stage-01').bottom
+
+    // 2. Pop Safari floating bar AFTER #atlas is already open (844 -> 664)
+    await setVvHeight(shrunkVvH)
+    const shrunk = await readAtlasState()
+    assert(Math.abs(shrunk.atlas.height - height) < 0.5, `atlas-cycle 664: #atlas clipped to ${shrunk.atlas.height}`)
+    for (const s of shrunk.stages) {
+      assert(
+        s.left >= -0.5 && s.right <= width + 0.5 && s.top >= insets.top - 0.5 && s.bottom <= safeBottom664 + 0.5,
+        `atlas-cycle 664 ch1: ${s.stage} outside [0..390, 59..630]: ${JSON.stringify(s)}`,
+      )
+      assert.equal(rectsOverlap(s, shrunk.turn), false, `atlas-cycle 664 ch1: ${s.stage} overlaps #chapter-turn`)
+      assert.equal(rectsOverlap(s, shrunk.back), false, `atlas-cycle 664 ch1: ${s.stage} overlaps #map-back`)
+    }
+    assert.equal(shrunk.pannable, 'true', 'atlas-cycle 664 ch1: chart should remain pannable')
+    await page.screenshot({ path: join(outDir, 'atlas-open-844-to-664-safe.png'), animations: 'disabled' })
+
+    // Verify pan gesture works cleanly under 664 and keeps markers strictly inside safe area and off buttons
+    const send = (type, x, y) =>
+      cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ x, y }] })
+    await send('touchStart', 195, 360)
+    for (let i = 1; i <= 4; i++) await send('touchMove', 195 - 15 * i, 360 + 18 * i)
+    await send('touchEnd')
+    await frames(2)
+    const panned = await readAtlasState()
+    assert.notEqual(panned.transform, '', 'atlas-cycle 664: drag pan must not collapse to zero')
+    for (const s of panned.stages) {
+      assert(
+        s.left >= -0.5 && s.right <= width + 0.5 && s.top >= insets.top - 0.5 && s.bottom <= safeBottom664 + 0.5,
+        `atlas-cycle 664 panned: ${s.stage} outside safe: ${JSON.stringify(s)}`,
+      )
+      assert.equal(rectsOverlap(s, panned.turn), false, `atlas-cycle 664 panned: ${s.stage} overlaps #chapter-turn`)
+      assert.equal(rectsOverlap(s, panned.back), false, `atlas-cycle 664 panned: ${s.stage} overlaps #map-back`)
+    }
+
+    // Real touchscreen tap on stage-01 star bar opens briefing
+    const st1 = panned.stages.find((s) => s.stage === 'stage-01')
+    assert(st1?.span, 'atlas-cycle 664: missing stage-01 star bar')
+    await page.touchscreen.tap(
+      Math.round((st1.span.left + st1.span.right) / 2),
+      Math.round((st1.span.top + st1.span.bottom) / 2),
+    )
+    await frames(2)
+    assert(await page.locator('#briefing').isVisible(), 'atlas-cycle 664: tapping stage-01 star bar must open briefing')
+    assert.equal((await page.locator('#stage-name').textContent())?.trim(), '风车哨所')
+    await tap('#brief-back')
+    await frames(2)
+
+    // Switch to Chapter 2 under vv.height=664 and verify all markers stay <= 630 & clear of controls
+    await tap('#chapter-turn')
+    await frames(2)
+    const ch2 = await readAtlasState()
+    for (const s of ch2.stages) {
+      assert(
+        s.left >= -0.5 && s.right <= width + 0.5 && s.top >= insets.top - 0.5 && s.bottom <= safeBottom664 + 0.5,
+        `atlas-cycle 664 ch2: ${s.stage} outside [0..390, 59..630]: ${JSON.stringify(s)}`,
+      )
+      assert.equal(rectsOverlap(s, ch2.turn), false, `atlas-cycle 664 ch2: ${s.stage} overlaps #chapter-turn`)
+      assert.equal(rectsOverlap(s, ch2.back), false, `atlas-cycle 664 ch2: ${s.stage} overlaps #map-back`)
+    }
+    await tap('#chapter-turn')
+    await frames(2)
+
+    // 3. Restore vv.height 664 -> 844 and verify pins & pannable state restore cleanly
+    await setVvHeight(height)
+    const restored = await readAtlasState()
+    const restoredStage1Bottom = restored.stages.find((s) => s.stage === 'stage-01').bottom
+    assert(
+      Math.abs(restoredStage1Bottom - initialStage1Bottom) < 2,
+      `atlas-cycle restore 844: stage-01 bottom ${restoredStage1Bottom} did not restore to ${initialStage1Bottom}`,
+    )
+    assert.equal(restored.pannable, 'true', 'atlas-cycle restore 844: chart should be pannable')
+    await assertFullBleed(page, { width, height, insets, scene: 'atlas', label: 'atlas-cycle-restored-844' })
+    assert.deepEqual(errors, [], 'atlas-cycle: unexpected errors')
+    return {
+      ok: true,
+      initialStage1Bottom: Number(initialStage1Bottom.toFixed(1)),
+      shrunkStage1Bottom: Number(shrunk.stages.find((s) => s.stage === 'stage-01').bottom.toFixed(1)),
+      pannedTransform: panned.transform,
+      restoredStage1Bottom: Number(restoredStage1Bottom.toFixed(1)),
+    }
+  } finally {
+    await context.close()
+  }
+}
+
+/** PR #22 R2 Fix 2: Portrait 390x844 (top 59, bottom 34) with vv.height=460 in keys & gamepad modes -> 0 overlap & >= 6px gaps */
+async function verifyPortraitCompactVv460TitleFooter() {
+  const width = 390
+  const height = 844
+  const vvH = 460
+  const insets = { top: 59, bottom: 34 }
+  const safeBottom = vvH - insets.bottom // 426
+  const rectsOverlap = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+  const cases = [
+    { name: 'portrait-vv460-keys', mode: 'keys', audioLocked: false, shot: 'title-portrait-vv460-keys-safe.png' },
+    { name: 'portrait-vv460-gamepad', mode: 'gamepad', audioLocked: false, shot: 'title-portrait-vv460-gamepad-safe.png' },
+    { name: 'portrait-vv460-gamepad-locked', mode: 'gamepad', audioLocked: true, shot: null },
+  ]
+  const results = []
+  for (const c of cases) {
+    const { context, page, errors, frames, tap, dismissSplash } = await openContext({
+      width,
+      height,
+      insets,
+    })
+    try {
+      await frames(2)
+      if (c.audioLocked) {
+        // Reload straight into title without user gesture unlock so gamepad audio-locked 2-line hint renders
+        await page.evaluate(() => localStorage.setItem('ember-bastion:intro-seen:v1', '1'))
+        await page.reload()
+        await frames(2)
+      } else {
+        await dismissSplash()
+        await tap('#intro-skip')
+        await frames(2)
+      }
+      assert(await page.locator('#title-screen').isVisible(), `${c.name}: title screen visible`)
+
+      if (c.mode === 'keys') {
+        await page.keyboard.press('ArrowDown')
+        await frames(2)
+      } else {
+        await page.evaluate(() => {
+          const buttons = Array.from({ length: 17 }, () => ({ pressed: false, value: 0 }))
+          const pad = { buttons, axes: [0, 0, 0, 0], connected: true, index: 0, mapping: 'standard' }
+          Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [pad] })
+          window.dispatchEvent(new Event('gamepadconnected'))
+          buttons[13] = { pressed: true, value: 1 }
+          window.advanceFrames(2)
+          buttons[13] = { pressed: false, value: 0 }
+          window.advanceFrames(1)
+        })
+      }
+      assert.equal(await page.locator('main').getAttribute('data-input'), c.mode, `${c.name}: mode`)
+
+      await page.evaluate((targetH) => {
+        Object.defineProperty(visualViewport, 'width', { configurable: true, value: 390 })
+        Object.defineProperty(visualViewport, 'height', { configurable: true, value: targetH })
+        Object.defineProperty(visualViewport, 'offsetTop', { configurable: true, value: 0 })
+        Object.defineProperty(visualViewport, 'offsetLeft', { configurable: true, value: 0 })
+        visualViewport.dispatchEvent(new Event('resize'))
+      }, vvH)
+      await page.waitForTimeout(100)
+      await frames(2)
+
+      const geom = await page.evaluate(() => {
+        const rectOf = (el) => {
+          if (!el) return null
+          const r = el.getBoundingClientRect()
+          return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }
+        }
+        const footer = document.getElementById('title-footer')
+        const hints = document.getElementById('input-hints')
+        const actions = Array.from(document.querySelectorAll('.title-actions button')).map((b) => ({
+          id: b.id,
+          rect: rectOf(b),
+        }))
+        return {
+          compactAttr: document.documentElement.dataset.vvCompactH ?? null,
+          text: footer?.textContent?.trim() ?? '',
+          footer: rectOf(footer),
+          footerOverflowX: footer ? footer.scrollWidth > footer.clientWidth + 1 : true,
+          hints: hints && hints.checkVisibility({ visibilityProperty: true }) ? rectOf(hints) : null,
+          hintsAudioLocked: hints?.dataset.audioLocked ?? null,
+          actions,
+        }
+      })
+
+      assert.equal(geom.compactAttr, 'true', `${c.name}: expected data-vv-compact-h=true`)
+      assert.equal(geom.text, expectedFooterText, `${c.name}: unexpected footer text`)
+      assert.equal(geom.footerOverflowX, false, `${c.name}: footer overflow`)
+      assert(geom.footer && geom.hints, `${c.name}: missing footer or hints`)
+      for (const [label, box] of [
+        ['#title-footer', geom.footer],
+        ['#input-hints', geom.hints],
+      ]) {
+        assert(
+          box.left >= -0.5 && box.right <= width + 0.5 && box.top >= insets.top - 0.5 && box.bottom <= safeBottom + 0.5,
+          `${c.name}: ${label} ${JSON.stringify(box)} outside [0..390, 59..${safeBottom}]`,
+        )
+      }
+      assert.equal(rectsOverlap(geom.footer, geom.hints), false, `${c.name}: footer overlaps hints`)
+      const hintsGap = geom.hints.top - geom.footer.bottom
+      assert(hintsGap >= 6 - 0.5, `${c.name}: footer-to-hints gap ${hintsGap.toFixed(1)}px < 6px`)
+
+      let minBtnGap = Infinity
+      for (const a of geom.actions) {
+        assert(a.rect.height >= 44 - 0.5, `${c.name}: ${a.id} height ${a.rect.height} < 44px`)
+        assert(
+          a.rect.top >= insets.top - 0.5 && a.rect.bottom <= safeBottom + 0.5,
+          `${c.name}: ${a.id} outside safe vertical bounds`,
+        )
+        const focusRingBox = {
+          left: a.rect.left - 6,
+          top: a.rect.top - 6,
+          right: a.rect.right + 6,
+          bottom: a.rect.bottom + 6,
+        }
+        assert.equal(rectsOverlap(geom.footer, focusRingBox), false, `${c.name}: footer overlaps ${a.id} focus ring`)
+        assert.equal(rectsOverlap(geom.hints, focusRingBox), false, `${c.name}: hints overlaps ${a.id} focus ring`)
+        const gap = geom.footer.top - focusRingBox.bottom
+        if (gap < minBtnGap) minBtnGap = gap
+        assert(gap >= 6 - 0.5, `${c.name}: ${a.id} focus-ring-to-footer gap ${gap.toFixed(1)}px < 6px`)
+      }
+
+      if (c.shot) {
+        await page.screenshot({ path: join(outDir, c.shot), animations: 'disabled' })
+      }
+      assert.deepEqual(errors, [], `${c.name}: unexpected errors`)
+      results.push({
+        name: c.name,
+        btnFocusToFooterGapPx: Number(minBtnGap.toFixed(1)),
+        footerToHintsGapPx: Number(hintsGap.toFixed(1)),
+        hintsAudioLocked: geom.hintsAudioLocked,
+      })
+    } finally {
+      await context.close()
+    }
+  }
+  return results
+}
+
 /** P2 negative controls: assertFullBleed MUST fail on 5px border, 24px left black bar, flat gray canvas, 59px top bar */
 async function verifyNegativeControls() {
   const width = 390
@@ -1809,6 +2741,12 @@ try {
       gate3: verifyGate3HoverThenFirstTouchArms,
       gate4: verifyGate4PortraitAtlasChapterTurnClearance,
       gate5: verifyGate5EntryHeroAndCombatLineClearance,
+      iosStandalone: verifyIosStandaloneChinRecovery,
+      safariBar: verifySafariFloatingBottomBar,
+      postPaint: verifyPostFirstPaintHeightExpansion,
+      footer: verifyTitleFooterMatrixAndScreenshots,
+      atlasCycle: verifyAtlasOpenThenSafariBarCycle,
+      portraitVv460: verifyPortraitCompactVv460TitleFooter,
     }
     assert(Object.hasOwn(runners, onlyGate), `Unknown RUN_R5_GATE=${onlyGate}`)
     const out = await runners[onlyGate]()
@@ -1872,6 +2810,12 @@ try {
       gate3HoverThenFirstTouch: await verifyGate3HoverThenFirstTouchArms(),
       gate4PortraitAtlasChapterTurn: await verifyGate4PortraitAtlasChapterTurnClearance(),
       gate5EntryHeroAndCombatLine: await verifyGate5EntryHeroAndCombatLineClearance(),
+      iosStandaloneChinRecovery: await verifyIosStandaloneChinRecovery(),
+      safariFloatingBottomBar: await verifySafariFloatingBottomBar(),
+      postFirstPaintHeightExpansion: await verifyPostFirstPaintHeightExpansion(),
+      titleFooterMatrix: await verifyTitleFooterMatrixAndScreenshots(),
+      atlasOpenThenSafariBarCycle: await verifyAtlasOpenThenSafariBarCycle(),
+      portraitCompactVv460TitleFooter: await verifyPortraitCompactVv460TitleFooter(),
       negativeControls: await verifyNegativeControls(),
     }
 

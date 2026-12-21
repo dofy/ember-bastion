@@ -9,6 +9,7 @@ export type FullscreenElementLike = {
   }
   setAttribute?: (name: string, value: string) => void
   removeAttribute?: (name: string) => void
+  getBoundingClientRect?: () => { width: number; height: number }
 }
 
 export type FullscreenDocumentLike = {
@@ -43,11 +44,18 @@ export type VisualViewportLike = {
 export type FullscreenWindowLike = {
   innerWidth?: number
   innerHeight?: number
+  screen?: {
+    width?: number
+    height?: number
+  }
   matchMedia?: (query: string) => { matches: boolean }
   visualViewport?: VisualViewportLike | null
   addEventListener(type: string, listener: () => void): void
   removeEventListener(type: string, listener: () => void): void
   requestAnimationFrame?: (cb: () => void) => number
+  cancelAnimationFrame?: (id: number) => void
+  setTimeout?: (cb: () => void, ms: number) => number
+  clearTimeout?: (id: number) => void
 }
 
 export type FullscreenEnv = {
@@ -171,47 +179,85 @@ export function syncVisualViewport(env?: FullscreenEnv): void {
     if (on) root?.setAttribute?.(name, 'true')
     else root?.removeAttribute?.(name)
   }
-  if (!vv || !vv.width || !vv.height || Math.abs(scale - 1) >= 0.02) {
+  const clearVvVars = () => {
     style.removeProperty('--vv-width')
     style.removeProperty('--vv-height')
     style.removeProperty('--vv-top')
     style.removeProperty('--vv-left')
     style.removeProperty('--vv-right-gap')
     style.removeProperty('--vv-bottom-gap')
+  }
+
+  const standalone = isStandalone(env)
+  setFlag('data-standalone', standalone)
+
+  const rawW = win?.innerWidth ?? vv?.width ?? 0
+  const rawH = win?.innerHeight ?? vv?.height ?? 0
+  let standaloneHeightPx: number | null = null
+  if (isIOS(env) && standalone && win?.screen?.width && win?.screen?.height && rawW > 0 && rawH > 0) {
+    const sw = win.screen.width
+    const sh = win.screen.height
+    const landscape = rawW >= rawH
+    const expectedW = landscape ? Math.max(sw, sh) : Math.min(sw, sh)
+    const expectedH = landscape ? Math.min(sw, sh) : Math.max(sw, sh)
+    const heightDiff = Math.round((expectedH - rawH) * 100) / 100
+    if (Math.abs(rawW - expectedW) <= 2 && heightDiff >= 1 && heightDiff <= 160) {
+      standaloneHeightPx = Math.round(expectedH * 100) / 100
+    }
+  }
+  if (standaloneHeightPx !== null) {
+    style.setProperty('--ios-standalone-h', `${standaloneHeightPx}px`)
+  } else {
+    style.removeProperty('--ios-standalone-h')
+  }
+
+  const rootRect = root?.getBoundingClientRect?.()
+
+  if (standalone) {
+    clearVvVars()
+    if (Math.abs(scale - 1) >= 0.02) {
+      setFlag('data-vv-portrait-compact', false)
+      setFlag('data-vv-short', false)
+      setFlag('data-vv-compact-h', false)
+      return
+    }
+    const effW = Math.max(rawW, rootRect?.width ?? 0)
+    const effH = standaloneHeightPx ?? Math.max(rawH, rootRect?.height ?? 0)
+    setFlag('data-vv-portrait-compact', effH > 0 && effH > effW && effH <= 705)
+    setFlag('data-vv-short', effH > 0 && effH <= 340)
+    setFlag('data-vv-compact-h', effH > 0 && effH <= 480)
+    return
+  }
+
+  if (!vv || !vv.width || !vv.height || Math.abs(scale - 1) >= 0.02) {
+    clearVvVars()
     setFlag('data-vv-portrait-compact', false)
     setFlag('data-vv-short', false)
     setFlag('data-vv-compact-h', false)
     return
   }
+  const stageW = Math.max(win?.innerWidth ?? 0, rootRect?.width ?? 0)
+  const stageH = Math.max(win?.innerHeight ?? 0, rootRect?.height ?? 0)
   const top = Math.max(0, Math.round((vv.offsetTop ?? 0) * 100) / 100)
   const left = Math.max(0, Math.round((vv.offsetLeft ?? 0) * 100) / 100)
   const width = Math.round(vv.width * 100) / 100
   const height = Math.round(vv.height * 100) / 100
   const rightGap =
-    win?.innerWidth !== undefined
-      ? Math.max(0, Math.round((win.innerWidth - (left + width)) * 100) / 100)
-      : 0
+    stageW > 0 ? Math.max(0, Math.round((stageW - (left + width)) * 100) / 100) : 0
   const bottomGap =
-    win?.innerHeight !== undefined
-      ? Math.max(0, Math.round((win.innerHeight - (top + height)) * 100) / 100)
-      : 0
+    stageH > 0 ? Math.max(0, Math.round((stageH - (top + height)) * 100) / 100) : 0
   setFlag('data-vv-portrait-compact', height > width && height <= 705)
   setFlag('data-vv-short', height <= 340)
   setFlag('data-vv-compact-h', height <= 480)
-  const matchesLayout =
+  const matchesStage =
     top === 0 &&
     left === 0 &&
-    win?.innerWidth !== undefined &&
-    win?.innerHeight !== undefined &&
-    Math.abs(width - win.innerWidth) < 0.5 &&
-    Math.abs(height - win.innerHeight) < 0.5
-  if (matchesLayout) {
-    style.removeProperty('--vv-width')
-    style.removeProperty('--vv-height')
-    style.removeProperty('--vv-top')
-    style.removeProperty('--vv-left')
-    style.removeProperty('--vv-right-gap')
-    style.removeProperty('--vv-bottom-gap')
+    stageW > 0 &&
+    stageH > 0 &&
+    Math.abs(width - stageW) < 0.5 &&
+    Math.abs(height - stageH) < 0.5
+  if (matchesStage) {
+    clearVvVars()
     return
   }
   style.setProperty('--vv-width', `${width}px`)
@@ -234,31 +280,85 @@ export function createFullscreenController(
     ...(options.target ? { target: options.target } : {}),
   }
 
-  const triggerResize = () => {
+  let destroyed = false
+  let pendingRaf: number | null = null
+  const pendingTimers = new Set<number>()
+
+  const scheduleTimer = (cb: () => void, ms: number): number => {
+    const fn = win?.setTimeout
+      ? (handler: () => void, delay: number) => win.setTimeout!(handler, delay)
+      : (handler: () => void, delay: number) => Number(globalThis.setTimeout(handler, delay))
+    let id = 0
+    id = fn(() => {
+      pendingTimers.delete(id)
+      if (!destroyed) cb()
+    }, ms)
+    pendingTimers.add(id)
+    return id
+  }
+
+  const clearAllTimers = () => {
+    const clearFn = win?.clearTimeout
+      ? (id: number) => win.clearTimeout!(id)
+      : (id: number) => globalThis.clearTimeout(id)
+    for (const id of pendingTimers) {
+      clearFn(id)
+    }
+    pendingTimers.clear()
+    if (pendingRaf !== null) {
+      win?.cancelAnimationFrame?.(pendingRaf)
+      pendingRaf = null
+    }
+  }
+
+  const syncAndResize = () => {
+    if (destroyed) return
     syncVisualViewport(env)
     options.onResize()
+  }
+
+  const scheduleSettle = (includeDelayedTimers: boolean) => {
+    clearAllTimers()
     if (win?.requestAnimationFrame) {
-      win.requestAnimationFrame(() => {
-        syncVisualViewport(env)
-        options.onResize()
+      pendingRaf = win.requestAnimationFrame(() => {
+        pendingRaf = null
+        syncAndResize()
       })
     }
+    if (includeDelayedTimers) {
+      scheduleTimer(syncAndResize, 150)
+      scheduleTimer(syncAndResize, 400)
+    }
+  }
+
+  const triggerResize = (withDelayedSettle = false) => {
+    if (destroyed) return
+    syncVisualViewport(env)
+    options.onResize()
+    scheduleSettle(withDelayedSettle)
   }
 
   const onFsChange = () => {
     options.onStateChange?.(isFullscreen(env) || isStandalone(env))
-    triggerResize()
+    triggerResize(false)
   }
 
   const onViewportChange = () => {
-    triggerResize()
+    triggerResize(false)
+  }
+
+  const onOrientationOrPageShow = () => {
+    triggerResize(true)
   }
 
   syncVisualViewport(env)
+  scheduleSettle(true)
   doc?.addEventListener('fullscreenchange', onFsChange)
   doc?.addEventListener('webkitfullscreenchange', onFsChange)
   win?.addEventListener('resize', onViewportChange)
-  win?.addEventListener('orientationchange', onViewportChange)
+  win?.addEventListener('orientationchange', onOrientationOrPageShow)
+  win?.addEventListener('pageshow', onOrientationOrPageShow)
+  win?.addEventListener('load', onViewportChange)
   win?.visualViewport?.addEventListener('resize', onViewportChange)
   win?.visualViewport?.addEventListener('scroll', onViewportChange)
 
@@ -269,10 +369,14 @@ export function createFullscreenController(
     isIOS: () => isIOS(env),
     toggle: () => toggleFullscreen(env),
     destroy() {
+      destroyed = true
+      clearAllTimers()
       doc?.removeEventListener('fullscreenchange', onFsChange)
       doc?.removeEventListener('webkitfullscreenchange', onFsChange)
       win?.removeEventListener('resize', onViewportChange)
-      win?.removeEventListener('orientationchange', onViewportChange)
+      win?.removeEventListener('orientationchange', onOrientationOrPageShow)
+      win?.removeEventListener('pageshow', onOrientationOrPageShow)
+      win?.removeEventListener('load', onViewportChange)
       win?.visualViewport?.removeEventListener('resize', onViewportChange)
       win?.visualViewport?.removeEventListener('scroll', onViewportChange)
     },
