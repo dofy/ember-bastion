@@ -312,6 +312,7 @@ main:has(#achievements:not([hidden])) #input-hints[popover]:popover-open {
     position: relative;
     inset: auto;
     transform: none;
+    min-height: 46px;
     flex-shrink: 0;
     pointer-events: auto;
     white-space: nowrap;

@@ -272,3 +272,40 @@ test('isolated future progress requires real sets, 24/25/36 simultaneous stars, 
   equal(bookProgress([...seen, ...seen, 'unknown'], roster), 34)
   equal(bookProgress(Array(34).fill('unknown')), 0)
 })
+
+test('cross-tab talent purchases survive achievement observe, 18/25 stays locked, and clean reload is read-only', async () => {
+  const { start, store, open, memory, win } = fixture({
+    ...fresh(),
+    campaignStars: Object.fromEntries(storyIds.slice(0, 6).map((id) => [id, 3])),
+  })
+  const tabB = open()
+  equal(await tabB.changeTalents('bow', 0), 'ok')
+  equal(await tabB.changeTalents('magic', 1), 'ok')
+  const game = start()
+  ok(game.build('ford', 'bow'))
+  store.observe(game, { type: 'tower.build', towerKind: 'bow', siteId: 'ford' })
+  win(game)
+  const latest = open().data
+  deepEqual(latest.talents, { bow: 1, magic: 1 })
+  equal(latest.talentRevision, 2)
+  const firstStamp = latest.unlocked['ach.challenge.only_archer']
+  ok(typeof firstStamp === 'number')
+  store.discover('egg.s01.fluffy_sheep')
+  equal(open().data.unlocked['ach.challenge.only_archer'], firstStamp)
+  // 18 earned stars across M3 cannot reach or mis-unlock the 25-star milestone.
+  const seeded = decode(JSON.parse(memory.get(saveKey)!))
+  seeded.progress['ach.prog.upgrades_25'] = 25
+  memory.set(saveKey, JSON.stringify(seeded))
+  let writes = 0
+  const spyStorage = {
+    getItem: (k: string) => memory.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      writes++
+      memory.set(k, v)
+    },
+  }
+  const reloaded = new CampaignStore(() => spyStorage)
+  equal(reloaded.data.progress['ach.prog.upgrades_25'], 18)
+  equal(reloaded.data.unlocked['ach.prog.upgrades_25'], undefined)
+  equal(writes, 0)
+})
