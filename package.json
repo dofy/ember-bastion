@@ -3,7 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "lint": "oxlint --deny-warnings src test scripts vite.config.ts",
@@ -12,11 +14,13 @@
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1",
     "offline": "node scripts/offline.mjs",
+    "test:touch": "node scripts/touch.mjs",
     "check": "npm run lint && npm run typecheck && npm test && npm run build"
   },
   "devDependencies": {
     "@types/node": "24.19.5",
     "oxlint": "1.98.0",
+    "playwright-core": "1.66.1",
     "typescript": "7.1.2",
     "vite": "8.4.4"
   }

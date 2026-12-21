@@ -1,0 +1,118 @@
+import { Brush, ink, shade } from './brush.ts'
+import type { Enemy, Guard } from '../battle/game.ts'
+import { guardHp } from '../battle/game.ts'
+import { foes } from '../battle/roster.ts'
+
+function health(b: Brush, y: number, fraction: number, enemy = true) {
+  if (fraction >= 1) return
+  b.oval(0, y, 15, 2.7, ink)
+  b.c.fillStyle = ink
+  b.c.fillRect(-14, y - 2.5, 28, 5)
+  b.c.fillStyle = enemy ? '#ff5942' : '#55ee78'
+  b.c.fillRect(-13, y - 1.5, 26 * fraction, 3)
+}
+
+function feet(b: Brush, step: number) {
+  b.oval(-4 + step, -2, 4, 3, '#674232', ink, 1.8)
+  b.oval(5 - step, -2, 4, 3, '#674232', ink, 1.8)
+}
+
+function goblin(b: Brush) {
+  b.path('M-8 -6L-5 -17 5 -19 9 -6Z', '#a33321', ink, 2.2)
+  b.path('M-6 -12L-14 -22 -5 -20Q0 -27 7 -22L14 -23 10 -17 10 -11 5 -8 -4 -9Z', '#6B8058', ink, 2.3)
+  b.path('M-8 -20L-2 -22 6 -21 0 -18 -5 -16Z', '#a8be6f')
+  b.path('M-2 -16L9 -16 6 -12 1 -12Z', ink)
+  b.oval(2, -14, 1.3, 1.4, '#ff512e')
+  b.oval(7, -14, 1.1, 1.2, '#ff512e')
+  b.path('M10 -5L11 -12 16 -16 14 -6Z', '#dedcc5', ink, 1.8)
+}
+
+function brute(b: Brush) {
+  b.path('M-11 -5L-14 -19 -10 -24 6 -26 13 -18 10 -6Z', '#75643f', ink, 2.4)
+  b.path('M-9 -6L6 -25 10 -22 -4 -5Z', '#523836', ink, 1.5)
+  b.path('M-7 -21L-8 -32 1 -34 10 -31 12 -22 7 -16 -3 -16Z', '#84944d', ink, 2.4)
+  b.path('M-6 -30L0 -33 7 -31 -3 -27Z', '#c1bd6b')
+  b.path('M-2 -26L11 -26 7 -22 1 -22Z', ink)
+  b.oval(4, -24, 2, 1.5, '#ff4927')
+  b.path('M-1 -16L-4 -22 2 -18 9 -19 12 -23 10 -16Z', '#ffe4a3', ink, 1.2)
+  b.path('M-14 -12L-18 -25 -13 -23 -11 -32 -3 -22 -2 -15Z', '#585362', ink, 2.1)
+  b.path('M12 -7L14 -21 20 -30 20 -15 16 -6Z', '#dbd7c1', ink, 2)
+}
+
+function armored(b: Brush) {
+  b.path('M-13 -5L-12 -24 10 -23 14 -6Z', '#4b4a54', ink, 2.6)
+  b.path('M-9 -18L-10 -33 1 -38 10 -32 10 -19 4 -14Z', '#3A373E', ink, 2.8)
+  b.path('M-9 -30L0 -36 8 -32 -2 -31 -5 -23Z', '#9aa6b4')
+  b.path('M-6 -26L10 -28 10 -22 -6 -20Z', ink)
+  b.path('M-3 -25L8 -26 6 -23 0 -23Z', '#ff502c')
+  b.path('M-1 -30L3 -31 5 -16 1 -14Z', '#87878e', ink, 1.3)
+  b.path('M-10 -17L-18 -26 -15 -13 -20 -15 -14 -7Z', '#91929f', ink, 2)
+  b.path('M-6 -17L6 -22 18 -17 16 -4 5 2 -6 -3Z', '#555362', ink, 2.4)
+  b.path('M-4 -14L6 -18 15 -15 14 -12 6 -14 -3 -10Z', '#dbe0e3')
+  b.path('M1 -9L6 -14 11 -9 6 -3Z', '#d34125', ink, 1.8)
+}
+
+function wolf(b: Brush, step: number) {
+  b.at(-4, -8, 0.89, () => goblin(b))
+  b.path('M-7 -14L-23 -24 -24 -18 -16 -8 -7 -6Z', '#6b6665', ink, 2.4)
+  b.path('M-12 -4L-16 -13 -7 -17 4 -15 11 -24 15 -18 23 -15 25 -9 13 -7 9 -2Z', '#494554', ink, 2.6)
+  b.path('M9 -18L13 -13 21 -13 11 -10 3 -5 4 -12 -4 -10Z', '#9a8b76')
+  b.oval(15, -14, 2, 1.4, '#ff4e18', ink, 1)
+  for (const d of [-1, 1]) b.oval(d * (11 - step), -3, 5, 2.7, '#615562', ink, 2)
+  b.path('M1 -19L19 -34 24 -34 22 -29Z', '#f0e3bb', ink, 1.6)
+}
+
+function shaman(b: Brush) {
+  b.path('M-15 -4L-7 -25 7 -22 12 -6 3 -7 -2 -2 -5 -6Z', '#64337d', ink, 2.5)
+  b.path('M-8 -18L-14 -33 -9 -30 -7 -40 -3 -28 6 -27 11 -37 11 -30 16 -32 9 -20Z', '#dfc6a1', ink, 2)
+  b.path('M-7 -25L0 -30 10 -26 8 -19 4 -13 -1 -13Z', '#fff2c9', ink, 2.2)
+  b.oval(0, -22, 2.2, 2.6, ink)
+  b.oval(6, -22, 2, 2.6, ink)
+  b.path('M14 -3L16 -29', null, ink, 4)
+  b.path('M14 -3L16 -29', null, '#bd8659', 2)
+  b.path('M12 -25L13 -37 16 -34 19 -42 22 -31 19 -25Z', '#f87a33', ink, 1.6)
+  b.oval(17, -30, 2, 4, '#ffed62')
+}
+
+export function drawEnemy(b: Brush, e: Enemy, t: number, flip: boolean) {
+  const stride = Math.sin(e.progress * 0.16 + e.id)
+  const large = e.kind !== 'imp'
+  b.oval(1, 0, large ? 16 : 11, 5, shade)
+  b.at(0, -Math.abs(stride) * 2, 1, () => {
+    if (flip) b.c.scale(-1, 1)
+    if (e.kind !== 'wolf') feet(b, stride * 2.3)
+    switch (e.kind) {
+      case 'imp':
+        goblin(b)
+        break
+      case 'brute':
+        brute(b)
+        break
+      case 'knight':
+        armored(b)
+        break
+      case 'wolf':
+        wolf(b, stride * 4)
+        break
+      case 'shaman':
+        shaman(b)
+        b.glow(17, -30, 12 + Math.sin(t * 6) * 2, '#ff8b3866')
+        break
+    }
+    if (e.hit > 0) b.glow(1, -15, 25, '#fffbeccc')
+  })
+  health(b, large ? -48 : -32, e.hp / foes[e.kind].hp)
+}
+
+export function drawGuard(b: Brush, g: Guard, t: number) {
+  b.oval(1, 0, 10, 4, shade)
+  feet(b, g.target ? 0 : Math.sin(t * 3))
+  b.path('M-8 -5L-7 -16 6 -15 9 -4Z', '#3869B0', ink, 2)
+  b.oval(0, -17, 7, 7, '#f7b570', ink, 2)
+  b.path('M-9 -17Q-8 -29 0 -27Q9 -27 9 -17L3 -19 2 -14 -1 -14 -2 -19Z', '#a4c4e2', ink, 2.3)
+  b.path('M-7 -21L7 -21 5 -24 -5 -24Z', '#2776cd')
+  b.path('M-10 -11L-3 -14 3 -11 2 -3 -3 0 -10 -4Z', '#3774c3', ink, 2)
+  b.path('M-6 -8H0M-3 -11V-4', null, '#ffdb78', 1.5)
+  b.at(8, -6, 1, () => b.path('M-2 3L-2 -13 0 -17 3 -13 2 3Z', '#e7f3ff', ink, 1.8), g.cool > 0.7 ? 1.1 : 0.3)
+  health(b, -32, g.hp / guardHp, false)
+}

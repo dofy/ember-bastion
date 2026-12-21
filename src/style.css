@@ -1,139 +1,482 @@
 * {
   box-sizing: border-box;
 }
+:root {
+  --ink: #1e1714;
+  --brass: #ac8142;
+  --gold: #ffda78;
+  --top: 14px;
+  --bottom: 16px;
+  --left: 17px;
+  --right: 17px;
+}
 body {
   margin: 0;
+  color: #fff5dd;
   background: #172d31;
-  color: #ffebae;
-  font-family: 'Songti SC', 'Noto Serif SC', serif;
-  user-select: none;
+  font:
+    700 16px/1.25 system-ui,
+    sans-serif;
 }
 main {
   position: fixed;
-  inset: 0;
+  inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+  user-select: none;
+  overscroll-behavior: none;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+main[data-input='touch'] :focus {
+  outline: none;
+}
+main[data-input='keys'] #ring {
+  outline: 3px solid #ffe787;
+}
+main[data-input='keys'] #summon::before {
+  content: '[Space] ';
+  position: static;
+}
+main[data-input='keys'] #ring button:not(.close)::after {
+  content: attr(data-key);
+  position: absolute;
+  left: -3px;
+  top: -5px;
+  background: var(--ink);
+  font-size: 12px;
+  border-radius: 5px;
+  padding: 1px 3px;
+}
+main[data-input='keys'] #ring .close {
+  font-size: 0;
+}
+main[data-input='keys'] #ring .close::after {
+  content: 'Esc';
+  font-size: 14px;
+}
+#cancel {
+  bottom: var(--bottom);
+  right: var(--right);
+  padding: 0 12px;
+}
+main:has(#cancel:not([hidden])) :is(#summon, #level) {
+  display: none;
+}
+main:has(#cancel:not([hidden])) output {
+  left: var(--left);
+  transform: none;
+  max-width: calc(100% - 116px);
+}
+main:has(output:not(:empty)) #scout {
+  display: none;
+}
+
+button {
+  min-width: 44px;
+  min-height: 44px;
+  position: relative;
+}
+button::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+}
+main:has(output:not(:empty)) #incoming {
+  visibility: hidden;
 }
 canvas {
   display: block;
   width: 100%;
   height: 100%;
+}
+button {
+  cursor: pointer;
+  font: inherit;
   touch-action: manipulation;
+  color: var(--gold);
+  padding: 0;
+  border: 0;
+}
+button:active {
+  filter: brightness(0.85);
+}
+button:focus-visible,
+canvas:focus-visible {
+  outline: 3px solid #ffe787;
+  outline-offset: 3px;
 }
 canvas:focus-visible {
-  outline: 3px solid #ffda75;
   outline-offset: -3px;
 }
-header,
-output {
+svg {
+  display: block;
+  stroke: var(--ink);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  width: 28px;
   pointer-events: none;
-  position: absolute;
+}
+[hidden],
+output:empty {
+  display: none !important;
+}
+.panel,
+#summon,
+#ring button,
+dialog button {
   text-shadow: 0 2px 1px #160d0a;
-  background: linear-gradient(#3b3530, #241f1c);
-  border: 2px solid #8f6b36;
+  background: linear-gradient(#47342af2, #231a14f5);
+  border: 2px solid var(--brass);
   box-shadow:
     inset 0 0 0 2px #33251b,
-    0 0 0 3px #1e1714,
+    0 0 0 3px var(--ink),
     0 5px 0 2px #10151470;
+  border-radius: 12px;
+}
+main > :not(canvas, dialog) {
+  position: absolute;
 }
 header {
-  left: max(2.6vw, env(safe-area-inset-left));
-  top: max(3.6vh, env(safe-area-inset-top));
-  padding: 0.38em 1.26em 0.46em 2.55em;
-  margin-left: 0.66em;
-  font-size: clamp(14px, 1.55vw, 24px);
-  line-height: 1.15;
-  border-radius: 6px 13px 13px 6px;
+  display: flex;
+  align-items: center;
+  top: var(--top);
+  left: var(--left);
+  height: 44px;
+  gap: 16px;
+  padding: 0 14px;
+  pointer-events: none;
 }
-svg {
-  position: absolute;
-  width: 2.9em;
-  left: -0.84em;
-  top: 50%;
-  transform: translateY(-48%);
-  filter: drop-shadow(1px 3px 1px #120d0a85);
+header div {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
 }
-header::after {
-  content: '';
-  position: absolute;
-  background: #c79349;
-  width: 0.3em;
-  height: 0.3em;
-  top: 47%;
-  right: 0.4em;
-  transform: rotate(45deg);
+#gold {
+  color: var(--gold);
 }
-span {
-  display: block;
-  font:
-    bold max(0.53em, 10px) / 1.3 system-ui,
-    sans-serif;
-  color: #e5a93b;
-  letter-spacing: 0.36em;
+#pause {
+  top: var(--top);
+  right: var(--right);
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
 }
-h1 {
-  margin: 0.05em 0 0;
-  font-size: 1.12em;
-  letter-spacing: 0.12em;
+#pause:hover,
+#summon:hover,
+dialog button:hover {
+  filter: brightness(1.17);
 }
-output {
-  text-align: center;
+#incoming {
+  transform: translate(-50%, -50%);
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: conic-gradient(#ffd866 var(--time, 100%), #56372b 0);
+  box-shadow:
+    0 0 0 2px var(--ink),
+    0 4px 0 2px #25150675;
+}
+#incoming svg {
+  width: 100%;
+  padding: 3px;
+}
+@media (hover: hover) {
+  main:not([data-input='touch']) #incoming:hover svg {
+    transform: scale(1.12);
+  }
+}
+#scout {
   left: 50%;
+  top: var(--top);
   transform: translateX(-50%);
-  bottom: max(3.3vh, env(safe-area-inset-bottom));
-  font:
-    600 clamp(12px, 1.05vw, 17px) / 1.5 system-ui,
-    sans-serif;
-  padding: 0.62em 1.25em;
-  border-radius: 12px;
-  white-space: nowrap;
-}
-output strong {
-  color: #ffcc61;
-  margin-right: 0.8em;
-}
-output:empty {
+  padding: 8px 14px;
+  max-width: 94%;
+  pointer-events: none;
   display: none;
 }
-#instructions {
+#incoming[aria-expanded='true'] + #scout {
+  display: block;
+}
+@media (hover: hover) {
+  main:not([data-input='touch']) #incoming:hover + #scout {
+    display: block;
+  }
+}
+#level {
+  bottom: var(--bottom);
+  left: var(--left);
+  font-family: 'Songti SC', serif;
+  letter-spacing: 0.16em;
+  padding: 8px 14px;
+  color: var(--gold);
+  pointer-events: none;
+}
+#level:before {
+  content: '◆';
+  display: inline-block;
+  color: #e58635;
+  padding-right: 0.52em;
+}
+#summon,
+dialog button {
+  color: #fff6c2;
+  padding: 10px 18px;
+  background: linear-gradient(#d85825, #942a1e);
+  border-color: #f3af45;
+  font-size: 17px;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+#summon {
+  bottom: var(--bottom);
+  right: var(--right);
+}
+#summon::after {
+  content: '▶';
+  font-size: 0.8em;
+  color: #ffda78;
+  margin-left: 8px;
+}
+#ring {
+  width: 136px;
+  height: 136px;
+  transform: translate(-50%, -50%);
+  border: 2px solid #ffe680cf;
+  background: radial-gradient(transparent 22%, #33261361 75%);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px #3925188c;
+  pointer-events: none;
+  z-index: 2;
+}
+#ring button {
+  pointer-events: auto;
   position: absolute;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  width: 51px;
+  height: 51px;
+  background: radial-gradient(circle at 35% 20%, var(--color), #221b1b);
+  border-color: #ffce62;
+}
+#ring button:hover {
+  border-color: #fffcad;
+}
+#ring button svg {
+  width: 32px;
+  margin-top: -5px;
+}
+#ring button small {
+  position: absolute;
+  bottom: -11px;
+  font: 800 13px/1.25 system-ui;
+  color: var(--gold);
+  background: #372519;
+  border: 2px solid var(--ink);
+  padding: 0 6px;
+  border-radius: 9px;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+#ring button[aria-disabled='true'] {
+  border-color: #978577;
+  background: #514942;
+}
+#ring button[aria-disabled='true'] svg {
+  filter: grayscale(1);
+}
+#ring button[aria-disabled='true'] small {
+  color: #ff8274;
+}
+#ring button.confirm {
+  background: linear-gradient(#62be60, #196639);
+  border-color: #ffec92;
+}
+#ring button.confirm svg {
+  margin: 0;
+}
+#ring button.close {
+  width: 44px;
+  height: 44px;
+  left: 50%;
+  top: 50%;
+  background: #492b1e;
+  font-size: 18px;
+}
+output {
+  bottom: var(--bottom);
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  color: #ffefcf;
+  padding: 9px 15px;
+  pointer-events: none;
+  width: max-content;
+  max-width: 95%;
+  font-size: 14px;
+  line-height: 1.5;
+  text-wrap: balance;
+}
+output strong {
+  color: var(--gold);
+  margin-right: 10px;
+}
+dialog.panel {
+  color: #ffe5b2;
+  padding: 27px;
+  text-align: center;
+  max-width: calc(94vw - env(safe-area-inset-left) - env(safe-area-inset-right));
+  max-height: calc(96dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  background: linear-gradient(#513a2e, #291c1a);
+}
+dialog::backdrop {
+  background: #0c1c26a6;
+}
+dialog small {
+  color: #efbf65;
+  letter-spacing: 0.16em;
+}
+dialog h1 {
+  font-family: 'Songti SC', serif;
+  margin: 12px 0;
+}
+dialog p {
+  font-size: 15px;
+  margin: 0 auto 24px;
+}
+dialog button {
+  margin: 6px 8px;
+}
+#resume {
+  background: linear-gradient(#528743, #365821);
+}
+.sr {
   width: 1px;
   height: 1px;
   clip-path: inset(50%);
   overflow: hidden;
 }
-@media (max-width: 530px), (max-height: 450px) {
+@media (max-width: 850px), (max-height: 480px) {
+  :root {
+    --top: 9px;
+    --bottom: 10px;
+    --left: 10px;
+    --right: 10px;
+  }
   header {
-    top: max(14px, env(safe-area-inset-top));
-    left: max(15px, env(safe-area-inset-left));
+    gap: 10px;
+    padding: 0 9px;
+    height: 36px;
+  }
+  header div {
+    font-size: 15px;
+    gap: 3px;
+  }
+  header svg {
+    width: 22px;
+  }
+  #pause svg {
+    width: 23px;
+  }
+  #summon,
+  #level {
+    font-size: 14px;
+    padding: 8px 11px;
+  }
+  #incoming {
+    width: 44px;
+    height: 44px;
+  }
+  #scout {
+    top: auto;
+    bottom: 64px;
+    font-size: 13px;
+    width: max-content;
   }
   output {
-    max-width: 93%;
-    white-space: normal;
-    padding: 0.5em 0.75em;
+    font-size: 12px;
+    padding: 5px 9px;
   }
-}
-
-@media (orientation: portrait) and (max-aspect-ratio: 4/5) and (min-aspect-ratio: 1/2) {
-  header {
-    left: auto;
-    right: max(14px, env(safe-area-inset-right));
+  output strong {
+    margin-right: 6px;
   }
-}
-
-/* Preserve the silhouette of the gate and the sails on short displays. */
-@media (orientation: portrait) and (min-aspect-ratio: 1/2) and (max-width: 490px),
-  (orientation: landscape) and (max-width: 660px) {
-  header {
-    padding: 0.38em 0.62em;
-    margin-left: 0;
-    font-size: 13px;
-    border-radius: 8px;
-    top: max(10px, env(safe-area-inset-top));
-  }
-  header svg,
-  header::after {
+  main:has(output:not(:empty)) :is(#level, #summon) {
     display: none;
   }
-  header span {
-    font-size: 9px;
+  #ring button {
+    width: 48px;
+    height: 48px;
+  }
+  #ring button svg {
+    width: 27px;
+  }
+}
+@media (orientation: portrait) and (min-aspect-ratio: 1/2) {
+  header {
+    height: 30px;
+    gap: 7px;
+  }
+  header div {
+    font-size: 13px;
+  }
+  header svg {
+    width: 19px;
+  }
+}
+@media (orientation: landscape) and (max-height: 480px) {
+  header {
+    gap: 6px;
+    padding: 0 6px;
+    height: 30px;
+  }
+  header div {
+    font-size: 13px;
+    gap: 2px;
+  }
+  header svg {
+    width: 18px;
+  }
+}
+@media (max-width: 430px) {
+  main[data-input='keys']:has(#summon:not([hidden])) #level {
+    display: none;
+  }
+  main:has(#cancel:not([hidden])) output strong {
+    display: none;
+  }
+  output strong {
+    display: block;
+    margin: 0;
+  }
+  #level {
+    font-size: 13px;
+    letter-spacing: 0.08em;
+  }
+}
+@media (orientation: portrait) and (max-height: 680px) {
+  #scout {
+    bottom: var(--bottom);
+    text-align: center;
+    text-wrap: balance;
+  }
+  #incoming[aria-expanded='true'] ~ :is(#level, #summon) {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #ring {
+    animation: open 0.12s ease-out;
+  }
+  @keyframes open {
+    from {
+      opacity: 0.25;
+    }
   }
 }

@@ -2,7 +2,7 @@ import { gate, point, route, sites, stream, type View, type Point } from '../wor
 import { Brush, random, type Context } from './brush.ts'
 import { bridge, bridgeCenter, creek, flowerPatch, meadow, trail } from './ground.ts'
 import { broadleaf, crag, pine, rock } from './woods.ts'
-import { flame, fort, pad, sign, pennant } from './bastion.ts'
+import { flame, fort, pad, pennant } from './bastion.ts'
 import { butterfly, falls, fence, marker, mill, sails } from './accents.ts'
 
 const millFoot = (view: View) => (view.portrait ? point(102, 952) : point(332, 202))
@@ -153,7 +153,7 @@ export function landscape(c: Context, view: View) {
   c.restore()
 }
 
-export function motion(c: Context, view: View, t: number, active: number, hover: number) {
+export function motion(c: Context, view: View, t: number) {
   const b = new Brush(c)
   const door = view.project(gate)
   for (const side of [-1, 1]) {
@@ -186,19 +186,4 @@ export function motion(c: Context, view: View, t: number, active: number, hover:
     b.glow(pos.x, pos.y, glow * 6 + 1, '#ffee6166')
     b.oval(pos.x, pos.y, 1.2 * glow, 1.05 * glow, '#ffffb1')
   }
-  sites.forEach((site, i) => {
-    const p = view.project(site)
-    const lit = i === active || i === hover
-    b.at(p.x, p.y, 1, () => sign(b, lit))
-    if (!lit) return
-    c.save()
-    c.setLineDash([6, 4])
-    b.oval(p.x, p.y, 42, 24, '#ffe99024', '#FFE680', 3.4)
-    c.restore()
-    if (i === active) {
-      b.at(p.x, p.y - 43 + 3 * Math.sin(4 * t), 1, () =>
-        b.path('M-12 -11L0 -7 12 -11 0 1Z', '#ffdf70', '#502f1f', 3),
-      )
-    }
-  })
 }

@@ -5,15 +5,16 @@ export const distance = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.y - a.y)
 // Coordinates on the valley floor. Upright scenery is projected at its feet.
 export const gate = point(1053, 271)
 export const sites = [
-  { x: 326, y: 276, name: '渡口', detail: '风车下的桥头，扼守入谷的隘口。' },
-  { x: 491, y: 331, name: '鹿角坪', detail: '两段山道在这里隔坡相望。' },
-  { x: 706, y: 147, name: '青松坡', detail: '俯瞰松林下的第一道急弯。' },
-  { x: 421, y: 532, name: '碎石滩', detail: '临近溪岸，正对山道下坡。' },
-  { x: 689, y: 462, name: '回风丘', detail: '三面环路，谷风在此回旋。' },
-  { x: 788, y: 304, name: '白蕊岗', detail: '隔着山脊，可望见两条长坡。' },
-  { x: 959, y: 546, name: '暮草甸', detail: '顺着最后一道弯望向城门。' },
-  { x: 1001, y: 442, name: '烽门前哨', detail: '抵达城门前的最后一道岗。' },
-]
+  { id: 'ford', x: 326, y: 276, name: '渡口', detail: '风车下的桥头，扼守入谷的隘口。' },
+  { id: 'antler', x: 491, y: 331, name: '鹿角坪', detail: '两段山道在这里隔坡相望。' },
+  { id: 'pine', x: 706, y: 147, name: '青松坡', detail: '俯瞰松林下的第一道急弯。' },
+  { id: 'bank', x: 421, y: 532, name: '碎石滩', detail: '临近溪岸，正对山道下坡。' },
+  { id: 'bend', x: 689, y: 462, name: '回风丘', detail: '三面环路，谷风在此回旋。' },
+  { id: 'ridge', x: 788, y: 304, name: '白蕊岗', detail: '隔着山脊，可望见两条长坡。' },
+  { id: 'meadow', x: 959, y: 579, name: '暮草甸', detail: '顺着最后一道弯望向城门。' },
+  { id: 'gate', x: 1001, y: 442, name: '烽门前哨', detail: '抵达城门前的最后一道岗。' },
+] as const
+export type Site = (typeof sites)[number]
 
 export const spawn = point(85, 413)
 const road = [
@@ -79,7 +80,8 @@ export function viewport(width: number, height: number, dpr: number) {
   const portrait = height > width
   const long = Math.max(width, height)
   const short = Math.min(width, height)
-  const scale = Math.min(long / 1280, short / 720)
+  // Keep enough sky above the gate for the portrait HUD.
+  const scale = Math.min((portrait ? Math.max(long - 96, long * 0.7) : long) / 1280, short / 720)
   // Keep two backing stores within a bounded memory budget on dense displays.
   const density = Math.min(dpr, 4096 / long, Math.sqrt(6_000_000 / (width * height)))
   const project = ({ x, y }: Point) => (portrait ? point(y, 1280 - x) : point(x, y))
@@ -111,11 +113,12 @@ export function viewport(width: number, height: number, dpr: number) {
 export type View = ReturnType<typeof viewport>
 
 export function siteAt(view: View, p: Point) {
-  const world = view.world(p)
-  let nearest = Math.max(40, 23 / view.scale)
+  // Square hit areas keep all four corners reachable after scaling.
+  let nearest = Math.max(39 * view.scale, 23)
   let index = -1
   sites.forEach((site, i) => {
-    const d = distance(site, world)
+    const center = view.screen(site)
+    const d = Math.max(Math.abs(p.x - center.x), Math.abs(p.y - center.y))
     if (d <= nearest) {
       index = i
       nearest = d
