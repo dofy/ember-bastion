@@ -901,3 +901,38 @@ test('dispose removes all listeners, stops timers, and closes AudioContext', () 
   h.engine.dispose()
   equal(ctx.closeCalls, 1)
 })
+
+test('subscribeUnlock emits transitions on unlock, interruption, and dispose without creating AudioContext early', () => {
+  const h = createHarness()
+  const states: boolean[] = []
+  const unsub = h.engine.subscribeUnlock((next) => states.push(next))
+  try {
+    equal(h.engine.isUnlocked(), false)
+    equal(h.contexts.length, 0)
+
+    h.win.dispatch('pointerdown', { pointerType: 'mouse' })
+    equal(h.engine.isUnlocked(), true)
+    deepEqual(states, [true])
+
+    // Duplicate gestures while unlocked do not re-emit
+    h.win.dispatch('keydown', { key: 'Enter' })
+    deepEqual(states, [true])
+
+    // Interruption transitions back to false; recovery transitions to true
+    const ctx = h.contexts[0]!
+    ctx.state = 'interrupted'
+    ctx.emitStateChange()
+    equal(h.engine.isUnlocked(), false)
+    deepEqual(states, [true, false])
+
+    h.win.dispatch('click')
+    equal(h.engine.isUnlocked(), true)
+    deepEqual(states, [true, false, true])
+
+    unsub()
+    h.engine.dispose()
+    deepEqual(states, [true, false, true])
+  } finally {
+    h.engine.dispose()
+  }
+})

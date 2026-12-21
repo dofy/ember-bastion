@@ -58,6 +58,7 @@ export type AudioSettings = {
 }
 
 export type AudioStateListener = (settings: AudioSettings) => void
+export type AudioUnlockListener = (unlocked: boolean) => void
 
 export type StorageLike = Pick<Storage, 'getItem' | 'setItem'>
 
@@ -83,6 +84,7 @@ export type AudioEngine = {
   setMuted(channel: AudioChannel, muted: boolean): void
   toggleMute(channel?: AudioChannel): boolean
   subscribe(listener: AudioStateListener): () => void
+  subscribeUnlock(listener: AudioUnlockListener): () => void
   getActiveTrack(): MusicTrackId | null
   isUnlocked(): boolean
   isPaused(): boolean

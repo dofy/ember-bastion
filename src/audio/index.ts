@@ -4,6 +4,7 @@ import type {
   AudioChannel,
   AudioEngine,
   AudioStateListener,
+  AudioUnlockListener,
   MusicSceneId,
   MusicTrackId,
   SfxDetail,
@@ -22,6 +23,7 @@ export {
   type AudioEngineOptions,
   type AudioSettings,
   type AudioStateListener,
+  type AudioUnlockListener,
   type MusicSceneId,
   type MusicTrackId,
   type SfxDetail,
@@ -80,6 +82,14 @@ export function toggleMute(channel: AudioChannel = 'master'): boolean {
 
 export function subscribe(listener: AudioStateListener): () => void {
   return getAudioEngine().subscribe(listener)
+}
+
+export function subscribeUnlock(listener: AudioUnlockListener): () => void {
+  return getAudioEngine().subscribeUnlock(listener)
+}
+
+export function isUnlocked(): boolean {
+  return getAudioEngine().isUnlocked()
 }
 
 export function dispose(): void {

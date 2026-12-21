@@ -5,8 +5,24 @@ export type HintEntry = {
   label: string
 }
 
+export const AUDIO_UNLOCK_HINT = '点一下屏幕或按任意键开启声音'
+
 const HINT_MAP: Record<'keys' | 'gamepad', Record<FocusContext, readonly HintEntry[]>> = {
   keys: {
+    intro: [
+      { key: 'Esc / Space / Enter', label: '跳过开场' },
+      { key: 'Alt+F', label: '全屏' },
+    ],
+    title: [
+      { key: '方向 / Tab', label: '选择' },
+      { key: 'Enter', label: '确认' },
+      { key: 'Alt+F', label: '全屏' },
+    ],
+    map: [
+      { key: '方向', label: '选关' },
+      { key: 'Enter', label: '查看简报' },
+      { key: 'Esc', label: '返回' },
+    ],
     battlefield: [
       { key: '方向', label: '选位' },
       { key: 'Enter', label: '确认' },
@@ -38,6 +54,18 @@ const HINT_MAP: Record<'keys' | 'gamepad', Record<FocusContext, readonly HintEnt
     ],
   },
   gamepad: {
+    intro: [
+      { key: 'A / B / Start', label: '跳过开场' },
+    ],
+    title: [
+      { key: '十字键/摇杆', label: '选择' },
+      { key: 'A', label: '确认' },
+    ],
+    map: [
+      { key: '十字键/摇杆', label: '选关' },
+      { key: 'A', label: '查看简报' },
+      { key: 'B', label: '返回' },
+    ],
     battlefield: [
       { key: '十字键/摇杆', label: '移动' },
       { key: 'A', label: '确认' },
@@ -75,20 +103,34 @@ export function getHintsFor(mode: InputMode, context: FocusContext): readonly Hi
   return HINT_MAP[mode][context]
 }
 
-export function formatHintsText(mode: InputMode, context: FocusContext): string {
-  return getHintsFor(mode, context)
+export function formatHintsText(mode: InputMode, context: FocusContext, audioLocked = false): string {
+  const base = getHintsFor(mode, context)
     .map((h) => `${h.key} ${h.label}`)
     .join(' · ')
+  if (mode === 'gamepad' && audioLocked && base) {
+    return `${base} · ${AUDIO_UNLOCK_HINT}`
+  }
+  return base
+}
+
+export type HintsUpdateOptions = {
+  audioLocked?: boolean
+  topLayer?: boolean
 }
 
 export type HintsUi = {
   hintsElement: HTMLDivElement
-  update(mode: InputMode, context: FocusContext): void
+  update(mode: InputMode, context: FocusContext, options?: HintsUpdateOptions): void
   dispose(): void
 }
 
+type PopoverEl = HTMLDivElement & {
+  showPopover?: () => void
+  hidePopover?: () => void
+}
+
 export function mountHintsUi(container: HTMLElement): HintsUi {
-  const hintsEl = document.createElement('div')
+  const hintsEl = document.createElement('div') as PopoverEl
   hintsEl.id = 'input-hints'
   hintsEl.className = 'panel'
   hintsEl.setAttribute('aria-live', 'off')
@@ -97,17 +139,57 @@ export function mountHintsUi(container: HTMLElement): HintsUi {
   container.append(hintsEl)
 
   let lastHintKey = ''
+  let inTopLayer = false
+
+  function syncTopLayer(promote: boolean) {
+    if (typeof hintsEl.showPopover !== 'function' || typeof hintsEl.hidePopover !== 'function') return
+    if (promote) {
+      hintsEl.setAttribute('popover', 'manual')
+      try {
+        if (inTopLayer) hintsEl.hidePopover()
+        hintsEl.showPopover()
+        inTopLayer = true
+      } catch {
+        inTopLayer = false
+      }
+    } else {
+      if (inTopLayer) {
+        try {
+          hintsEl.hidePopover()
+        } catch {
+          // Ignore if already closed.
+        }
+        inTopLayer = false
+      }
+      hintsEl.removeAttribute('popover')
+    }
+  }
 
   return {
     hintsElement: hintsEl,
-    update(mode, context) {
+    update(mode, context, options) {
       const showHints = mode === 'keys' || mode === 'gamepad'
-      const hintKey = showHints ? `${mode}:${context}` : 'hidden'
+      const audioLocked = showHints && mode === 'gamepad' && Boolean(options?.audioLocked)
+      const topLayer = showHints && Boolean(options?.topLayer)
+      const hintKey = showHints ? `${mode}:${context}:${audioLocked ? 'locked' : 'ready'}:${topLayer ? 'top' : 'norm'}` : 'hidden'
       if (hintKey === lastHintKey) return
       lastHintKey = hintKey
-      hintsEl.hidden = !showHints
-      if (!showHints) return
+
+      if (!showHints) {
+        syncTopLayer(false)
+        hintsEl.hidden = true
+        delete hintsEl.dataset.audioLocked
+        delete hintsEl.dataset.topLayer
+        return
+      }
+
+      hintsEl.hidden = false
       hintsEl.dataset.context = context
+      if (audioLocked) hintsEl.dataset.audioLocked = 'true'
+      else delete hintsEl.dataset.audioLocked
+      if (topLayer) hintsEl.dataset.topLayer = 'true'
+      else delete hintsEl.dataset.topLayer
+
       const entries = getHintsFor(mode, context)
       const nodes: Node[] = []
       entries.forEach((entry, idx) => {
@@ -126,9 +208,25 @@ export function mountHintsUi(container: HTMLElement): HintsUi {
         item.append(kbd, label)
         nodes.push(item)
       })
+
+      if (audioLocked) {
+        if (nodes.length > 0) {
+          const sep = document.createElement('span')
+          sep.className = 'hint-sep'
+          sep.textContent = '·'
+          nodes.push(sep)
+        }
+        const audioItem = document.createElement('span')
+        audioItem.className = 'hint-item hint-audio-unlock'
+        audioItem.textContent = AUDIO_UNLOCK_HINT
+        nodes.push(audioItem)
+      }
+
       hintsEl.replaceChildren(...nodes)
+      syncTopLayer(topLayer)
     },
     dispose() {
+      syncTopLayer(false)
       hintsEl.remove()
     },
   }

@@ -1,0 +1,525 @@
+/* Intro Cutscene (#intro-overlay) & Title Screen (#title-screen) */
+
+/* Hide battle HUD controls cleanly while on intro or title scenes */
+main[data-scene='intro']
+  > :is(header, #pause, #incoming, #scout, #level, #summon, #powers, #ring, #cancel, output, #audio-control, #fullscreen-btn),
+main[data-scene='title']
+  > :is(header, #pause, #incoming, #scout, #level, #summon, #powers, #ring, #cancel, output) {
+  display: none !important;
+}
+
+/* On Title Screen, align reused audio & fullscreen medallions flush with top-right safe area */
+main[data-scene='title'] #audio-control {
+  right: var(--right, 17px);
+}
+
+main[data-scene='title'] #audio-panel {
+  right: 0;
+}
+
+main[data-scene='title'] #fullscreen-btn {
+  right: calc(var(--right, 17px) + 54px);
+}
+
+@media (max-width: 850px), (max-height: 480px) {
+  main[data-scene='title'] #audio-control {
+    right: var(--right, 10px);
+  }
+  main[data-scene='title'] #fullscreen-btn {
+    right: calc(var(--right, 10px) + 52px);
+  }
+}
+
+/* ==========================================================================
+   1. 20s Intro Cutscene (#intro-overlay)
+   ========================================================================== */
+#intro-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  overflow: hidden;
+  background: #140c12;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  pointer-events: auto;
+}
+
+#intro-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+.intro-top-bar {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: var(--top, 14px) var(--right, 17px) 0 var(--left, 17px);
+  pointer-events: none;
+}
+
+.intro-act-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: rgba(24, 16, 16, 0.72);
+  border: 1.5px solid rgba(229, 169, 59, 0.65);
+  box-shadow: 0 0 0 2px #1e1714;
+  color: #ffe787;
+  font-family: 'Songti SC', 'Noto Serif SC', serif;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-shadow: 0 1px 2px #100909;
+}
+
+#intro-skip {
+  pointer-events: auto;
+  min-width: 88px;
+  min-height: 44px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #fff3c4;
+  background: linear-gradient(rgba(54, 34, 24, 0.92), rgba(26, 17, 15, 0.95));
+  border: 2px solid #e5a93b;
+  box-shadow:
+    inset 0 0 0 1.5px #38251a,
+    0 0 0 3px #1e1714,
+    0 4px 12px rgba(0, 0, 0, 0.45);
+}
+
+#intro-skip:hover {
+  filter: brightness(1.16);
+}
+
+.intro-bottom-chrome {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 0 var(--right, 17px) var(--bottom, 16px) var(--left, 17px);
+  pointer-events: none;
+}
+
+/* Keep intro subtitles cleanly above #input-hints when keyboard/gamepad hints are shown */
+main:is([data-input='keys'], [data-input='gamepad']) .intro-bottom-chrome {
+  padding-bottom: calc(var(--bottom, 16px) + 46px);
+}
+
+.intro-subtitle {
+  margin: 0;
+  max-width: min(760px, 100%);
+  padding: 10px 20px;
+  border-radius: 12px;
+  background: rgba(18, 12, 13, 0.84);
+  border: 1.5px solid rgba(212, 179, 105, 0.58);
+  box-shadow:
+    0 0 0 2px #1e1714,
+    0 6px 18px rgba(0, 0, 0, 0.45);
+  color: #f9e8be;
+  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-size: clamp(14px, 2.2vw, 19px);
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: 0.06em;
+  text-align: center;
+  text-wrap: balance;
+  text-shadow: 0 2px 2px #0c0707;
+}
+
+.intro-progress {
+  position: relative;
+  width: min(640px, 100%);
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(20, 14, 15, 0.85);
+  border: 1.5px solid #594028;
+  box-shadow: 0 0 0 2px #1e1714;
+  overflow: hidden;
+}
+
+.intro-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #c96223, #f0b23c 65%, #ffe994);
+}
+
+.intro-progress-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: rgba(30, 23, 20, 0.85);
+}
+
+/* ==========================================================================
+   2. Title Screen (#title-screen)
+   ========================================================================== */
+#title-screen {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  overflow: hidden;
+  background: #1a111f;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+}
+
+#title-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+.title-content {
+  position: relative;
+  z-index: 2;
+  width: min(460px, calc(100% - 24px));
+  height: 100%;
+  max-height: 100%;
+  padding: clamp(24px, 5vh, 52px) 8px clamp(26px, 5.5vh, 54px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  text-align: center;
+}
+
+/* Leave breathing room for bottom hints in keyboard / gamepad modes */
+main:is([data-input='keys'], [data-input='gamepad']) .title-content {
+  padding-bottom: 66px;
+}
+
+.title-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 18px 10px;
+  border-radius: 20px;
+  background: radial-gradient(ellipse at center, rgba(22, 12, 20, 0.56) 0%, rgba(22, 12, 20, 0) 76%);
+}
+
+.title-crest {
+  display: grid;
+  place-items: center;
+  filter: drop-shadow(0 6px 14px rgba(10, 6, 10, 0.72));
+}
+
+.title-crest-svg {
+  width: 96px;
+  height: 102px;
+}
+
+.title-heading {
+  margin: 0;
+  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-size: clamp(34px, 6vw, 54px);
+  font-weight: 900;
+  line-height: 1.08;
+  letter-spacing: 0.16em;
+  padding-left: 0.16em;
+  color: #ffe896;
+  background: linear-gradient(180deg, #fff7c9 0%, #f4c156 54%, #c2781c 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 3px 0 #1e1714) drop-shadow(0 0 2px #1e1714) drop-shadow(0 8px 18px rgba(10, 5, 8, 0.8));
+}
+
+.title-sub {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: clamp(12px, 1.8vw, 16px);
+  font-weight: 800;
+  letter-spacing: 0.34em;
+  padding-left: 0.34em;
+  color: #f6d58b;
+  text-shadow:
+    0 2px 0 #1e1714,
+    0 0 10px rgba(242, 134, 48, 0.45);
+}
+
+.title-tagline {
+  margin: 4px 0 0;
+  padding: 4px 14px;
+  border-radius: 999px;
+  background: rgba(24, 15, 18, 0.68);
+  border: 1px solid rgba(229, 169, 59, 0.45);
+  color: #f8e5b8;
+  font-size: clamp(12px, 1.8vw, 15px);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-shadow: 0 1px 2px #0f0808;
+}
+
+.title-progress {
+  margin-top: 6px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffe285;
+  letter-spacing: 0.06em;
+}
+
+.title-actions {
+  width: min(320px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+
+.title-cta-primary {
+  width: 100%;
+  min-height: 54px;
+  padding: 12px 24px;
+  border-radius: 14px;
+  font-family: 'Songti SC', 'Noto Serif SC', system-ui, sans-serif;
+  font-size: 21px;
+  font-weight: 900;
+  letter-spacing: 0.16em;
+  padding-left: calc(24px + 0.16em);
+  color: #fff8cf;
+  text-shadow: 0 2px 2px #1a0b07;
+  background: linear-gradient(180deg, #df6226 0%, #a52d1d 100%);
+  border: 2.5px solid #f7c355;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 236, 170, 0.4),
+    inset 0 -3px 0 rgba(78, 18, 12, 0.65),
+    0 0 0 3px #1e1714,
+    0 7px 0 2px rgba(14, 10, 10, 0.62),
+    0 12px 24px rgba(0, 0, 0, 0.48);
+}
+
+.title-cta-primary:hover {
+  filter: brightness(1.13);
+}
+
+.title-secondary-row {
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  gap: 10px;
+}
+
+.title-cta-secondary {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 46px;
+  padding: 10px 12px;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #ffeaad;
+  background: linear-gradient(#4a3529f5, #251a14fa);
+  border: 2px solid #b58844;
+  white-space: nowrap;
+}
+
+.title-cta-secondary:hover {
+  filter: brightness(1.15);
+}
+
+/* Crisp warm-gold focus ring on intro & title buttons for keyboard & gamepad */
+main:is([data-input='keys'], [data-input='gamepad'])
+  :is(#intro-overlay, #title-screen)
+  button:focus {
+  outline: 3px solid #ffe787;
+  outline-offset: 3px;
+  box-shadow:
+    0 0 0 3px #1e1714,
+    0 0 18px 4px rgba(255, 231, 135, 0.65);
+}
+
+/* Subtle fade-in on title entrance (zero vertical shift so buttons stay strictly inside safe-area at t=0) */
+@media (prefers-reduced-motion: no-preference) {
+  .title-content {
+    animation: title-rise 0.16s ease-out;
+  }
+  @keyframes title-rise {
+    from {
+      opacity: 0.45;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}
+
+/* Return-to-title button inside pause/result dialog */
+#battle-dialog #return-title {
+  background: linear-gradient(#4d3930, #281d1a);
+  border-color: #a9865c;
+  color: #f6dcb0;
+}
+
+/* ==========================================================================
+   3. Responsive Safe-Area Layouts (Landscape Mobile & Ultra-Narrow Screens)
+   ========================================================================== */
+
+/* Compact landscape mobile (844x390, 568x320-safe) */
+@media (max-height: 480px) {
+  .intro-top-bar {
+    padding: 8px 10px 0 10px;
+  }
+  .intro-act-badge {
+    padding: 4px 10px;
+    font-size: 12px;
+  }
+  .intro-bottom-chrome {
+    gap: 6px;
+    padding: 0 10px 10px 10px;
+  }
+  .intro-subtitle {
+    padding: 6px 14px;
+    font-size: 13px;
+    line-height: 1.35;
+  }
+
+  .title-content {
+    width: min(440px, calc(100% - 20px));
+    padding: 10px 6px 12px;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  main:is([data-input='keys'], [data-input='gamepad']) .title-content {
+    padding-bottom: 44px;
+  }
+  .title-brand {
+    gap: 2px;
+    padding: 4px 14px 6px;
+  }
+  .title-crest-svg {
+    width: 50px;
+    height: 54px;
+  }
+  .title-heading {
+    font-size: 30px;
+  }
+  .title-sub {
+    font-size: 11px;
+    letter-spacing: 0.26em;
+  }
+  .title-tagline {
+    margin-top: 2px;
+    padding: 2px 10px;
+    font-size: 12px;
+  }
+  .title-progress {
+    margin-top: 2px;
+    padding: 3px 10px;
+    font-size: 12px;
+  }
+  .title-actions {
+    width: min(300px, 100%);
+    gap: 8px;
+  }
+  .title-cta-primary {
+    min-height: 46px;
+    padding: 8px 18px;
+    font-size: 18px;
+  }
+  .title-cta-secondary {
+    min-height: 44px;
+    padding: 7px 10px;
+    font-size: 13px;
+  }
+}
+
+/* Ultra-short landscape (568x320-safe: ~520x308 inner) */
+@media (max-height: 340px) {
+  .title-content {
+    padding: 8px 6px 12px;
+    justify-content: center;
+    gap: 8px;
+  }
+  .title-brand {
+    padding: 0;
+    gap: 2px;
+  }
+  .title-crest-svg {
+    width: 36px;
+    height: 38px;
+  }
+  .title-heading {
+    font-size: 24px;
+  }
+  .title-sub {
+    font-size: 10px;
+  }
+  .title-tagline {
+    display: none;
+  }
+  .title-actions {
+    width: min(290px, 100%);
+    gap: 6px;
+  }
+  .title-cta-primary {
+    min-height: 44px;
+    padding: 6px 16px;
+    font-size: 16px;
+  }
+}
+
+/* Ultra-narrow portrait (320x568-safe) */
+@media (max-width: 360px) {
+  .intro-act-badge {
+    font-size: 11px;
+    padding: 4px 9px;
+  }
+  #intro-skip {
+    min-width: 78px;
+    padding: 6px 12px;
+    font-size: 14px;
+  }
+  .intro-subtitle {
+    padding: 8px 12px;
+    font-size: 13px;
+  }
+  .title-content {
+    width: calc(100% - 16px);
+    padding: 58px 4px 24px;
+    gap: 14px;
+  }
+  .title-crest-svg {
+    width: 74px;
+    height: 78px;
+  }
+  .title-heading {
+    font-size: 32px;
+    letter-spacing: 0.12em;
+  }
+  .title-tagline {
+    font-size: 12px;
+    padding: 4px 10px;
+  }
+  .title-actions {
+    width: 100%;
+    max-width: 288px;
+  }
+  .title-cta-secondary {
+    font-size: 14px;
+    padding: 8px 8px;
+  }
+}

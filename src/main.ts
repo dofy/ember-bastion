@@ -2,6 +2,7 @@ import './style.css'
 import './audio/audio.css'
 import './pwa/pwa.css'
 import './input/input.css'
+import './intro/intro.css'
 import { createAudioEngine, mountAudioControl, type AudioChannel } from './audio/index.ts'
 import { mountPwaControls } from './pwa/index.ts'
 import {
@@ -9,10 +10,18 @@ import {
   createSceneActionRouter,
   getModalFocusables,
   resolveTopmostModal,
+  stepModalFocus,
   type InputAction,
   type InputMode,
   type InputSceneKey,
 } from './input/index.ts'
+import {
+  createSceneGate,
+  hasSeenIntro,
+  mountIntroCinematic,
+  mountTitleScreen,
+  type ReturnTarget,
+} from './intro/index.ts'
 import { Clock, step } from './clock.ts'
 import { point, siteAt, viewport, waveMarker, type View } from './world.ts'
 import { landscape, motion } from './art/scene.ts'
@@ -54,9 +63,9 @@ let tipReturnFocus: HTMLElement | null = null
 const pwa = mountPwaControls({
   container: main,
   pauseDialog: dialog,
-  onResize: resize,
+  onResize: resizeActiveScene,
   // A visit to the map can still return to a paused battle.
-  isBattleActive: () => game.wave > 0 && !game.ended,
+  isBattleActive: () => scenes.baseScreen === 'battle' && game.wave > 0 && !game.ended,
   onPlayUiSound: (sfx) => audio.play(sfx),
   onBeforeTipOpen: () => {
     menu.close()
@@ -74,7 +83,7 @@ const pwa = mountPwaControls({
     }
     audio.setPaused(true)
     syncClock()
-    if (view) render()
+    if (view && scenes.baseScreen === 'battle') render()
   },
   onTipClose: () => {
     for (const el of behindTip.splice(0)) el.inert = false
@@ -93,15 +102,41 @@ let speed = 1
 const briefing = mountBriefing(store, restart, (ok) => audio.playSfx({ type: ok ? 'ui.click' : 'ui.deny' }))
 
 let selectedStage: StageId = first.stage
+let mapReturnTarget: ReturnTarget | null = null
+let mapReturnFocus: HTMLElement | null = null
 const atlas = mountAtlas(store, (stage) => {
   if (scenes.top !== 'map') return
   selectedStage = stage
   atlas.hide()
-  openBriefing({ stage, mode: 'campaign', difficulty: game.mission.difficulty })
+  openBriefing({ stage, mode: 'campaign', difficulty: game.mission.difficulty }, 'map')
 })
-function showMap() {
+function showMap(returnTo?: ReturnTarget) {
+  if (pwa.isTipOpen()) return
+  const origin: ReturnTarget =
+    returnTo ?? (scenes.baseScreen === 'title' ? 'title' : game.ended ? 'result' : 'pause')
+  if (origin === 'title') {
+    menu.close()
+    audioControl.close()
+    briefing.hide()
+    mapReturnTarget = 'title'
+    mapReturnFocus =
+      document.activeElement instanceof HTMLElement && titleScreen.root.contains(document.activeElement)
+        ? document.activeElement
+        : titleScreen.startButton
+    scenes.open('map')
+    selectedStage = game.mission.stage
+    if (!dialog.open) dialog.showModal()
+    atlas.show(selectedStage)
+    input.sync()
+    audio.setPaused(false)
+    audio.setMusicScene('map')
+    audio.playSfx({ type: 'ui.click' })
+    return
+  }
   if (scenes.fighting) showDialog()
   if (scenes.top !== 'pause' && scenes.top !== 'result') return
+  mapReturnTarget = scenes.top
+  mapReturnFocus = byId('map-open')
   scenes.open('map')
   selectedStage = game.mission.stage
   atlas.show(selectedStage)
@@ -112,16 +147,33 @@ function showMap() {
 }
 function closeMap() {
   if (scenes.top !== 'map') return
+  const target = mapReturnTarget ?? (scenes.baseScreen === 'title' ? 'title' : 'pause')
+  const focusBack = mapReturnFocus
+  mapReturnTarget = null
+  mapReturnFocus = null
   scenes.back()
   atlas.hide()
-  byId('map-open').focus()
+  if (target === 'title' || scenes.baseScreen === 'title') {
+    if (dialog.open) dialog.close()
+    if (input.getMode() === 'keys' || input.getMode() === 'gamepad') {
+      const restore =
+        focusBack && titleScreen.root.contains(focusBack) ? focusBack : titleScreen.startButton
+      restore.focus({ preventScroll: true })
+    }
+    audio.setPaused(false)
+    audio.setMusicScene('title')
+    audio.playSfx({ type: 'ui.cancel' })
+    input.sync()
+    return
+  }
+  byId('map-open').focus({ preventScroll: true })
   input.sync()
   audio.setPaused(!game.ended)
   const boss = game.mission.waves[game.wave - 1]?.units.includes('boss_grulk')
   audio.setMusicScene(game.ended ? (game.phase === 'won' ? 'victory' : 'defeat') : boss ? 'boss' : 'battle')
   audio.playSfx({ type: 'ui.cancel' })
 }
-byId('map-open').onclick = showMap
+byId('map-open').onclick = () => showMap()
 byId('map-back').onclick = closeMap
 
 function createBattle(orders: Orders): Battle {
@@ -146,7 +198,6 @@ function createBattle(orders: Orders): Battle {
 }
 
 let game = createBattle(first)
-audio.setMusicScene('battle')
 let discoveries = new Discoveries()
 let spots: Landmark[] = []
 const whisper = byId('whisper')
@@ -156,6 +207,99 @@ let frameId = 0
 let shownWave = -1
 const updateOrders = mountOrders(sendOrder)
 let lastTime = -1
+
+const introCinematic = mountIntroCinematic({
+  container: main,
+  reducedMotion: () => reduced.matches,
+  onSkipClick: () => audio.playSfx({ type: 'ui.click' }),
+  onFinish: () => {
+    sceneGate.setScene('title')
+  },
+})
+
+const titleScreen = mountTitleScreen({
+  container: main,
+  reducedMotion: () => reduced.matches,
+  onStart: () => {
+    sceneGate.onStart()
+  },
+  onBriefing: () => {
+    openBriefing(game.mission, 'title')
+  },
+  onReplayIntro: () => {
+    audio.playSfx({ type: 'ui.click' })
+    sceneGate.setScene('intro')
+  },
+})
+
+const sceneGate = createSceneGate({
+  scenes,
+  onEnterIntro: () => {
+    menu.close()
+    audioControl.close()
+    atlas.hide()
+    briefing.hide()
+    if (dialog.open) dialog.close()
+    audio.setPaused(false)
+    introCinematic.start()
+  },
+  onLeaveIntro: () => {
+    introCinematic.hide()
+  },
+  onEnterTitle: () => {
+    menu.close()
+    audioControl.close()
+    atlas.hide()
+    briefing.hide()
+    if (dialog.open) dialog.close()
+    audio.setPaused(false)
+    titleScreen.show(store.data)
+    if (input.getMode() === 'keys' || input.getMode() === 'gamepad') {
+      titleScreen.focusPrimary()
+    }
+  },
+  onLeaveTitle: () => {
+    titleScreen.hide()
+  },
+  onEnterMap: (returnTo) => {
+    showMap(returnTo)
+    return scenes.top === 'map'
+  },
+  onEnterBattle: () => {
+    atlas.hide()
+    briefing.hide()
+    if (dialog.open) dialog.close()
+    audio.setPaused(false)
+    if (game.ended) {
+      game = createBattle(first)
+      discoveries = new Discoveries()
+      whisper.hidden = true
+      shownWave = -1
+      lastTime = -1
+      hover = -1
+      byId('level').textContent =
+        game.mission.name +
+        ' · ' +
+        (game.mission.mode === 'campaign' ? difficulties[game.mission.difficulty] : modes[game.mission.mode])
+    }
+    resize()
+    if (view) render()
+  },
+  onMusicScene: (scene) => audio.setMusicScene(scene),
+  onSyncClock: syncClock,
+  onSceneChanged: (scene) => {
+    main.dataset.scene = scene
+    canvas.tabIndex = scene === 'battle' ? 0 : -1
+    pwa.notifyBattleStateChange()
+    input.sync()
+  },
+})
+
+function resizeActiveScene() {
+  resize()
+  if (introCinematic.isActive()) introCinematic.resize()
+  if (titleScreen.isVisible()) titleScreen.resize()
+}
 
 type RingAction = TowerKind | Upgrade | 'sell' | 'rally'
 
@@ -403,8 +547,32 @@ byId('resume').onclick = () => {
   audio.playSfx({ type: 'ui.click' })
   resume()
 }
-function openBriefing(orders: Orders = game.mission) {
+let briefingReturnTarget: ReturnTarget | null = null
+let briefingReturnFocus: HTMLElement | null = null
+
+function openBriefing(orders: Orders = game.mission, returnTo?: ReturnTarget) {
   if (pwa.isTipOpen()) return
+  const target: ReturnTarget =
+    returnTo ??
+    (scenes.top === 'map'
+      ? 'map'
+      : scenes.baseScreen === 'title'
+        ? 'title'
+        : game.ended
+          ? 'result'
+          : 'pause')
+  briefingReturnTarget = target
+  briefingReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  if (target === 'title') {
+    audioControl.close()
+    scenes.open('briefing')
+    byId('deploy').textContent = '开始出战'
+    briefing.show(orders)
+    if (!dialog.open) dialog.showModal()
+    audio.playSfx({ type: 'ui.click' })
+    input.sync()
+    return
+  }
   if (!dialog.open) showDialog()
   scenes.open('briefing')
   byId('deploy').textContent = scenes.screen === 'map' ? '出战' : '重新出战'
@@ -414,10 +582,27 @@ function openBriefing(orders: Orders = game.mission) {
 }
 
 function closeBriefing() {
+  if (scenes.top !== 'briefing') return
+  const target =
+    briefingReturnTarget ??
+    (scenes.screen === 'map' ? 'map' : scenes.baseScreen === 'title' ? 'title' : 'pause')
+  const focusBack = briefingReturnFocus
+  briefingReturnTarget = null
+  briefingReturnFocus = null
   scenes.back()
   briefing.hide()
-  if (scenes.top === 'map') atlas.show(selectedStage)
-  else byId('brief-open').focus()
+  if (scenes.screen === 'map') {
+    atlas.show(selectedStage)
+  } else if (target === 'title' || scenes.baseScreen === 'title') {
+    if (dialog.open) dialog.close()
+    if (input.getMode() === 'keys' || input.getMode() === 'gamepad') {
+      const restore =
+        focusBack && titleScreen.root.contains(focusBack) ? focusBack : titleScreen.briefingButton
+      restore.focus({ preventScroll: true })
+    }
+  } else {
+    byId('brief-open').focus({ preventScroll: true })
+  }
   audio.playSfx({ type: 'ui.cancel' })
   input.sync()
 }
@@ -425,6 +610,10 @@ function closeBriefing() {
 byId('brief-back').onclick = closeBriefing
 byId('brief-open').onclick = () => openBriefing()
 byId('level').onclick = () => openBriefing()
+byId('return-title').onclick = () => {
+  audio.playSfx({ type: 'ui.click' })
+  sceneGate.setScene('title')
+}
 byId('speed').onclick = byId('pause-speed').onclick = () => sendOrder({ type: 'speed.toggle' })
 byId('retry').onclick = () => restart(game.mission)
 
@@ -443,12 +632,10 @@ function restart(orders: Orders) {
   lastTime = -1
   hover = -1
   input.setFocus({ siteIndex: -1, ringIndex: -1 })
-  audio.setPaused(false)
-  audio.setMusicScene('battle')
+  briefing.hide()
+  if (dialog.open) dialog.close()
   audio.playSfx({ type: 'ui.click' })
-  pwa.notifyBattleStateChange()
-  resume()
-  render()
+  sceneGate.setScene('battle')
 }
 
 function launch() {
@@ -866,6 +1053,39 @@ const sceneRouter = createSceneActionRouter({
       }
       return handleModalLayer(dialog, action)
     },
+    'screen:intro': (action) => {
+      if (
+        action.type === 'confirm' ||
+        action.type === 'cancel' ||
+        action.type === 'pause.toggle' ||
+        action.type === 'wave.launch'
+      ) {
+        audio.playSfx({ type: 'ui.click' })
+        introCinematic.skip()
+        return true
+      }
+      return false
+    },
+    'screen:title': (action) => {
+      if (action.type === 'focus.move') {
+        if (stepModalFocus(titleScreen.root, action.dx, action.dy, document.activeElement)) {
+          audio.playSfx({ type: 'ui.click' })
+        }
+        return true
+      }
+      if (action.type === 'confirm') {
+        const controls = getModalFocusables(titleScreen.root)
+        const active = document.activeElement
+        const target =
+          active instanceof HTMLElement && titleScreen.root.contains(active) && controls.includes(active)
+            ? active
+            : titleScreen.startButton
+        target.click()
+        return true
+      }
+      if (action.type === 'cancel') return true
+      return false
+    },
     'screen:battle': handleBattleAction,
   },
   fallbackHandler(action) {
@@ -886,12 +1106,20 @@ const input = bindInput({
   isRingOpen: () => !ring.hidden,
   getActiveSite: () => menu.active,
   getOpenModal,
+  getScreenContext: () => scenes.screen,
+  isAudioUnlocked: () => audio.isUnlocked(),
   getRingElement: () => ring,
   onAction: (action, mode) => {
     sceneRouter.dispatch(action, mode)
   },
   onModeChange: (nextMode) => {
     if (nextMode === 'touch' || nextMode === 'keys' || nextMode === 'gamepad') highlight(-1)
+    if ((nextMode === 'keys' || nextMode === 'gamepad') && scenes.screen === 'title' && !getOpenModal()) {
+      const active = document.activeElement
+      if (!(active instanceof HTMLElement && titleScreen.root.contains(active))) {
+        titleScreen.focusPrimary()
+      }
+    }
   },
   onPointerHover: (x, y, pointerType) => {
     if (!scenes.fighting || pwa.isTipOpen() || pointerType === 'touch') return
@@ -905,12 +1133,29 @@ const input = bindInput({
     audioControl.root.contains(target as Node) || pwa.tipDialog.contains(target as Node),
 })
 
+audio.subscribeUnlock(() => {
+  input.sync()
+})
+
+Object.defineProperty(window, '__emberState', {
+  configurable: true,
+  get: () => ({
+    scene: scenes.screen,
+    baseScreen: scenes.baseScreen,
+    topLayer: scenes.top ?? null,
+    battleTime: game.time,
+    introTime: introCinematic.getTime(),
+    audioUnlocked: audio.isUnlocked(),
+    musicTrack: audio.getActiveTrack(),
+  }),
+})
+
 function watchDensity() {
   const query = matchMedia(`(resolution: ${devicePixelRatio}dppx)`)
   query.addEventListener(
     'change',
     () => {
-      resize()
+      resizeActiveScene()
       watchDensity()
     },
     { once: true },
@@ -918,7 +1163,7 @@ function watchDensity() {
 }
 
 document.addEventListener('visibilitychange', syncClock)
-new ResizeObserver(resize).observe(canvas)
+new ResizeObserver(resizeActiveScene).observe(main)
 watchDensity()
 resize()
-syncClock()
+sceneGate.setScene(hasSeenIntro() ? 'title' : 'intro')

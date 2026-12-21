@@ -14,6 +14,7 @@ import type {
   AudioEngineOptions,
   AudioSettings,
   AudioStateListener,
+  AudioUnlockListener,
   MusicSceneId,
   MusicTrackId,
   SfxDetail,
@@ -85,6 +86,7 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
 
   const sequencer = new MusicSequencer()
   const listeners = new Set<AudioStateListener>()
+  const unlockListeners = new Set<AudioUnlockListener>()
   const lastPlayedAt = new Map<SfxId, number>()
   const recentBursts: number[] = []
 
@@ -124,6 +126,14 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
     }
   }
 
+  function setUnlockedState(next: boolean) {
+    if (unlocked === next) return
+    unlocked = next
+    for (const listener of unlockListeners) {
+      listener(next)
+    }
+  }
+
   function applyGain(node: GainNode | null, value: number) {
     if (!node || !ctx) return
     const clamped = clampVolume(value, 0)
@@ -155,7 +165,7 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
       if (result && typeof result.catch === 'function') {
         result.catch(() => {
           if (!disposed && ctx && !isContextRunning(ctx) && !isEffectivelySuspended()) {
-            unlocked = false
+            setUnlockedState(false)
             sequencer.pause()
             attachUnlockListeners()
           }
@@ -202,8 +212,8 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
   function completeUnlock() {
     if (disposed || !ctx || !isContextRunning(ctx)) return
     if (!unlocked) {
-      unlocked = true
       detachUnlockListeners()
+      setUnlockedState(true)
     }
     syncPlaybackState()
   }
@@ -216,7 +226,7 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
       return
     }
     if (state === 'interrupted' || (state === 'suspended' && !isEffectivelySuspended())) {
-      unlocked = false
+      setUnlockedState(false)
       sequencer.pause()
       attachUnlockListeners()
     }
@@ -509,13 +519,21 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
     }
   }
 
+  function subscribeUnlock(listener: AudioUnlockListener): () => void {
+    unlockListeners.add(listener)
+    return () => {
+      unlockListeners.delete(listener)
+    }
+  }
+
   function dispose(): void {
     if (disposed) return
     disposed = true
-    unlocked = false
+    setUnlockedState(false)
     detachAllListeners()
     sequencer.dispose()
     listeners.clear()
+    unlockListeners.clear()
     lastPlayedAt.clear()
     recentBursts.length = 0
     if (ctx) {
@@ -549,6 +567,7 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
     setMuted,
     toggleMute,
     subscribe,
+    subscribeUnlock,
     getActiveTrack: () => desiredTrack,
     isUnlocked: () => unlocked,
     isPaused: () => manualPaused,
