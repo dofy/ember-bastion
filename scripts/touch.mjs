@@ -66,8 +66,9 @@ async function run(width, height, dpr, insets) {
   await page.addInitScript(frameClock)
   await page.goto(url)
   const frames = (count) => page.evaluate((n) => window.advanceFrames(n), count)
+  let prefix = ''
   const capture = (name) =>
-    page.screenshot({ path: join(folder, label + '-' + name + '.png'), animations: 'disabled' })
+    page.screenshot({ path: join(folder, label + '-' + prefix + name + '.png'), animations: 'disabled' })
   const text = (selector) => page.locator(selector).textContent()
   const gold = async () => Number(await text('#gold'))
   const box = async (selector) => {
@@ -210,9 +211,18 @@ async function run(width, height, dpr, insets) {
       )
       return rel
     })
-    assert(relPaths.some((p) => p === '' || p === 'index.html'), label + ' missing document response')
-    assert(relPaths.some((p) => /^assets\/index-[\w-]+\.js$/.test(p)), label + ' missing script response')
-    assert(relPaths.some((p) => /^assets\/index-[\w-]+\.css$/.test(p)), label + ' missing style response')
+    assert(
+      relPaths.some((p) => p === '' || p === 'index.html'),
+      label + ' missing document response',
+    )
+    assert(
+      relPaths.some((p) => /^assets\/index-[\w-]+\.js$/.test(p)),
+      label + ' missing script response',
+    )
+    assert(
+      relPaths.some((p) => /^assets\/index-[\w-]+\.css$/.test(p)),
+      label + ' missing style response',
+    )
   }
   await checkButtons()
   const idleWrites = await page.evaluate(() => {
@@ -227,6 +237,32 @@ async function run(width, height, dpr, insets) {
   })
   assert.equal(idleWrites, 0, label + ' unnecessary HUD mutations')
   await capture('start')
+  await touch('#pause')
+  await checkButtons()
+  for (const rate of [2, 3, 1]) {
+    await touch('#pause-speed')
+    assert.equal(await text('#speed'), rate + '×')
+    await frames(6)
+    assert.equal(await text('#wave'), '0 / 6')
+  }
+  await touch('#brief-open')
+  await capture('briefing')
+  await checkButtons()
+  await touch('[data-mode=iron]')
+  assert((await text('#mode-hint')).includes('尚未解锁'))
+  assert.equal(await page.locator('[data-mode=campaign]').getAttribute('aria-pressed'), 'true')
+  for (const [key, scale] of [
+    ['casual', 80],
+    ['veteran', 122],
+  ]) {
+    await touch('[data-difficulty=' + key + ']')
+    assert((await text('#conditions')).includes(scale + '%'))
+  }
+  await touch('#brief-back')
+  await checkButtons()
+  assert((await text('#battle-caption')).includes('标准'))
+  await touch('#resume')
+  await frames(1)
   const badge = await box('#incoming')
   const center = { x: badge.x + badge.width / 2 - field.x, y: badge.y + badge.height / 2 - field.y }
   assert(view.world(center).x < spawn.x, label + ' wave marker beyond the approach')
@@ -458,13 +494,112 @@ async function run(width, height, dpr, insets) {
     assert.equal(played.size, 6)
     assert.equal(next, orders.length)
     assert.equal(await text('dialog h1'), '守卫成功')
-    assert.equal(await text(power('move') + ' b'), 'Lv.10')
+    assert.equal(await text(power('move') + ' b'), 'Lv.3')
+    assert.equal(await text('#reward'), '★★★')
+    await checkButtons()
     await capture('won')
     console.log(label, await text('dialog p'))
     await touch('#retry')
     assert.equal(await gold(), 250)
     assert.equal(await text('#wave'), '0 / 6')
     assert.equal(await text('#lives'), '20')
+    assert.equal(await text(power('move') + ' b'), 'Lv.3')
+
+    // Reload the real document offline, retaining only the player's saved progress.
+    if (!localFile) {
+      await page.waitForFunction(() => navigator.serviceWorker.controller !== null, undefined, {
+        polling: 50,
+        timeout: 6000,
+      })
+      await context.setOffline(true)
+    }
+    const openRecords = async () => {
+      const response = await page.reload()
+      if (!localFile) assert(response?.fromServiceWorker(), label + ' expected cached game')
+      assert.deepEqual(errors, [])
+      await frames(1)
+      assert.equal(await text(power('move') + ' b'), 'Lv.3')
+      await touch('#pause')
+      await touch('#brief-open')
+      assert.equal(await text('#stars'), '★★★')
+      await checkButtons()
+    }
+    await openRecords()
+    for (const mode of ['heroic', 'iron']) {
+      prefix = mode + '-'
+      await touch('[data-mode=' + mode + ']')
+      await checkButtons()
+      await capture('briefing')
+      await touch('#deploy')
+      await frames(1)
+      const iron = mode === 'iron'
+      assert.equal(await text('#lives'), '1')
+      assert.equal(await text('#wave'), iron ? '0 / 3' : '0 / 1')
+      assert.equal(await gold(), iron ? 345 : 495)
+      assert.equal(await page.locator(power('aid')).isHidden(), iron)
+      assert.equal(await page.locator(power('rain')).isHidden(), iron)
+      await choose(1)
+      await checkButtons()
+      assert.equal(await page.locator('[data-action=magic]').count(), 0)
+      assert.equal(await page.locator('[data-action=mortar]').count(), iron ? 0 : 1)
+      await capture('allowed')
+      await touch('#ring .close')
+      await build(1, 'bow')
+      await upgrade(1, 'upgrade', 55)
+      await upgrade(1, 'upgrade', 75)
+      await upgrade(1, 'b', 120)
+      if (!iron) {
+        await build(0, 'camp')
+        await build(4, 'bow')
+        await touch('#pause')
+        await touch('#pause-speed')
+        await touch('#pause-speed')
+        await touch('#resume')
+        await frames(1)
+      }
+      assert.equal(await text('#speed'), '3×')
+      await touch('#summon')
+      await frames(26)
+      await capture('battle')
+      await frames(195)
+      assert.equal(await text('dialog h1'), '守卫成功', label + ' ' + mode)
+      assert.equal(await text('#reward'), iron ? '钢铁徽章' : '银翼徽章')
+      await checkButtons()
+      await capture('won')
+      console.log(label, mode, await text('dialog p'), await text('#reward'))
+      await touch('#brief-open')
+    }
+    prefix = ''
+    await openRecords()
+    assert.equal(await page.locator('[data-mode].cleared').count(), 3)
+    assert.equal(await page.locator('[data-difficulty].cleared').count(), 1)
+    await capture('records')
+    // All three wins above were touch-only. Verify shortcut enforcement independently.
+    if (width === 1280 && dpr === 1) {
+      await touch('[data-mode=iron]')
+      await touch('#deploy')
+      await frames(1)
+      await page.keyboard.press('ArrowRight')
+      await page.keyboard.press('3')
+      await page.keyboard.press('3')
+      await page.keyboard.press('4')
+      await page.keyboard.press('4')
+      assert.equal(await gold(), 345)
+      assert.equal(await page.locator('#ring .confirm').count(), 0)
+      await page.keyboard.press('Escape')
+      await touch('#summon')
+      await page.keyboard.press('2')
+      assert((await text('output')).includes('禁用'))
+      await page.keyboard.press('Escape')
+      await page.keyboard.press('f')
+      assert.equal(await page.locator('#powers').getAttribute('data-active'), 'slash')
+      await page.keyboard.press('Escape')
+      await openRecords()
+    }
+    await touch('#brief-back')
+    await touch('#resume')
+    await frames(1)
+    console.log(label, 'offline saved stars, both badges and capped XP passed')
   }
   if (insets || width === 1280) {
     // Start another game before mixing pointer types. Victory above uses touch only.
@@ -513,7 +648,58 @@ async function run(width, height, dpr, insets) {
     await page.keyboard.press('q')
     await page.keyboard.press('Enter')
     assert.equal(await text(power('slash') + ' i'), '12')
+    await page.keyboard.press('v')
+    assert.equal(await text('#speed'), '2×')
+    await frames(10)
+    assert.equal(await text(power('slash') + ' i'), '10')
+    await touch('#pause')
+    await touch('#brief-open')
+    await page.keyboard.press('v')
+    await page.keyboard.press('q')
+    assert.equal(await text('#speed'), '2×')
+    await frames(15)
+    assert.equal(await text(power('slash') + ' i'), '10')
+    await touch('#brief-back')
+    await touch('#resume')
     console.log(label, 'mixed input passed')
+    if (insets && (width === 390 || width === 320)) {
+      // Unsupported Fullscreen API: the guide is reachable directly or from pause.
+      await page.addInitScript(() => {
+        for (const key of ['fullscreenEnabled', 'webkitFullscreenEnabled'])
+          Object.defineProperty(document, key, { value: false })
+      })
+      await page.reload()
+      await frames(1)
+      await touch('#summon')
+      await frames(5)
+      await select('rain')
+      const paused = width === 320
+      if (paused) await touch('#pause')
+      await touch(paused ? '#dialog-fullscreen-btn' : '#fullscreen-btn')
+      assert(await page.locator('#fullscreen-tip').isVisible())
+      assert(await page.locator('#cancel').isHidden())
+      const still = () => page.locator('canvas').evaluate((c) => c.toDataURL())
+      const frozen = await still()
+      await page.keyboard.press('v')
+      await page.keyboard.press('q')
+      assert(await page.locator('#cancel').isHidden())
+      assert.equal(await page.evaluate(() => document.activeElement?.id), 'fullscreen-tip-close')
+      await frames(90)
+      assert.equal(await text('#speed'), '1×')
+      assert(frozen === (await still()))
+      await capture('guide')
+      await touch('#fullscreen-tip-close')
+      assert.equal(await page.locator('dialog').isVisible(), paused)
+      if (paused) {
+        await frames(30)
+        assert(frozen === (await still()))
+        await touch('#resume')
+      }
+      await frames(10)
+      assert(frozen !== (await still()))
+      assert.equal(await text('#wave'), '1 / 6')
+      console.log(label, 'fullscreen guide resumed correct scene')
+    }
   }
   assert.deepEqual(errors, [])
   await context.close()

@@ -2,6 +2,7 @@ import { sites, type Point, type View } from './world.ts'
 import { Battle, refund } from './battle/game.ts'
 import { forms, nextForm, type Upgrade, type Form } from './battle/growth.ts'
 import { powers, type Power, type Targeting } from './battle/hero.ts'
+import { restricted } from './campaign/rules.ts'
 import { canAim } from './battle/abilities.ts'
 import { towerKinds, type TowerKind } from './battle/roster.ts'
 
@@ -65,7 +66,13 @@ export class Menu {
       const remaining = Math.ceil(game.hero.cooldown[power])
       explain(
         meta.name,
-        remaining ? '冷却 ' + remaining + ' 秒' : game.phase === 'ready' ? '迎战后可用' : '凯兰正在复苏',
+        restricted(game.mission.mode, power)
+          ? '钢铁挑战禁用全局法术'
+          : remaining
+            ? '冷却 ' + remaining + ' 秒'
+            : game.phase === 'ready'
+              ? '迎战后可用'
+              : '凯兰正在复苏',
       )
       cancel.hidden = false
       return 'ui.deny' as const
@@ -137,7 +144,9 @@ export class Menu {
       if (tower.kind === 'camp') this.button(game, 'rally', 1, 0)
     } else {
       explain(site.name, '选择塔系，再点一次确认建造')
-      towerKinds.forEach((kind, i) => this.button(game, kind, i % 2 ? 1 : -1, i < 2 ? -1 : 1))
+      towerKinds.forEach((kind, i) => {
+        if (game.mission.towers.includes(kind)) this.button(game, kind, i % 2 ? 1 : -1, i < 2 ? -1 : 1)
+      })
     }
     const close = document.createElement('button')
     close.className = 'close'
@@ -231,7 +240,7 @@ export class Menu {
     const tower = game.built.get(sites[this.active]!.id)
     if (action === 'sell' || action === 'rally') return
     if (action === 'a' || action === 'b' || action === 'upgrade') return tower && nextForm(tower.form, action)
-    if (!tower) return forms[action][0]
+    if (!tower && game.mission.towers.includes(action)) return forms[action][0]
   }
 
   refresh(game: Battle) {

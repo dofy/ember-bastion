@@ -4,7 +4,7 @@ import { Battle, refund, type Enemy } from '../src/battle/game.ts'
 import { fire, impact, afflict } from '../src/battle/arsenal.ts'
 import { updatePowers } from '../src/battle/abilities.ts'
 import { forms, type Branch } from '../src/battle/growth.ts'
-import { heroId, powers, respawnSeconds } from '../src/battle/hero.ts'
+import { heroId, powers, respawnSeconds, Warden } from '../src/battle/hero.ts'
 import { towerKinds, type TowerKind } from '../src/battle/roster.ts'
 import type { BattleEvent } from '../src/battle/events.ts'
 import { nearestRoad, onRoad } from '../src/battle/path.ts'
@@ -177,7 +177,16 @@ test('road orders reject invalid points and emit one success per move or rally',
   ])
 })
 
-test('solo and shared kills award XP once, cap at 10 and revive without a reset', () => {
+test('the final cap remains level 10 and earned XP carries to higher caps', () => {
+  const h = new Warden(20, 10)
+  equal(h.level, 3)
+  for (let i = 0; i < 50; i++) h.earn(true)
+  equal(h.level, 10)
+  equal(h.xp, 90)
+  equal(h.hp, 253)
+})
+
+test('solo and shared kills award XP once, obey the stage cap and revive without a reset', () => {
   const b = new Battle()
   const h = b.hero
   for (let i = 0; i < 50; i++) {
@@ -186,9 +195,9 @@ test('solo and shared kills award XP once, cap at 10 and revive without a reset'
     b.hurt(e, 'spell', 1000)
   }
   equal(b.kills, 50)
-  equal(h.level, 10)
-  equal(h.xp, 90)
-  equal(h.hp, 253)
+  equal(h.level, 3)
+  equal(h.xp, 20)
+  equal(h.hp, 169)
   h.hurt(350)
   ok(b.launch())
   equal(b.cast('move', h.pos), false)
@@ -198,7 +207,7 @@ test('solo and shared kills award XP once, cap at 10 and revive without a reset'
   equal(h.hp, 0)
   h.tick(0.2)
   equal(h.hp, h.maxHp)
-  equal(h.level, 10)
+  equal(h.level, 3)
   const retry = new Battle()
   equal(retry.hero.level, 1)
   equal(retry.hero.cooldown.rain, 0)

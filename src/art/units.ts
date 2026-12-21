@@ -108,7 +108,7 @@ export function drawEnemy(b: Brush, e: Enemy, t: number, flip: boolean) {
       b.path('M-10 -8L0 -12L10 -8L9 3L0 12L-9 3Z', '#a485bc', ink, 2)
       b.path('M-2 -11L4 -3L-3 1L3 11', null, ink, 3)
     })
-  health(b, large ? -48 : -32, e.hp / foes[e.kind].hp)
+  health(b, large ? -48 : -32, e.hp / (e.maxHp ?? foes[e.kind].hp))
 }
 
 export function drawGuard(b: Brush, g: Guard, t: number, form?: Form) {
