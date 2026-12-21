@@ -2,6 +2,7 @@ import { crossPass } from './frost.mjs'
 import assert from 'node:assert/strict'
 import { stages } from '../src/campaign/rules.ts'
 import { landmarks } from '../src/campaign/discoveries.ts'
+import { marchTicks } from '../test/entry-steps.ts'
 import { purchases } from '../test/greenvale-plans.ts'
 import { launchWave, peekScout } from './wave-helpers.mjs'
 
@@ -79,6 +80,8 @@ export async function chapter({
         assert(!(await visible('[data-power=aid]')))
       }
       const plan = purchases(stage, mode)
+      const firstFoe = (mode === 'campaign' ? spec.campaign : spec[mode].waves)[0].units[0]
+      const openingFrames = Math.ceil((marchTicks(firstFoe, view) + 1) / 3) / 6
       let boss = 0
       for (let t = 0; t < 200 && !(await visible('dialog')); t += 3) {
         while (plan.length && (await gold()) >= plan[0].cost) {
@@ -104,6 +107,16 @@ export async function chapter({
             boss = t
           }
           await launchWave(page, touch, { label })
+          if (t === 0) await frames(openingFrames)
+        }
+        if (stage === 'stage-03' && mode === 'heroic' && t === 15) {
+          const goal = view.screen(spec.field.nearestRoad(spec.field.sites[2]))
+          for (const key of ['aid', 'rain']) {
+            await touch('[data-power=' + key + ']')
+            assert.equal(await page.locator('[data-power=' + key + ']').getAttribute('aria-pressed'), 'true')
+            await tap(goal)
+            assert(await page.locator('#cancel').isHidden(), label + ' ' + id + ' ' + key)
+          }
         }
         await frames(10)
         if (t === 9 || (t === 42 && mode === 'campaign')) await capture(id + '-battle-' + t)

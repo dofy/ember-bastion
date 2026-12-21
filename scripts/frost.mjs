@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { landmarks } from '../src/campaign/discoveries.ts'
 import { frostStages } from '../src/campaign/frost.ts'
+import { marchTicks } from '../test/entry-steps.ts'
 import { purchases } from '../test/frost-plans.ts'
 import { towerKinds } from '../src/battle/roster.ts'
 import { viewport } from '../src/world.ts'
@@ -10,13 +11,16 @@ const flag = (stage) => '#chart [data-stage="' + stage + '"]'
 const ids = Object.keys(frostStages)
 const save = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('ember-bastion:campaign:v2')))
 
-// At these seconds after launching wave 9, prepare a sale (if any), then
-// advance into the freeze. Each ten-frame turn spans three battle seconds.
-const throws = new Map([
-  [3, { target: 0, sale: 6, ticks: 6 }], // another tower's ring
-  [9, { target: 0, sale: null, ticks: 5 }], // no ring
-  [12, { target: 3, sale: 3, ticks: 10 }], // this tower's pending sale
-])
+// Ordered freeze checks after launching stage-06 wave 9 (Skarg's throws 1..3).
+// On 1280x720 wave 8 clears sooner, so Skarg's 3rd throw targets site 1 (anvil) instead of site 3 (wolf).
+const throwsFor = (view) => {
+  const third = view.width >= 1280 ? 1 : 3
+  return [
+    { target: 0, sale: 6 }, // another tower's ring
+    { target: 0, sale: null }, // no ring
+    { target: third, sale: third }, // this tower's pending sale
+  ]
+}
 
 // Continue the same offline, touch-only run from Greenvale, before gamepad emulation.
 export async function crossPass({
@@ -103,6 +107,38 @@ export async function crossPass({
           for (const power of ['rain', 'aid']) assert(!(await visible('[data-power=' + power + ']')))
       }
       const plan = purchases(stage, mode)
+      const firstFoe = (mode === 'campaign' ? spec.campaign : spec[mode].waves)[0].units[0]
+      const openingFrames = Math.ceil((marchTicks(firstFoe, view) + 1) / 3) / 6
+      const iceRatio = (targetIndex) => {
+        const center = site(targetIndex)
+        return page.evaluate(
+          ({ x, y, scale, vw, vh }) => {
+            const canvas = document.querySelector('main > canvas')
+            const sx = canvas.width / vw
+            const sy = canvas.height / vh
+            const left = Math.max(0, Math.floor((x - 26 * scale) * sx))
+            const top = Math.max(0, Math.floor((y - 56 * scale) * sy))
+            const right = Math.min(canvas.width, Math.ceil((x + 26 * scale) * sx))
+            const bottom = Math.min(canvas.height, Math.ceil((y + 6 * scale) * sy))
+            const w = right - left
+            const h = bottom - top
+            if (w <= 0 || h <= 0) return 0
+            const off = new OffscreenCanvas(w, h)
+            const ctx = off.getContext('2d')
+            ctx.drawImage(canvas, left, top, w, h, 0, 0, w, h)
+            const { data } = ctx.getImageData(0, 0, w, h)
+            let icy = 0
+            for (let i = 0; i < data.length; i += 4) {
+              const r = data[i],
+                g = data[i + 1],
+                b = data[i + 2]
+              if (b >= 135 && g >= 115 && b >= g && b - r >= 45) icy++
+            }
+            return icy / (w * h)
+          },
+          { x: center.x, y: center.y, scale: view.scale, vw: view.width, vh: view.height },
+        )
+      }
       let boss = -1
       let thaws = 0
       for (let t = 0; t < 240 && !(await visible('dialog')); t += 3) {
@@ -126,40 +162,75 @@ export async function crossPass({
             await checkButtons()
             await capture('skarg-scout')
             boss = t
+            await launchWave(page, touch, { label })
+            const skargApproach = Math.floor(marchTicks('boss_skarg', view) / 18)
+            let spentFrames = 0
+            const advanceBoss = async (n) => {
+              await frames(n)
+              spentFrames += n
+            }
+            const checks = throwsFor(view)
+            // Wait until just before the 1st boulder lands after Skarg crosses the line.
+            await advanceBoss(skargApproach + 8)
+            for (const { target, sale } of checks) {
+              if (thaws > 0) await advanceBoss(10)
+              const baseline = await iceRatio(target)
+              if (sale !== null) {
+                await tap(site(sale))
+                await action('sell')
+                assert(await visible('#ring .confirm'))
+              }
+              let froze = false
+              const maxWait = 25
+              for (let waited = 0; waited <= maxWait; waited++) {
+                const ratio = await iceRatio(target)
+                const ringCleared = sale !== target || !(await visible('#ring'))
+                if (ringCleared && ratio >= Math.max(0.22, baseline + 0.12)) {
+                  froze = true
+                  break
+                }
+                if (waited < maxWait) await advanceBoss(1)
+              }
+              assert(froze, label + ' timed out waiting for skarg freeze on site ' + target)
+              if (!thaws) await capture('skarg-impact')
+              const otherRing = sale !== null && sale !== target
+              assert.equal(await visible('#ring'), otherRing, label + ' wrong ring after impact')
+              assert.equal(await visible('#ring .confirm'), otherRing, label + ' stale sale on impact')
+              const funds = await gold()
+              await tap(site(target))
+              assert(!(await visible('#ring')), label + ' thaw should consume one tap')
+              assert.equal(await text('output'), '')
+              assert.equal(await gold(), funds)
+              await tap(site(target))
+              assert(await visible('#ring'))
+              assert.equal(
+                await page.locator('#ring').getAttribute('aria-label'),
+                spec.field.sites[target].name + '塔位',
+              )
+              assert(!(await visible('#ring .confirm')))
+              assert(await visible('#ring [data-action=sell]'))
+              assert.equal(await gold(), funds)
+              await touch('#ring .close')
+              thaws++
+            }
+            t += Math.ceil(spentFrames / 10) * 3 - 3
+            const rem = spentFrames % 10
+            if (rem) await frames(10 - rem)
+            continue
           }
           await launchWave(page, touch, { label })
+          if (t === 0) await frames(openingFrames)
         }
-        const impact = boss >= 0 && throws.get(t - boss)
-        if (impact) {
-          const { target, sale, ticks } = impact
-          if (sale !== null) {
-            await tap(site(sale))
-            await action('sell')
-            assert(await visible('#ring .confirm'))
+        if (stage === 'stage-04' && mode === 'heroic' && t === 15) {
+          const goal = view.screen(spec.field.nearestRoad(spec.field.sites[1]))
+          for (const key of ['aid', 'rain']) {
+            await touch('[data-power=' + key + ']')
+            assert.equal(await page.locator('[data-power=' + key + ']').getAttribute('aria-pressed'), 'true')
+            await tap(goal)
+            assert(await page.locator('#cancel').isHidden(), label + ' ' + id + ' ' + key)
           }
-          await frames(ticks)
-          if (!thaws) await capture('skarg-impact')
-          const otherRing = sale !== null && sale !== target
-          assert.equal(await visible('#ring'), otherRing, label + ' wrong ring after impact')
-          assert.equal(await visible('#ring .confirm'), otherRing, label + ' stale sale on impact')
-          const funds = await gold()
-          await tap(site(target))
-          assert(!(await visible('#ring')), label + ' thaw should consume one tap')
-          assert.equal(await text('output'), '')
-          assert.equal(await gold(), funds)
-          await tap(site(target))
-          assert(await visible('#ring'))
-          assert.equal(
-            await page.locator('#ring').getAttribute('aria-label'),
-            spec.field.sites[target].name + '塔位',
-          )
-          assert(!(await visible('#ring .confirm')))
-          assert(await visible('#ring [data-action=sell]'))
-          assert.equal(await gold(), funds)
-          await touch('#ring .close')
-          thaws++
-          if (ticks < 10) await frames(10 - ticks)
-        } else await frames(10)
+        }
+        await frames(10)
         if (boss >= 0 && [9, 21, 36].includes(t - boss)) await capture('skarg-' + (t - boss))
         if (t === 12 || (t === 45 && mode === 'campaign')) await capture(id + '-battle-' + t)
         if (mode === 'campaign' && t === 15) {
@@ -179,7 +250,7 @@ export async function crossPass({
           assert(state === (await pixels()), id + ' rotation')
         }
       }
-      if (stage === 'stage-06' && mode === 'campaign') assert.equal(thaws, throws.size)
+      if (stage === 'stage-06' && mode === 'campaign') assert.equal(thaws, 3)
       assert.equal(await text('dialog h1'), '守卫成功', label + id)
       assert.equal(
         await text('#reward'),
