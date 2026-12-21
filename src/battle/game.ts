@@ -134,6 +134,7 @@ export class Battle {
   untilWave = 0
   kills = 0
   patrolKills = 0
+  valkornEntered = false
   ice: { from: Point; target: Tower; remaining: number } | null = null
   readonly built = new Map<Site['id'], Tower>()
   // Only enemies past the line participate in combat, even in area queries.
@@ -567,6 +568,7 @@ export class Battle {
     this.approaching = this.approaching.filter((enemy) => {
       if (enemy.progress < entryProgress) return true
       this.enemies.push(enemy)
+      if (enemy.kind === 'boss_valkorn') this.valkornEntered = true
       this.awaitingFirstEnemy = false
       return false
     })

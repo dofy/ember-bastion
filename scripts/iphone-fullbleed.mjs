@@ -11,6 +11,7 @@ import { approachOuterX } from '../src/art/ground.ts'
 import { jadeField, millField, wheatField } from '../src/campaign/fields.ts'
 import { frostStages } from '../src/campaign/frost.ts'
 import { landmarks } from '../src/campaign/discoveries.ts'
+import { chapterThreeSave } from '../test/obsidian-save.ts'
 import { assertFullBleed } from './fullbleed-check.mjs'
 import { launchWave, peekScout } from './wave-helpers.mjs'
 
@@ -141,7 +142,7 @@ async function openContext({
   if (unlockedSave) {
     await page.addInitScript((raw) => {
       localStorage.setItem('ember-bastion:campaign:v2', raw)
-    }, UNLOCKED_SAVE)
+    }, unlockedSave === 'chapter4' ? JSON.stringify(chapterThreeSave()) : UNLOCKED_SAVE)
   }
   await page.goto(url)
   const frames = (n) => page.evaluate((count) => window.advanceFrames(count), n)
@@ -2744,7 +2745,7 @@ async function verifyAtlasMultiChapterAlignment() {
       width: cfg.width,
       height: cfg.height,
       insets: cfg.insets,
-      unlockedSave: true,
+      unlockedSave: 'chapter4',
     })
     try {
       await frames(2)
@@ -2907,16 +2908,44 @@ async function verifyAtlasMultiChapterAlignment() {
       const ch2Gamepad = await inspect(`${cfg.name}:ch2-gamepad`)
       assert.deepEqual(ch2Gamepad.issues, [], `${cfg.name} ch2-gamepad alignment issues`)
 
-      // Verify both-sides-visible 3-chapter symmetry (prev + title + next simultaneously visible)
-      await page.evaluate(() => {
-        const next = document.getElementById('chapter-next')
-        next.hidden = false
-        next.setAttribute('aria-label', '下一章：幽影林海')
-        next.innerHTML = '<span class="turn-label">幽影林海</span><span class="turn-glyph" aria-hidden="true">›</span>'
-      })
-      await frames(1)
-      const bothSides = await inspect(`${cfg.name}:both-turns`)
-      assert.deepEqual(bothSides.issues, [], `${cfg.name} both-sides alignment issues`)
+      const check = async (chapter, input) => {
+        const tag = `${cfg.name}:ch${chapter}-${input}`
+        const titles = ['翠谷古道', '霜脊隘口', '幽影林海', '黑曜焦土']
+        assert.equal(await page.locator('#chapter-title').textContent(), titles[chapter - 1], tag)
+        assert.equal(await page.locator('main').getAttribute('data-input'), input, tag)
+        assert.deepEqual((await inspect(tag)).issues, [], tag)
+        for (const [id, title] of [['prev', titles[chapter - 2]], ['next', titles[chapter]]]) {
+          const turn = page.locator(`#chapter-${id}`)
+          assert.equal(await turn.isVisible(), Boolean(title), tag)
+          if (!title) continue
+          assert.equal(await turn.locator('.turn-label').textContent(), title)
+          assert.equal(await turn.locator('.turn-label').isVisible(), cfg.width >= 768)
+          const box = await turn.boundingBox()
+          if (cfg.width < 768) assert(Math.abs(box.width - box.height) <= 1, `${tag} medallion`)
+        }
+        if (input !== 'touch')
+          assert.equal(await page.evaluate(() => document.activeElement.dataset.stage),
+            ['stage-01', 'stage-04', 'stage-07', 'stage-10'][chapter - 1], tag)
+      }
+      for (const input of ['gamepad', 'keys', 'touch']) {
+        for (const chapter of [3, 4, 3, 2]) {
+          const next = await page.locator('#atlas').getAttribute('data-chapter')
+          const forward = chapter - 1 > Number(next)
+          if (input === 'gamepad') {
+            await page.evaluate((index) => {
+              const b = navigator.getGamepads()[0].buttons[index]
+              for (const pressed of [true, false]) {
+                b.pressed = pressed
+                b.value = Number(pressed)
+                window.advanceFrames(2)
+              }
+            }, forward ? 5 : 4)
+          } else if (input === 'keys') await page.keyboard.press(forward ? 'e' : 'q')
+          else await tap(forward ? '#chapter-next' : '#chapter-prev')
+          await frames(2)
+          await check(chapter, input)
+        }
+      }
 
       assert.deepEqual(errors, [], `${cfg.name}: unexpected errors`)
       results.push({ name: cfg.name, ok: true, topH: ch2Touch.topH, footerH: ch2Gamepad.footerH })
@@ -3062,13 +3091,15 @@ try {
       negativeControls: await verifyNegativeControls(),
     }
 
-    let webkitStatus = 'not-installed'
-    try {
-      const wk = await webkit.launch({ headless: true })
-      await wk.close()
-      webkitStatus = 'available'
-    } catch {
-      webkitStatus = 'not-installed'
+    let webkitStatus = 'skipped'
+    if (!process.env.CHROMIUM_ONLY) {
+      try {
+        const wk = await webkit.launch({ headless: true })
+        await wk.close()
+        webkitStatus = 'available'
+      } catch {
+        webkitStatus = 'not-installed'
+      }
     }
 
     console.log(JSON.stringify({ ok: true, outDir, webkitStatus, scenarios: report, regressions }, null, 2))

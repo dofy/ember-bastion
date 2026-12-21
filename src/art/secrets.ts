@@ -1,5 +1,6 @@
 import { charm, lights } from './snow-charms.ts'
 import { gloomCharm } from './gloomwood-charms.ts'
+import { calderaCharm } from './caldera-charms.ts'
 import { beacon, marshLight, mushroom } from '../campaign/discoveries.ts'
 import type { Discoveries, Landmark } from '../campaign/discoveries.ts'
 import { Brush, ink, shade, tau, type Context } from './brush.ts'
@@ -178,6 +179,7 @@ export function scenery(
   time: number,
   reduced: boolean,
   vertical: boolean,
+  wave: number,
 ) {
   const b = new Brush(c)
   const now = performance.now()
@@ -198,6 +200,18 @@ export function scenery(
         : 0
     b.at(feet.x, feet.y, 1, () => {
       switch (key) {
+        case 'sign':
+        case 'fisher':
+        case 'eagles':
+        case 'anvil':
+        case 'fissure':
+        case 'shutter':
+        case 'banner': {
+          const since = state.ageOf(key)
+          const active = since < (key === 'shutter' ? 3 : 2.6)
+          calderaCharm(b, key, active ? (reduced ? 1 : Math.max(0.001, since)) : 0, state.progress(key, now), wave)
+          break
+        }
         case 'm1':
         case 'm2':
         case 'm3':

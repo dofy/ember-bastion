@@ -640,7 +640,7 @@ function rectsOverlap(a: Rect, b: Rect): boolean {
   return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
 }
 
-test('waveMarkerLayout maintains 0 overlap with all 4 classes across all 9 stages (65 sites) and dense viewport/safe-area matrix', () => {
+test('waveMarkerLayout maintains 0 overlap with all 4 classes across 12 stages (90 sites) and 49 viewports', () => {
   const cases: readonly { name: string; w: number; h: number; dpr: number; insets?: SafeInsets }[] = [
     { name: '320x568-0', w: 320, h: 568, dpr: 2 },
     { name: '320x568-safe', w: 320, h: 568, dpr: 2, insets: { top: 20, bottom: 16 } },
@@ -704,12 +704,15 @@ test('waveMarkerLayout maintains 0 overlap with all 4 classes across all 9 stage
       'stage-07',
       'stage-08',
       'stage-09',
+      'stage-10',
+      'stage-11',
+      'stage-12',
     ] as const
   ).map((id) => [id, stages[id]!.field] as const)
   equal(
     stageEntries.reduce((sum, [, f]) => sum + f.sites.length, 0),
-    65,
-    'expected 65 total tower sites across all 9 stages',
+    90,
+    'expected 90 total tower sites across all 12 stages',
   )
   // stage-08 Rotmire Causeway dry-bank abutments and road clearance > 74
   const s8 = stages['stage-08']!.field
@@ -748,6 +751,30 @@ test('waveMarkerLayout maintains 0 overlap with all 4 classes across all 9 stage
       const hud = defaultHudObstacles(view)
       equal(overlapsMarker(hud.header), false, `${tag} overlaps header`)
       equal(overlapsMarker(hud.utility), false, `${tag} overlaps utility medallions`)
+      if (stageId >= 'stage-10') {
+        const hero = view.screen(field.onRoad(field.routeLength * field.startFraction))
+        const targets = [
+          ...field.sites.map((s) => ({ id: s.id, ...view.screen(s) })),
+          ...landmarks(view, field.theme).map((s) => ({ id: s.key, ...s.screen })),
+          { id: 'hero', ...hero },
+        ]
+        for (const [i, p] of targets.entries()) {
+          const box = { left: p.x - 22, top: p.y - 22, right: p.x + 22, bottom: p.y + 22 }
+          ok(box.left >= view.safe.left && box.right <= view.safe.right &&
+            box.top >= view.safe.top && box.bottom <= view.safe.bottom, `${tag} ${p.id} outside safe area`)
+          for (const [name, rect] of Object.entries(hud))
+            ok(!rectsOverlap(box, rect), `${tag} ${p.id} overlaps ${name}`)
+          for (const q of targets.slice(0, i))
+            ok(Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y)) >= 44, `${tag} ${p.id} overlaps ${q.id}`)
+        }
+        for (const [kind, right, top] of [
+          ['beetle', 48, 48], ['golem', 48, 68], ['shard', 48, 48], ['boss_valkorn', 76, 136],
+        ] as const) {
+          const p = view.screen(field.onRoad(entrance(view)(kind)))
+          const reach = (view.portrait ? top : right) * unitScale(view) * view.scale
+          ok(view.portrait ? p.y - reach > view.height : p.x + reach < 0, `${tag} ${kind} visible at spawn`)
+        }
+      }
 
       // b) >= 8px clearance from bottom-left #powers
       const powersPadded: Rect = {
@@ -853,7 +880,7 @@ test('waveMarkerLayout maintains 0 overlap with all 4 classes across all 9 stage
       }
     }
   }
-  equal(checked, stageEntries.length * cases.length)
+  equal(checked, 12 * 49)
 })
 
 test('WaveScoutState enforces touch 2-step arming (including after mouse hover & #speed dismiss), non-launching dismiss, and direct mouse/keys launch', () => {
@@ -985,7 +1012,7 @@ test('#15+#19 integration: asymmetric safe areas and side swaps align entrance(v
   }
 })
 
-test('ringMenuLayout keeps action buttons and prices inside the safe area and clear of HUD across all 9 stages (65 sites)', () => {
+test('ringMenuLayout keeps action buttons and prices inside the safe area and clear of HUD across all 12 stages (90 sites)', () => {
   const configs: readonly { name: string; w: number; h: number; dpr: number; insets?: SafeInsets }[] = [
     { name: '568x320-L47-B34', w: 568, h: 320, dpr: 2, insets: { left: 47, right: 47, bottom: 34 } },
     { name: '568x320-L47-B21', w: 568, h: 320, dpr: 2, insets: { left: 47, right: 47, bottom: 21 } },
@@ -1063,7 +1090,7 @@ test('ringMenuLayout keeps action buttons and prices inside the safe area and cl
   }
 })
 
-test('updateBannerLayout keeps the waiting banner clear of pads, hero, landmarks, HUD and scout across all 9 stages (65 sites)', () => {
+test('updateBannerLayout keeps the waiting banner clear of pads, hero, landmarks, HUD and scout across all 12 stages (90 sites)', () => {
   const configs: readonly { name: string; w: number; h: number; dpr: number; insets?: SafeInsets }[] = [
     { name: '568x320-L24-B12', w: 568, h: 320, dpr: 2, insets: { left: 24, right: 24, bottom: 12 } },
     { name: '568x320-L47-B34', w: 568, h: 320, dpr: 2, insets: { left: 47, right: 47, bottom: 34 } },

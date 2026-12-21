@@ -695,6 +695,7 @@ function hud() {
   if (incoming.dataset.wave !== waveState) incoming.dataset.wave = waveState
   if (game.wave !== shownWave) {
     shownWave = game.wave
+    main.classList.toggle('long-campaign', game.mission.waves.length >= 10)
     const next = game.mission.waves[game.wave]
     nextEnemyList = next ? [...new Set(next.units)].map((k) => foes[k].name).join('、') : ''
     if (nextEnemyList) {
@@ -750,7 +751,7 @@ function render(alpha = 0) {
   const t = reduced.matches ? 0 : game.time + game.entryElapsed + alpha * step
   motion(ctx, view, t, game.field)
   const age = discoveries.age
-  scenery(ctx, spots, discoveries, age, t, reduced.matches, view.portrait)
+  scenery(ctx, spots, discoveries, age, t, reduced.matches, view.portrait, game.wave)
   if (!whisper.hidden && age >= 2.6) whisper.hidden = true
   else if (!whisper.hidden && !reduced.matches && age > 2.3) whisper.style.opacity = String((2.6 - age) / 0.3)
   combat(ctx, view, game, t, menu.active, hover, menu.preview, reduced.matches, menu.aim, menu.cursor)
