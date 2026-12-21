@@ -60,20 +60,41 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
   let painted = ''
   let lastInsetsKey = ''
   let holdClearance = false
-  root?.addEventListener(
-    'pointerdown',
-    (e) => {
-      if ((e.target as Element | null)?.closest?.('#talents-open')) holdClearance = true
-    },
-    true,
-  )
+  let releaseTimer = 0
   const releaseClearance = () => {
+    if (releaseTimer) {
+      clearTimeout(releaseTimer)
+      releaseTimer = 0
+    }
     if (!holdClearance) return
     holdClearance = false
     syncHintsClearance()
   }
-  const scheduleRelease = () => {
-    if (holdClearance) requestAnimationFrame(releaseClearance)
+  root?.addEventListener(
+    'pointerdown',
+    (e) => {
+      if ((e.target as Element | null)?.closest?.('#talents-open')) {
+        if (releaseTimer) {
+          clearTimeout(releaseTimer)
+          releaseTimer = 0
+        }
+        holdClearance = true
+      } else {
+        releaseClearance()
+      }
+    },
+    true,
+  )
+  const scheduleRelease = (e: PointerEvent) => {
+    if (!holdClearance) return
+    if (releaseTimer) clearTimeout(releaseTimer)
+    if (e.type === 'pointercancel') {
+      releaseTimer = 0
+      requestAnimationFrame(releaseClearance)
+      return
+    }
+    // Keep #talents-open in place past pointerup until synthetic click completes.
+    releaseTimer = window.setTimeout(releaseClearance, 150)
   }
   window.addEventListener('pointerup', scheduleRelease, true)
   window.addEventListener('pointercancel', scheduleRelease, true)
@@ -353,6 +374,11 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
       byId('talents-open').focus({ preventScroll: true })
     },
     hide() {
+      if (releaseTimer) {
+        clearTimeout(releaseTimer)
+        releaseTimer = 0
+      }
+      holdClearance = false
       clearDrag()
       panel.hidden = true
     },
