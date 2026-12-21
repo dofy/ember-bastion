@@ -1,10 +1,12 @@
 import './style.css'
+import './audio/audio.css'
+import { createAudioEngine, mountAudioControl } from './audio/index.ts'
 import { Clock, step } from './clock.ts'
 import { point, siteAt, sites, viewport, waveMarker, type View } from './world.ts'
 import { landscape, motion } from './art/scene.ts'
 import { combat } from './art/battle.ts'
 import { Battle } from './battle/game.ts'
-import { foes, waves, towerKinds } from './battle/roster.ts'
+import { foes, towers, waves, towerKinds } from './battle/roster.ts'
 import { Menu } from './menu.ts'
 
 const canvas = document.querySelector('canvas')!
@@ -52,7 +54,27 @@ const byId = (id: string) => document.getElementById(id)!
 const dialog = document.querySelector('dialog')!
 const summon = byId('summon')
 const incoming = byId('incoming')
-let game = new Battle()
+const ring = byId('ring')
+const audio = createAudioEngine()
+const audioControl = mountAudioControl(audio, { container: main })
+
+function createBattle(): Battle {
+  const instance = new Battle((event) => {
+    if (game !== instance) return
+    audio.playSfx(event)
+    if (event.type === 'wave.start') {
+      audio.setMusicScene(event.isBoss ? 'boss' : 'battle')
+    } else if (event.type === 'battle.win') {
+      audio.setMusicScene('victory')
+    } else if (event.type === 'battle.lose') {
+      audio.setMusicScene('defeat')
+    }
+  })
+  return instance
+}
+
+let game = createBattle()
+audio.setMusicScene('title')
 let view: View
 let hover = -1
 let frameId = 0
@@ -139,11 +161,24 @@ function syncClock() {
 }
 
 // Commit price and inventory feedback in the same event, even between frames.
-byId('ring').addEventListener('click', () => render())
+ring.addEventListener('click', (e) => {
+  const button = (e.target as Element | null)?.closest('button')
+  if (button?.classList.contains('close')) {
+    audio.playSfx({ type: 'ui.cancel' })
+  } else if (button?.matches('button[data-action]')) {
+    if (button.getAttribute('aria-disabled') === 'true') {
+      audio.playSfx({ type: 'ui.deny' })
+    } else if (!ring.hidden || menu.rally) {
+      audio.playSfx({ type: 'ui.click' })
+    }
+  }
+  render()
+})
 
 function showDialog() {
   if (dialog.open) return
   menu.close()
+  audioControl.close()
   const message = game.phase === 'lost' ? '城门失守' : game.phase === 'won' ? '守卫成功' : '暂歇片刻'
   updateText(dialog.querySelector('h1')!, message)
   updateText(
@@ -151,24 +186,39 @@ function showDialog() {
     '第 ' + game.wave + ' 波　击退 ' + game.kills + '　剩余生命 ' + game.lives,
   )
   byId('resume').hidden = game.ended
+  audio.setPaused(!game.ended)
   dialog.showModal()
   syncClock()
 }
 function resume() {
   if (game.ended) return
   dialog.close()
+  audio.setPaused(false)
   syncClock()
 }
 dialog.addEventListener('cancel', (event) => {
   event.preventDefault()
+  audio.playSfx({ type: 'ui.cancel' })
   resume()
 })
-byId('cancel').onclick = () => menu.close()
-byId('pause').onclick = showDialog
-byId('resume').onclick = resume
+byId('cancel').onclick = () => {
+  audio.playSfx({ type: 'ui.cancel' })
+  menu.close()
+}
+byId('pause').onclick = () => {
+  audio.playSfx({ type: 'ui.click' })
+  showDialog()
+}
+byId('resume').onclick = () => {
+  audio.playSfx({ type: 'ui.click' })
+  resume()
+}
 byId('retry').onclick = () => {
-  game = new Battle()
+  game = createBattle()
   hover = -1
+  audio.setPaused(false)
+  audio.setMusicScene('title')
+  audio.playSfx({ type: 'ui.click' })
   resume()
   render()
 }
@@ -178,6 +228,7 @@ function launch() {
 }
 summon.onclick = launch
 incoming.onclick = () => {
+  audio.playSfx({ type: 'ui.click' })
   menu.close()
   incoming.setAttribute('aria-expanded', String(incoming.getAttribute('aria-expanded') !== 'true'))
 }
@@ -210,33 +261,58 @@ canvas.addEventListener('click', (e) => {
   const p = position(e)
   const current = sites[menu.active]
   if (menu.rally && current) {
-    game.moveRally(current.id, view.world(p))
+    if (!game.moveRally(current.id, view.world(p))) {
+      audio.playSfx({ type: 'ui.deny' })
+    }
     menu.close()
     return
   }
   const next = hitSite(p)
-  menu.select(game, view, next === menu.active ? -1 : next)
+  const target = next === menu.active ? -1 : next
+  if (target >= 0) audio.playSfx({ type: 'ui.click' })
+  else if (menu.active >= 0) audio.playSfx({ type: 'ui.cancel' })
+  menu.select(game, view, target)
 })
 document.addEventListener('keydown', (e) => {
   main.dataset.input = 'keys'
   highlight(-1)
-  if (dialog.open || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return
+  if (dialog.open || audioControl.isOpen() || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return
   if (menu.rally && e.key.toLowerCase() === 's') return
   const i = menu.active
   if (e.key === 'Enter' && i >= 0 && !(e.target instanceof HTMLButtonElement)) {
     document.querySelector<HTMLButtonElement>('#ring .confirm')?.click()
   } else if (e.key === 'Escape') {
-    if (incoming.getAttribute('aria-expanded') === 'true') incoming.setAttribute('aria-expanded', 'false')
-    else if (i >= 0) menu.close()
-    else showDialog()
-  } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') menu.select(game, view, (i + 1) % sites.length)
-  else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp')
+    if (incoming.getAttribute('aria-expanded') === 'true') {
+      incoming.setAttribute('aria-expanded', 'false')
+      audio.playSfx({ type: 'ui.cancel' })
+    } else if (i >= 0) {
+      menu.close()
+      audio.playSfx({ type: 'ui.cancel' })
+    } else {
+      audio.playSfx({ type: 'ui.click' })
+      showDialog()
+    }
+  } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+    menu.select(game, view, (i + 1) % sites.length)
+    audio.playSfx({ type: 'ui.click' })
+  } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
     menu.select(game, view, i <= 0 ? sites.length - 1 : i - 1)
-  else if (e.key === ' ' && !(e.target instanceof HTMLButtonElement)) launch()
-  else if (i >= 0 && e.key.toLowerCase() === 'r') menu.choose(game, 'rally')
-  else if (i >= 0 && e.key.toLowerCase() === 's') menu.choose(game, 'sell')
-  else if (i >= 0 && towerKinds[Number(e.key) - 1]) menu.choose(game, towerKinds[Number(e.key) - 1]!)
-  else return
+    audio.playSfx({ type: 'ui.click' })
+  } else if (e.key === ' ' && !(e.target instanceof HTMLButtonElement)) launch()
+  else if (i >= 0 && e.key.toLowerCase() === 'r') {
+    menu.choose(game, 'rally')
+    if (menu.rally) audio.playSfx({ type: 'ui.click' })
+  } else if (i >= 0 && e.key.toLowerCase() === 's') {
+    menu.choose(game, 'sell')
+    if (menu.active >= 0) audio.playSfx({ type: 'ui.click' })
+  } else if (i >= 0 && towerKinds[Number(e.key) - 1]) {
+    const kind = towerKinds[Number(e.key) - 1]!
+    const site = sites[i]
+    const unaffordable = !!site && !game.built.has(site.id) && towers[kind].cost > game.gold
+    menu.choose(game, kind)
+    if (unaffordable) audio.playSfx({ type: 'ui.deny' })
+    else if (menu.active >= 0) audio.playSfx({ type: 'ui.click' })
+  } else return
   e.preventDefault()
   render()
 })
