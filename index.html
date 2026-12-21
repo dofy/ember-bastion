@@ -20,7 +20,7 @@
       >
 
       <div id="instructions" class="sr">
-        选中木牌，在环形菜单点按两次建造。键盘方向键切换塔位，数字键 1 至 4 选塔，再按一次确认。U 升级，A 或 B 选专精。未选塔时按 1 选凯兰，2 和 3 选法术，Q 和 E 选英雄技能。方向键瞄准，Enter 确认，空格召唤，Esc 取消或暂停。
+        选中木牌，在环形菜单点按两次建造。键盘方向键切换塔位，数字键 1 至 4 选塔，再按一次确认。U 升级，A 或 B 选专精。未选塔时按 1 选凯兰，2 和 3 选法术，Q 和 E 选英雄技能。方向键瞄准，Enter 确认，空格召唤，V 调速，F 切换技能，Alt+F 切换全屏，Esc 取消或暂停。
       </div>
       <header class="panel">
         <div>
@@ -42,6 +42,7 @@
             <path d="M5 19L13 26M27 19L19 26" stroke="#f7b344" stroke-width="4" /></svg
           ><b id="wave" aria-label="波次"></b>
         </div>
+        <button class="panel" id="speed" aria-label="切换战斗速度">1×</button>
       </header>
       <button class="panel" id="pause" aria-label="暂停">
         <svg viewBox="0 0 32 32"><path fill="#ffdb80" d="M6 5H13V27H6ZM19 5H26V27H19Z" /></svg>
@@ -56,17 +57,53 @@
         </svg>
       </button>
       <div id="scout" class="panel"></div>
-      <div id="level" class="panel">风车哨所</div>
+      <button id="level" class="panel" aria-label="风车哨所出战简报">风车哨所 · 简报</button>
       <button id="summon"></button>
       <div id="ring" role="group" aria-label="塔位操作" hidden></div>
       <button class="panel" id="cancel" hidden>✕ 取消</button>
       <output class="panel" aria-live="polite"></output>
-      <dialog class="panel">
-        <small>余烬堡垒　◆　风车哨所</small>
+      <dialog class="panel" id="battle-dialog">
+        <small id="battle-caption"></small>
+        <div id="reward" hidden></div>
         <h1></h1>
         <p></p>
         <button id="resume">继续守卫</button>
         <button id="retry">重新挑战</button>
+        <button id="pause-speed">速度 1×</button>
+        <button id="brief-open">出战简报</button>
+        <div id="save-status" role="status"></div>
+        <section id="briefing" aria-label="出战简报" hidden>
+          <div class="banner">
+            <svg viewBox="0 0 64 72" aria-hidden="true">
+              <path d="M9 6H55V47L32 65L9 47Z" fill="#8d2625"/>
+              <path d="M13 8H51V44L32 59L13 44Z" fill="#c34327" stroke="#ffd375"/>
+              <path d="M17 42L22 20H27V26H36V20H42L47 42H37V35Q32 28 27 35V42Z" fill="#ffdf8f"/>
+              <path d="M6 6H58" stroke-width="7"/><path d="M6 6H58" stroke="#ddab56" stroke-width="4"/>
+              <circle cx="6" cy="6" r="4" fill="#ffefae"/><circle cx="58" cy="6" r="4" fill="#ffefae"/>
+            </svg>
+            <div><small>翠谷古道　◆　出战简报</small><h2 id="stage-name"></h2><div id="stars"></div></div>
+          </div>
+          <div class="troops" role="group" aria-label="模式">
+            <button data-mode="campaign">战役</button>
+            <button data-mode="heroic">英雄挑战<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 4L26 8V17Q25 25 16 29Q7 25 6 17V8Z" fill="#3869b0"/><path d="M4 10Q12 11 16 17Q20 11 28 10L23 17H25L16 24L7 17H9Z" fill="#e6f2ff" stroke-width="1.7"/></svg></button>
+            <button data-mode="iron">钢铁挑战<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3L28 9L26 22L16 29L6 22L4 9Z" fill="#434854"/><path d="M16 7L19 13L26 14L21 18L22 25L16 21L10 25L11 18L6 14L13 13Z" fill="#ffe787" stroke-width="1.7"/></svg></button>
+          </div>
+          <div id="mode-hint" role="status"></div>
+          <div id="difficulty" class="troops" role="group" aria-label="难度">
+            <button data-difficulty="casual">休闲</button>
+            <button data-difficulty="normal">标准</button>
+            <button data-difficulty="veteran">老兵</button>
+          </div>
+          <div class="parchment" aria-live="polite">
+            <strong id="conditions"></strong>
+            <div id="objective"></div>
+            <div id="warden-cap"></div>
+          </div>
+          <div class="actions">
+            <button id="brief-back">返回</button>
+            <button id="deploy">重新出战</button>
+          </div>
+        </section>
       </dialog>
     </main>
     <script type="module" src="/src/main.ts"></script>

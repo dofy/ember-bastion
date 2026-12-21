@@ -8,10 +8,14 @@ import { point, siteAt, sites, viewport, waveMarker, type View } from './world.t
 import { landscape, motion } from './art/scene.ts'
 import { combat } from './art/battle.ts'
 import { Battle } from './battle/game.ts'
-import { foes, towers, waves, towerKinds } from './battle/roster.ts'
+import { foes, towers, towerKinds } from './battle/roster.ts'
 import { mountOrders, type BattleOrder } from './orders.ts'
 import { powersOrder } from './battle/hero.ts'
 import { Menu } from './menu.ts'
+import { CampaignStore } from './save/campaign.ts'
+import { first, restricted, modes, difficulties, type Orders } from './campaign/rules.ts'
+import { Scenes } from './campaign/scene.ts'
+import { mountBriefing } from './campaign/briefing.ts'
 
 const canvas = document.querySelector('canvas')!
 const ctx = canvas.getContext('2d', { alpha: false })!
@@ -66,78 +70,103 @@ const incoming = byId('incoming')
 const ring = byId('ring')
 const audio = createAudioEngine()
 const audioControl = mountAudioControl(audio, { container: main })
-let restorePauseAfterTip = false
+const scenes = new Scenes()
+// The fullscreen guide is a non-native modal. Isolate its keyboard focus, too.
+const behindTip: HTMLElement[] = []
 const pwa = mountPwaControls({
   container: main,
   pauseDialog: dialog,
   onResize: resize,
-  isBattleActive: () => game.wave > 0 && !game.ended,
+  isBattleActive: () => scenes.screen === 'battle' && game.wave > 0 && !game.ended,
   onPlayUiSound: (sfx) => audio.play(sfx),
   onBeforeTipOpen: () => {
     menu.close()
     audioControl.close()
-    restorePauseAfterTip = dialog.open && !game.ended
+    scenes.open('fullscreen')
     if (dialog.open) {
       dialog.close()
     }
-    audio.setPaused(!game.ended)
+    for (const child of main.children) {
+      if (child instanceof HTMLElement && child !== pwa.tipDialog && !child.inert) {
+        child.inert = true
+        behindTip.push(child)
+      }
+    }
+    audio.setPaused(true)
     syncClock()
     if (view) render()
   },
   onTipClose: () => {
-    const shouldRestorePause = restorePauseAfterTip
-    restorePauseAfterTip = false
-    if (game.ended || shouldRestorePause) {
-      showDialog()
-    } else {
-      audio.setPaused(false)
-      syncClock()
-    }
+    for (const el of behindTip.splice(0)) el.inert = false
+    scenes.back()
+    if (scenes.top) dialog.showModal()
+    audio.setPaused(!scenes.fighting && scenes.top !== 'result')
+    syncClock()
   },
 })
 
-function createBattle(): Battle {
-  const instance = new Battle((event) => {
-    if (game !== instance) return
-    audio.playSfx(event)
-    if (event.type === 'wave.start') {
-      audio.setMusicScene(event.isBoss ? 'boss' : 'battle')
-    } else if (event.type === 'battle.win') {
-      audio.setMusicScene('victory')
-    } else if (event.type === 'battle.lose') {
-      audio.setMusicScene('defeat')
-    }
-  })
+const store = new CampaignStore()
+let speed = 1
+const briefing = mountBriefing(store, restart, (ok) => audio.playSfx({ type: ok ? 'ui.click' : 'ui.deny' }))
+
+function createBattle(orders: Orders): Battle {
+  const instance = new Battle(
+    (event) => {
+      if (game !== instance) return
+      audio.playSfx(event)
+      if (event.type === 'wave.start') {
+        audio.setMusicScene(event.isBoss ? 'boss' : 'battle')
+      } else if (event.type === 'battle.win') {
+        store.finish(instance)
+        audio.setMusicScene('victory')
+      } else if (event.type === 'battle.lose') {
+        audio.setMusicScene('defeat')
+      }
+    },
+    orders,
+    store.data,
+  )
   return instance
 }
 
-let game = createBattle()
+let game = createBattle(first)
 audio.setMusicScene('battle')
 let view: View
 let hover = -1
 let frameId = 0
 let shownWave = -1
 const updateOrders = mountOrders(sendOrder)
-const reads = waves.map((w) => [...new Set(w.units)].map((k) => foes[k].name).join('、'))
 let lastTime = -1
 
 function sendOrder(order: BattleOrder) {
-  if (dialog.open || audioControl.isOpen() || pwa.isTipOpen() || game.ended) return
+  if (audioControl.isOpen() || pwa.isTipOpen() || game.ended) return
+  if (order.type === 'speed.toggle') {
+    if (!scenes.fighting && scenes.top !== 'pause') return
+    speed = (speed % 3) + 1
+    for (const id of ['speed', 'pause-speed']) {
+      const button = byId(id)
+      button.textContent = (id === 'speed' ? '' : '速度 ') + speed + '×'
+      button.toggleAttribute('data-fast', speed > 1)
+      button.setAttribute('aria-label', '战斗速度 ' + speed + ' 倍，点击切换')
+    }
+    audio.playSfx({ type: 'ui.click' })
+    return
+  }
+  if (!scenes.fighting || dialog.open) return
   incoming.setAttribute('aria-expanded', 'false')
   if (order.type === 'target.confirm') {
     if (!menu.aimAt(game, order.point)) audio.playSfx({ type: 'ui.deny' })
   } else if (order.type === 'tower.upgrade') {
     if (!ring.hidden) ring.querySelector<HTMLButtonElement>('[data-action="' + order.choice + '"]')?.click()
   } else {
-    const index = powersOrder.findIndex((k) => k === menu.aim)
+    const choices = powersOrder.filter((key) => !restricted(game.mission.mode, key))
+    const index = choices.findIndex((k) => k === menu.aim)
     const power =
       order.type === 'hero.select'
         ? 'move'
         : order.type === 'skill.select'
           ? order.skill
-          : powersOrder[
-              ((index < 0 ? 0 : index) + order.direction + powersOrder.length) % powersOrder.length
-            ]!
+          : choices[((index < 0 ? 0 : index) + order.direction + choices.length) % choices.length]!
     audio.playSfx({ type: menu.arm(game, power) })
     if (main.dataset.input === 'keys' && document.activeElement instanceof HTMLButtonElement)
       document.activeElement.blur()
@@ -152,12 +181,13 @@ function updateText(node: HTMLElement, value: string) {
 function hud() {
   updateText(byId('lives'), String(game.lives))
   updateText(byId('gold'), String(game.gold))
-  updateText(byId('wave'), game.wave + ' / ' + waves.length)
+  updateText(byId('wave'), game.wave + ' / ' + game.mission.waves.length)
   const hidden = !game.canLaunch
   if (summon.hidden !== hidden) summon.hidden = incoming.hidden = hidden
   if (game.wave !== shownWave) {
     shownWave = game.wave
-    const list = reads[game.wave]
+    const next = game.mission.waves[game.wave]
+    const list = next && [...new Set(next.units)].map((k) => foes[k].name).join('、')
     if (list) {
       updateText(byId('scout'), '第 ' + (game.wave + 1) + ' 波 · ' + list)
       incoming.setAttribute('aria-label', '查看敌军 · ' + list)
@@ -221,7 +251,12 @@ function resize() {
 }
 
 function frame(now: number) {
-  render(clock.advance(now, (dt) => game.update(dt)))
+  if (!scenes.fighting) return
+  render(
+    clock.advance(now, (dt) => {
+      for (let i = 0; i < speed && !game.ended; i++) game.update(dt)
+    }),
+  )
   if (game.ended) showDialog()
   else frameId = requestAnimationFrame(frame)
 }
@@ -229,7 +264,8 @@ function frame(now: number) {
 function syncClock() {
   cancelAnimationFrame(frameId)
   clock.reset()
-  if (!document.hidden && !dialog.open && !pwa.isTipOpen()) frameId = requestAnimationFrame(frame)
+  if (!document.hidden && !dialog.open && !pwa.isTipOpen() && scenes.fighting)
+    frameId = requestAnimationFrame(frame)
 }
 
 // Commit price and inventory feedback in the same event, even between frames.
@@ -248,10 +284,13 @@ ring.addEventListener('click', (e) => {
 })
 
 function showDialog() {
-  if (dialog.open) return
+  if (dialog.open || pwa.isTipOpen() || !scenes.fighting) return
   menu.close()
   audioControl.close()
-  pwa.closeTip()
+  scenes.open(game.ended ? 'result' : 'pause')
+  briefing.hide()
+  briefing.summary(game)
+  byId('pause-speed').hidden = game.ended
   const message = game.phase === 'lost' ? '城门失守' : game.phase === 'won' ? '守卫成功' : '暂歇片刻'
   updateText(dialog.querySelector('h1')!, message)
   updateText(
@@ -266,12 +305,18 @@ function showDialog() {
 }
 function resume() {
   if (game.ended) return
+  scenes.enter('battle')
+  briefing.hide()
   dialog.close()
   audio.setPaused(false)
   syncClock()
 }
 dialog.addEventListener('cancel', (event) => {
   event.preventDefault()
+  if (scenes.top === 'briefing') {
+    closeBriefing()
+    return
+  }
   audio.playSfx({ type: 'ui.cancel' })
   resume()
 })
@@ -288,8 +333,30 @@ byId('resume').onclick = () => {
   audio.playSfx({ type: 'ui.click' })
   resume()
 }
-byId('retry').onclick = () => {
-  game = createBattle()
+function openBriefing() {
+  if (pwa.isTipOpen()) return
+  if (!dialog.open) showDialog()
+  scenes.open('briefing')
+  briefing.show(game.mission)
+  audio.playSfx({ type: 'ui.click' })
+}
+function closeBriefing() {
+  scenes.back()
+  briefing.hide()
+  byId('brief-open').focus()
+  audio.playSfx({ type: 'ui.cancel' })
+}
+byId('brief-back').onclick = closeBriefing
+byId('brief-open').onclick = openBriefing
+byId('level').onclick = openBriefing
+byId('speed').onclick = byId('pause-speed').onclick = () => sendOrder({ type: 'speed.toggle' })
+byId('retry').onclick = () => restart(game.mission)
+function restart(orders: Orders) {
+  game = createBattle(orders)
+  const { name, mode, difficulty } = game.mission
+  byId('level').textContent = name + ' · ' + (mode === 'campaign' ? difficulties[difficulty] : modes[mode])
+  shownWave = -1
+  lastTime = -1
   hover = -1
   audio.setPaused(false)
   audio.setMusicScene('battle')
@@ -299,6 +366,7 @@ byId('retry').onclick = () => {
   render()
 }
 function launch() {
+  if (!scenes.fighting || dialog.open || pwa.isTipOpen()) return
   if (game.launch()) {
     menu.close()
     pwa.notifyBattleStateChange()
@@ -332,13 +400,13 @@ function hitSite(p: ReturnType<typeof point>) {
   })
 }
 canvas.addEventListener('pointermove', (e) => {
-  if (pwa.isTipOpen()) return
+  if (!scenes.fighting || pwa.isTipOpen()) return
   if (menu.aim && e.pointerType !== 'touch') menu.cursor = view.world(position(e))
   else if (e.pointerType !== 'touch') highlight(hitSite(position(e)))
 })
 canvas.addEventListener('pointerleave', () => highlight(-1))
 canvas.addEventListener('click', (e) => {
-  if (pwa.isTipOpen()) return
+  if (!scenes.fighting || pwa.isTipOpen()) return
   incoming.setAttribute('aria-expanded', 'false')
   const p = position(e)
   if (menu.aim) {
@@ -364,7 +432,15 @@ canvas.addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => {
   main.dataset.input = 'keys'
   highlight(-1)
-  if (dialog.open || audioControl.isOpen() || pwa.isTipOpen() || e.defaultPrevented || e.ctrlKey || e.metaKey)
+  if (
+    !scenes.fighting ||
+    dialog.open ||
+    audioControl.isOpen() ||
+    pwa.isTipOpen() ||
+    e.defaultPrevented ||
+    e.ctrlKey ||
+    e.metaKey
+  )
     return
   const key = e.key.toLowerCase()
   if (e.altKey) {
@@ -389,6 +465,11 @@ document.addEventListener('keydown', (e) => {
     return
   }
   if (e.repeat) return
+  if (key === 'v') {
+    sendOrder({ type: 'speed.toggle' })
+    e.preventDefault()
+    return
+  }
   if (key === 'enter' && menu.aim && menu.cursor && !(e.target instanceof HTMLButtonElement)) {
     sendOrder({ type: 'target.confirm', point: menu.cursor })
   } else if (key === 'f') {
@@ -427,6 +508,11 @@ document.addEventListener('keydown', (e) => {
   } else if (i >= 0 && towerKinds[Number(e.key) - 1]) {
     const kind = towerKinds[Number(e.key) - 1]!
     const site = sites[i]
+    if (!game.mission.towers.includes(kind)) {
+      audio.playSfx({ type: 'ui.deny' })
+      e.preventDefault()
+      return
+    }
     const unaffordable = !!site && !game.built.has(site.id) && towers[kind].cost > game.gold
     menu.choose(game, kind)
     if (unaffordable) audio.playSfx({ type: 'ui.deny' })

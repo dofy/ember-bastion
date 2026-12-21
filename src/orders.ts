@@ -1,3 +1,4 @@
+import { restricted } from './campaign/rules.ts'
 import type { Battle } from './battle/game.ts'
 import { powers, powersOrder, respawnSeconds, type Power } from './battle/hero.ts'
 import type { Upgrade } from './battle/growth.ts'
@@ -5,6 +6,7 @@ import type { Menu } from './menu.ts'
 import type { Point } from './world.ts'
 
 export type BattleOrder =
+  | { type: 'speed.toggle' }
   | { type: 'hero.select' }
   | { type: 'skill.select'; skill: Power }
   | { type: 'skill.cycle'; direction: 1 | -1 }
@@ -48,15 +50,17 @@ export function mountOrders(send: (order: BattleOrder) => void) {
     if (bar.dataset.active !== active) bar.dataset.active = active
     for (const slot of slots) {
       const { button, key, timer, level } = slot
+      const locked = restricted(game.mission.mode, key)
       const dead = hero.hp <= 0 && (key === 'move' || key === 'slash' || key === 'horn')
       const cd = dead ? hero.revive : hero.cooldown[key]
       const mask = Math.ceil((cd / (dead ? respawnSeconds : powers[key].cd || 1)) * 100)
       const seconds = Math.ceil(cd)
       const pressed = active === key
       const hp = Math.round((100 * hero.hp) / hero.maxHp)
-      const state = [seconds, mask, dead, pressed, key === 'move' ? hero.xp + '-' + hp : ''].join('/')
+      const state = [seconds, mask, dead, pressed, locked, key === 'move' ? hero.xp + '-' + hp : ''].join('/')
       if (slot.state === state) continue
       slot.state = state
+      button.hidden = locked
       if (button.getAttribute('aria-pressed') !== String(pressed))
         button.setAttribute('aria-pressed', String(pressed))
       if (seconds) button.classList.remove('ready')
@@ -68,10 +72,17 @@ export function mountOrders(send: (order: BattleOrder) => void) {
       if (key === 'move') {
         if (level.textContent !== 'Lv.' + hero.level) level.textContent = 'Lv.' + hero.level
         button.style.setProperty('--health', hp + '%')
-        button.style.setProperty('--xp', (hero.level === 10 ? 100 : (hero.xp % 10) * 10) + '%')
+        button.style.setProperty('--xp', (hero.level === hero.levelCap ? 100 : (hero.xp % 10) * 10) + '%')
         button.setAttribute(
           'aria-label',
-          '凯兰 ' + hero.level + '级 · 生命 ' + Math.ceil(hero.hp) + ' · 经验 ' + hero.xp,
+          '凯兰 ' +
+            hero.level +
+            '级 / 上限 ' +
+            hero.levelCap +
+            ' · 生命 ' +
+            Math.ceil(hero.hp) +
+            ' · 经验 ' +
+            hero.xp,
         )
       }
     }
