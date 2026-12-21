@@ -126,3 +126,10 @@ node scripts/talents.mjs output/talents-offline /tmp/ember-bastion.html
 - `src/battle/` 管理路径距离、波次、塔与单位。`growth.ts` 定义 20 个塔形态，`arsenal.ts` 处理武器效果，`hero.ts` 与 `abilities.ts` 处理英雄成长和主动指令。战斗数据只依赖世界坐标和稳定塔位 ID。旋转屏幕只改变投影，HUD、菜单与单位保持直立。
 - `src/clock.ts` 提供 60 Hz 固定步长。主循环将静态地形缓存与动态绘制分开。`src/input/` 统一收敛鼠标、触控、键盘与标准 Gamepad API 输入、空间焦点导航、场景动作路由及自适应提示。程序化画笔和图形见 `src/art/`，设计目标见[美术规范](docs/art-spec.md)。
 - 所有目标分支的 PR 均以只读权限验证。仅 `main` 推送并通过验证后，工作流才会上传生产目录并由独立任务部署到 `github-pages`。
+
+### 版本规则
+
+- 版本号以 `package.json` 的 `version` 为准，构建时注入标题页底部。
+- 当前版本 `0.3.0` 对应 M3 里程碑（第二章已上线）。
+- 后续每个里程碑上线升一次次版本号（如 `0.3.0` → `0.4.0`）。
+- 缺陷修复只升补丁号（如 `0.3.0` → `0.3.1`）。
