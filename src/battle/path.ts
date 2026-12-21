@@ -1,11 +1,12 @@
 import { distance, point, route, spawn, type Point } from '../world.ts'
 
-// The first waypoint stays at the bridge. Combat starts just inside the
-// map, independent of letterboxing, orientation and pixel ratio.
-export const entryX = 60
+// Start combat 11 world units before the first waypoint. Only the projected
+// distance from the canvas edge to that waypoint varies by viewport.
+export const entryX = 74
 export const entryProgress = entryX - spawn.x
 export const approachSeconds = 0.7
-export const approachLength = 440
+// Even at 3x after a 100 ms frame, the slowest boss must still be at x < -80.
+export const approachLength = 450
 
 // Match the unit's normal marching speed at the join (remaining = 0).
 export function approachProgress(remaining: number, speed: number) {
