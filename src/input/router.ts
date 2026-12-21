@@ -12,6 +12,7 @@ export type InputSceneKey =
   | 'screen:map'
   | 'screen:title'
   | 'screen:intro'
+  | 'screen:splash'
 
 export type SceneActionHandler = (action: InputAction, mode: InputMode) => boolean | void
 

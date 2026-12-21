@@ -1,5 +1,6 @@
 import type { Save } from '../save/schema.ts'
 import { renderTitleBackdrop } from './artwork.ts'
+import { isShortLandscapeViewport, SHORT_LANDSCAPE_CASTLE_SHIFT_PX } from './splash.ts'
 
 export type TitleProgressSummary = {
   hasProgress: boolean
@@ -54,32 +55,35 @@ export type TitleScreenHandle = {
   destroy(): void
 }
 
-const CREST_SVG =
-  '<svg class="title-crest-svg" viewBox="0 0 120 128" aria-hidden="true">' +
-  '<defs>' +
-  '<linearGradient id="eb-shield-gold" x1="0" y1="0" x2="0" y2="1">' +
-  '<stop offset="0%" stop-color="#fff1a8"/>' +
-  '<stop offset="52%" stop-color="#e5a93b"/>' +
-  '<stop offset="100%" stop-color="#9a6314"/>' +
-  '</linearGradient>' +
-  '<linearGradient id="eb-shield-red" x1="0" y1="0" x2="0" y2="1">' +
-  '<stop offset="0%" stop-color="#cc4226"/>' +
-  '<stop offset="100%" stop-color="#6d1c19"/>' +
-  '</linearGradient>' +
-  '<linearGradient id="eb-flame-grad" x1="0" y1="0" x2="0" y2="1">' +
-  '<stop offset="0%" stop-color="#fff8bf"/>' +
-  '<stop offset="55%" stop-color="#ffbb38"/>' +
-  '<stop offset="100%" stop-color="#e64d1c"/>' +
-  '</linearGradient>' +
-  '</defs>' +
-  '<path d="M60 4C69 16 74 23 68 33C75 28 79 34 75 43C69 48 64 49 60 50C56 49 51 48 45 43C41 34 45 28 52 33C46 23 51 16 60 4Z" fill="url(#eb-flame-grad)" stroke="#1e1714" stroke-width="3.2" stroke-linejoin="round"/>' +
-  '<path d="M18 40L60 24L102 40L94 86L60 120L26 86Z" fill="url(#eb-shield-gold)" stroke="#1e1714" stroke-width="4.5" stroke-linejoin="round"/>' +
-  '<path d="M26 46L60 33L94 46L87 82L60 110L33 82Z" fill="url(#eb-shield-red)" stroke="#1e1714" stroke-width="3" stroke-linejoin="round"/>' +
-  '<path d="M60 48C69 57 65 65 61 70L68 64C72 78 64 88 60 93C56 88 48 78 52 64L59 70C55 65 51 57 60 48Z" fill="#ffe787" stroke="#5b2416" stroke-width="2.2" stroke-linejoin="round"/>' +
-  '<path d="M60 63L65 74L60 85L55 74Z" fill="#fff8d6"/>' +
-  '<circle cx="29" cy="48" r="2.6" fill="#ffe787" stroke="#1e1714" stroke-width="1.4"/>' +
-  '<circle cx="91" cy="48" r="2.6" fill="#ffe787" stroke="#1e1714" stroke-width="1.4"/>' +
-  '</svg>'
+export function buildCrestSvg(idPrefix: string, className: string): string {
+  return (
+    `<svg class="${className}" viewBox="0 0 120 128" aria-hidden="true">` +
+    '<defs>' +
+    `<linearGradient id="${idPrefix}-shield-gold" x1="0" y1="0" x2="0" y2="1">` +
+    '<stop offset="0%" stop-color="#fff1a8"/>' +
+    '<stop offset="52%" stop-color="#e5a93b"/>' +
+    '<stop offset="100%" stop-color="#9a6314"/>' +
+    '</linearGradient>' +
+    `<linearGradient id="${idPrefix}-shield-red" x1="0" y1="0" x2="0" y2="1">` +
+    '<stop offset="0%" stop-color="#cc4226"/>' +
+    '<stop offset="100%" stop-color="#6d1c19"/>' +
+    '</linearGradient>' +
+    `<linearGradient id="${idPrefix}-flame-grad" x1="0" y1="0" x2="0" y2="1">` +
+    '<stop offset="0%" stop-color="#fff8bf"/>' +
+    '<stop offset="55%" stop-color="#ffbb38"/>' +
+    '<stop offset="100%" stop-color="#e64d1c"/>' +
+    '</linearGradient>' +
+    '</defs>' +
+    `<path d="M60 4C69 16 74 23 68 33C75 28 79 34 75 43C69 48 64 49 60 50C56 49 51 48 45 43C41 34 45 28 52 33C46 23 51 16 60 4Z" fill="url(#${idPrefix}-flame-grad)" stroke="#1e1714" stroke-width="3.2" stroke-linejoin="round"/>` +
+    `<path d="M18 40L60 24L102 40L94 86L60 120L26 86Z" fill="url(#${idPrefix}-shield-gold)" stroke="#1e1714" stroke-width="4.5" stroke-linejoin="round"/>` +
+    `<path d="M26 46L60 33L94 46L87 82L60 110L33 82Z" fill="url(#${idPrefix}-shield-red)" stroke="#1e1714" stroke-width="3" stroke-linejoin="round"/>` +
+    '<path d="M60 48C69 57 65 65 61 70L68 64C72 78 64 88 60 93C56 88 48 78 52 64L59 70C55 65 51 57 60 48Z" fill="#ffe787" stroke="#5b2416" stroke-width="2.2" stroke-linejoin="round"/>' +
+    '<path d="M60 63L65 74L60 85L55 74Z" fill="#fff8d6"/>' +
+    '<circle cx="29" cy="48" r="2.6" fill="#ffe787" stroke="#1e1714" stroke-width="1.4"/>' +
+    '<circle cx="91" cy="48" r="2.6" fill="#ffe787" stroke="#1e1714" stroke-width="1.4"/>' +
+    '</svg>'
+  )
+}
 
 export function mountTitleScreen(options: TitleScreenOptions): TitleScreenHandle {
   const root = document.createElement('section') as unknown as HTMLDivElement
@@ -100,7 +104,7 @@ export function mountTitleScreen(options: TitleScreenOptions): TitleScreenHandle
 
   const crestWrap = document.createElement('div')
   crestWrap.className = 'title-crest'
-  crestWrap.innerHTML = CREST_SVG
+  crestWrap.innerHTML = buildCrestSvg('eb-title', 'title-crest-svg')
 
   const heading = document.createElement('h1')
   heading.className = 'title-heading'
@@ -159,12 +163,20 @@ export function mountTitleScreen(options: TitleScreenOptions): TitleScreenHandle
   let lastNow: number | null = null
   let pixelW = 1
   let pixelH = 1
+  let cssW = 1280
+  let cssH = 720
+  let currentDpr = 1
 
   const isReduced = () => options.reducedMotion?.() ?? false
 
   function paint() {
     if (!ctx || pixelW < 1 || pixelH < 1) return
-    renderTitleBackdrop(ctx, pixelW, pixelH, animTime, isReduced())
+    const shiftDeviceY = isShortLandscapeViewport(cssW, cssH)
+      ? SHORT_LANDSCAPE_CASTLE_SHIFT_PX * currentDpr
+      : 0
+    renderTitleBackdrop(ctx, pixelW, pixelH, animTime, isReduced(), {
+      castleOffsetDeviceY: shiftDeviceY,
+    })
   }
 
   function stopLoop() {
@@ -182,11 +194,11 @@ export function mountTitleScreen(options: TitleScreenOptions): TitleScreenHandle
   function resize() {
     if (!visible) return
     const rect = root.getBoundingClientRect()
-    const w = Math.max(1, rect.width || window.innerWidth || 1280)
-    const h = Math.max(1, rect.height || window.innerHeight || 720)
-    const dpr = Math.min(window.devicePixelRatio || 1, 2)
-    const nextW = Math.max(1, Math.round(w * dpr))
-    const nextH = Math.max(1, Math.round(h * dpr))
+    cssW = Math.max(1, rect.width || window.innerWidth || 1280)
+    cssH = Math.max(1, rect.height || window.innerHeight || 720)
+    currentDpr = Math.min(window.devicePixelRatio || 1, 2)
+    const nextW = Math.max(1, Math.round(cssW * currentDpr))
+    const nextH = Math.max(1, Math.round(cssH * currentDpr))
     if (nextW !== pixelW || nextH !== pixelH || canvas.width !== nextW || canvas.height !== nextH) {
       pixelW = canvas.width = nextW
       pixelH = canvas.height = nextH

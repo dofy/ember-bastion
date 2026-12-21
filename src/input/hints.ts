@@ -9,6 +9,10 @@ export const AUDIO_UNLOCK_HINT = '点一下屏幕或按任意键开启声音'
 
 const HINT_MAP: Record<'keys' | 'gamepad', Record<FocusContext, readonly HintEntry[]>> = {
   keys: {
+    splash: [
+      { key: '任意键', label: '启程' },
+      { key: 'M', label: '静音' },
+    ],
     intro: [
       { key: 'Esc / Space / Enter', label: '跳过开场' },
       { key: 'Alt+F', label: '全屏' },
@@ -54,6 +58,9 @@ const HINT_MAP: Record<'keys' | 'gamepad', Record<FocusContext, readonly HintEnt
     ],
   },
   gamepad: {
+    splash: [
+      { key: 'A / Start', label: '启程' },
+    ],
     intro: [
       { key: 'A / B / Start', label: '跳过开场' },
     ],

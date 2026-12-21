@@ -121,14 +121,20 @@ export function renderTitleBackdrop(
   pixelH: number,
   timeSec: number,
   reducedMotion: boolean,
-  options: { emberConverge?: number; crestReveal?: number; cameraLift?: number } = {},
+  options: {
+    emberConverge?: number
+    crestReveal?: number
+    cameraLift?: number
+    castleOffsetDeviceY?: number
+  } = {},
 ) {
   const t = reducedMotion ? 1.2 : timeSec
   const lift = options.cameraLift ?? 0
   const converge = options.emberConverge ?? 0
   const crestReveal = options.crestReveal ?? 0
 
-  beginFrame(ctx, pixelW, pixelH, 0, 1.02 - lift * 0.02)
+  const frame = beginFrame(ctx, pixelW, pixelH, 0, 1.02 - lift * 0.02)
+  const castleShiftLogical = (options.castleOffsetDeviceY ?? 0) / frame.scale
   const b = new Brush(ctx)
 
   // 1. Twilight plum-crimson sky with northern volcanic glow
@@ -142,7 +148,7 @@ export function renderTitleBackdrop(
   ctx.fillRect(-160, -80, LOGICAL_W + 320, LOGICAL_H + 160)
 
   // Warm sunset / ember halo behind the bastion
-  b.glow(640, 420 + lift * 24, 420, '#ff8e3866')
+  b.glow(640, 420 + lift * 24 + castleShiftLogical, 420, '#ff8e3866')
   b.glow(980, 385, 290, '#f2481858')
 
   // Subtle stars in upper twilight sky
@@ -182,10 +188,10 @@ export function renderTitleBackdrop(
   drawInkCloud(b, ((1080 + cloudDrift * 0.55) % 1460) - 100, 188, 1.12, '#3E1F34', '#1E1714')
 
   // 3. Midground cliff & Ember Bastion perched cleanly in center-horizon window
-  b.at(0, lift * 36, 1, () => {
+  b.at(0, lift * 36 + castleShiftLogical, 1, () => {
     // Craggy cliff pedestal
     b.path(
-      'M330 740L416 558L488 524L568 508L712 508L794 526L882 566L960 740Z',
+      'M330 780L416 558L488 524L568 508L712 508L794 526L882 566L960 780Z',
       '#2B2127',
       ink,
       3.5,
@@ -194,8 +200,8 @@ export function renderTitleBackdrop(
     b.path('M568 510L712 510L760 574L640 604Z', '#5A433D')
 
     // Winding torchlit king's road climbing the cliff
-    b.path('M588 740Q608 650 636 592Q650 555 640 524', null, '#9E6F46', 22)
-    b.path('M592 740Q610 650 638 592Q650 558 640 526', null, '#D7B882', 11)
+    b.path('M588 780Q608 650 636 592Q650 555 640 524', null, '#9E6F46', 22)
+    b.path('M592 780Q610 650 638 592Q650 558 640 526', null, '#D7B882', 11)
 
     // Ember Bastion perched atop the cliff (framed cleanly between title crest & buttons!)
     b.at(640, 524, 0.84, () => {

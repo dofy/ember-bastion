@@ -2,18 +2,26 @@ import { deepEqual, equal, ok } from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { createAudioEngine } from '../src/audio/index.ts'
 import { Battle } from '../src/battle/game.ts'
 import { Scenes } from '../src/campaign/scene.ts'
+import { formatHintsText } from '../src/input/hints.ts'
 import { createSceneActionRouter } from '../src/input/router.ts'
 import {
   createIntroTimeline,
   createSceneGate,
+  createSplashController,
   getIntroBeat,
   hasSeenIntro,
   INTRO_ACTS,
   INTRO_DURATION,
   INTRO_SEEN_KEY,
+  isShortLandscapeViewport,
+  isSplashActivatingKey,
   markIntroSeen,
+  resolveInitialScene,
+  SHORT_LANDSCAPE_CASTLE_SHIFT_PX,
+  SPLASH_FADE_MS,
   summarizeSaveProgress,
   type IntroStorageLike,
 } from '../src/intro/index.ts'
@@ -311,6 +319,289 @@ test('title progress summary switches CTA between 开始守卫 and 继续征程 
   ok(savedSummary.badgeText.includes('3 / 36'))
   ok(savedSummary.badgeText.includes('银翼 1'))
   ok(savedSummary.badgeText.includes('钢铁 1'))
+})
+
+test('first-visit splash flow: mute does not embark, valid gesture unlocks audio & fades 260ms without re-entry, return visit skips splash, replay goes straight to Act 1', () => {
+  const storage = new MemoryStorage()
+  const scenes = new Scenes()
+  const battle = new Battle()
+
+  // Minimal fake AudioContext to verify synchronous unlock & title track start on embark
+  class MiniGain {
+    gain = {
+      value: 1,
+      cancelScheduledValues() {},
+      setTargetAtTime(v: number) {
+        this.value = v
+      },
+      setValueAtTime(v: number) {
+        this.value = v
+      },
+      linearRampToValueAtTime(v: number) {
+        this.value = v
+      },
+      exponentialRampToValueAtTime(v: number) {
+        this.value = v
+      },
+    }
+    connect() {
+      return this
+    }
+    disconnect() {}
+  }
+  class MiniCtx {
+    state: AudioContextState = 'suspended'
+    currentTime = 0
+    sampleRate = 44100
+    destination = new MiniGain()
+    createGain() {
+      return new MiniGain() as unknown as GainNode
+    }
+    createOscillator() {
+      return {
+        type: 'sine',
+        frequency: new MiniGain().gain,
+        detune: new MiniGain().gain,
+        connect() {
+          return this
+        },
+        start() {},
+        stop() {},
+      } as unknown as OscillatorNode
+    }
+    createBiquadFilter() {
+      return {
+        type: 'lowpass',
+        frequency: new MiniGain().gain,
+        Q: new MiniGain().gain,
+        connect() {
+          return this
+        },
+      } as unknown as BiquadFilterNode
+    }
+    createBuffer() {
+      return { getChannelData: () => new Float32Array(1) } as unknown as AudioBuffer
+    }
+    createBufferSource() {
+      return {
+        buffer: null,
+        connect() {
+          return this
+        },
+        start() {},
+        stop() {},
+      } as unknown as AudioBufferSourceNode
+    }
+    resume() {
+      this.state = 'running'
+      this.currentTime += 0.05
+      return Promise.resolve()
+    }
+    suspend() {
+      this.state = 'suspended'
+      return Promise.resolve()
+    }
+    close() {
+      this.state = 'closed'
+      return Promise.resolve()
+    }
+    addEventListener() {}
+    removeEventListener() {}
+  }
+
+  let createdCtx: MiniCtx | null = null
+  const audio = createAudioEngine({
+    autoAttach: false,
+    window: null,
+    document: null,
+    storage: null,
+    createContext: () => {
+      createdCtx = new MiniCtx()
+      return createdCtx as unknown as AudioContext
+    },
+  })
+
+  // Fake timer queue to deterministically test the 260ms fade-out
+  let timerId = 0
+  const timers = new Map<number, { fn: () => void; ms: number }>()
+  let embarkCount = 0
+  let exitCompleted = 0
+  let splashShows = 0
+  let introStarts = 0
+  let titleEnters = 0
+
+  const timeline = createIntroTimeline({
+    storage,
+    onFinish: () => {
+      gate.setScene('title')
+    },
+  })
+
+  const splash = createSplashController({
+    fadeDurationMs: SPLASH_FADE_MS,
+    setTimer(fn, ms) {
+      const id = ++timerId
+      timers.set(id, { fn, ms })
+      return id
+    },
+    clearTimer(id) {
+      timers.delete(id)
+    },
+    onShow() {
+      splashShows++
+    },
+    onEmbark(source) {
+      embarkCount++
+      if (source !== 'gamepad') audio.unlock()
+      gate.setScene('intro')
+    },
+    onExitComplete() {
+      exitCompleted++
+    },
+  })
+
+  const gate = createSceneGate({
+    scenes,
+    onEnterSplash: () => splash.show(),
+    onLeaveSplash: (next) => {
+      if (next === 'intro') splash.leave()
+      else splash.hideImmediate()
+    },
+    onEnterIntro: () => {
+      introStarts++
+      timeline.start()
+    },
+    onLeaveIntro: () => {
+      splash.hideImmediate()
+      timeline.stop()
+    },
+    onEnterTitle: () => {
+      titleEnters++
+    },
+    onLeaveTitle: () => {},
+    onEnterBattle: () => {},
+    onMusicScene: (scene) => audio.setMusicScene(scene),
+    onSyncClock: () => {},
+  })
+
+  // 1. First visit -> enters splash, audio untouched, battle clock frozen (game.time === 0)
+  equal(resolveInitialScene(hasSeenIntro(storage)), 'splash')
+  equal(gate.setScene(resolveInitialScene(hasSeenIntro(storage))), 'splash')
+  equal(scenes.screen, 'splash')
+  equal(scenes.fighting, false)
+  equal(battle.time, 0)
+  equal(splash.isVisible(), true)
+  equal(splash.isExiting(), false)
+  equal(splashShows, 1)
+  equal(audio.isUnlocked(), false)
+  equal(audio.getContextState(), 'uninitialized')
+  equal(audio.getActiveTrack(), null)
+
+  // 2. Top-right mute button toggles master mute and NEVER triggers embark
+  equal(audio.getSettings().muted.master, false)
+  audio.toggleMute('master')
+  equal(audio.getSettings().muted.master, true)
+  equal(splash.handleSurfaceClick({ isTrusted: true }, true), false)
+  equal(splash.handleKeyDown({ key: 'Enter', isTrusted: true }, true), false)
+  equal(splash.handleKeyDown({ key: ' ', isTrusted: true }, true), false)
+  equal(embarkCount, 0)
+  equal(scenes.screen, 'splash')
+  equal(splash.isVisible(), true)
+  // Unmute back for audible intro
+  audio.toggleMute('master')
+  equal(audio.getSettings().muted.master, false)
+
+  // 3. Non-activating keys & untrusted events never embark
+  for (const key of ['Escape', 'Shift', 'Control', 'Alt', 'Meta', 'Tab', 'm', 'M']) {
+    equal(isSplashActivatingKey({ key, isTrusted: true }), false, `${key} must not activate splash`)
+    equal(splash.handleKeyDown({ key, isTrusted: true }), false)
+  }
+  equal(isSplashActivatingKey({ key: 'Enter', isTrusted: false }), false)
+  equal(isSplashActivatingKey({ key: 'a', isTrusted: true, repeat: true }), false)
+  equal(isSplashActivatingKey({ key: 'a', isTrusted: true, ctrlKey: true }), false)
+  equal(isSplashActivatingKey({ key: 'f', isTrusted: true, altKey: true }), false)
+  equal(splash.handleSurfaceClick({ isTrusted: false }, false), false)
+  equal(embarkCount, 0)
+  equal(scenes.screen, 'splash')
+  equal(battle.time, 0)
+
+  // 4. Valid surface click embarks: unlocks audio synchronously, starts 'title' track, enters intro Act 1, schedules 260ms fade
+  equal(splash.handleSurfaceClick({ isTrusted: true }, false), true)
+  equal(embarkCount, 1)
+  equal(introStarts, 1)
+  equal(scenes.screen, 'intro')
+  equal(scenes.fighting, false)
+  equal(battle.time, 0)
+  equal(timeline.getBeat().act.id, 'act-1')
+  equal(audio.isUnlocked(), true)
+  equal(audio.getContextState(), 'running')
+  equal(audio.getActiveTrack(), 'title')
+  ok(createdCtx !== null)
+  ok(audio.getCurrentTime() > 0)
+
+  // 5. During 260ms fade-out, re-entry clicks / keys / embark are ignored
+  equal(splash.isVisible(), true)
+  equal(splash.isExiting(), true)
+  equal(timers.size, 1)
+  const [scheduledTimer] = Array.from(timers.values())
+  equal(scheduledTimer?.ms, 260)
+  equal(splash.handleSurfaceClick({ isTrusted: true }, false), false)
+  equal(splash.handleKeyDown({ key: ' ', isTrusted: true }), false)
+  equal(splash.embark('keys'), false)
+  equal(embarkCount, 1)
+  equal(introStarts, 1)
+
+  // Complete 260ms fade-out
+  scheduledTimer?.fn()
+  equal(splash.isVisible(), false)
+  equal(splash.isExiting(), false)
+  equal(exitCompleted, 1)
+
+  // 6. Skip intro -> writes seen flag -> enters title; return visit goes straight to title (no splash)
+  equal(timeline.skip(), true)
+  equal(hasSeenIntro(storage), true)
+  equal(scenes.screen, 'title')
+  equal(titleEnters, 1)
+  equal(resolveInitialScene(hasSeenIntro(storage)), 'title')
+
+  // Simulate reload on return visit
+  equal(gate.setScene(resolveInitialScene(hasSeenIntro(storage))), 'title')
+  equal(scenes.screen, 'title')
+  equal(splashShows, 1)
+  equal(splash.isVisible(), false)
+
+  // 7. Replay intro from title goes directly to Act 1 without re-showing splash
+  equal(gate.setScene('intro'), 'intro')
+  equal(scenes.screen, 'intro')
+  equal(timeline.getBeat().act.id, 'act-1')
+  equal(timeline.getTime(), 0)
+  equal(splashShows, 1)
+  equal(splash.isVisible(), false)
+  equal(introStarts, 2)
+
+  // 8. Activating keyboard key ('a', ' ', 'Enter') embarks cleanly on a fresh splash visit
+  equal(isSplashActivatingKey({ key: 'a', isTrusted: true }), true)
+  equal(isSplashActivatingKey({ key: ' ', isTrusted: true }), true)
+  equal(isSplashActivatingKey({ key: 'Enter', isTrusted: true }), true)
+  equal(gate.setScene('splash'), 'splash')
+  equal(splashShows, 2)
+  equal(splash.handleKeyDown({ key: ' ', isTrusted: true }), true)
+  equal(embarkCount, 2)
+  equal(scenes.screen, 'intro')
+
+  // 9. Gamepad splash hint & short-landscape castle shift helper
+  const padHintLocked = formatHintsText('gamepad', 'splash', true)
+  ok(padHintLocked.includes('A / Start'))
+  ok(padHintLocked.includes('开启声音'))
+  equal(SHORT_LANDSCAPE_CASTLE_SHIFT_PX, -12)
+  equal(isShortLandscapeViewport(844, 390), true)
+  equal(isShortLandscapeViewport(568, 320), true)
+  equal(isShortLandscapeViewport(1280, 720), false)
+  equal(isShortLandscapeViewport(390, 844), false)
+  equal(isShortLandscapeViewport(320, 568), false)
+
+  audio.dispose()
+  splash.dispose()
 })
 
 test('originality guard: src/intro contains zero Tolkien names or external media requests', async () => {

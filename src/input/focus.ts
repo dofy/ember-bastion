@@ -123,13 +123,28 @@ export function getModalFocusables(modal: HTMLElement): HTMLElement[] {
   return result
 }
 
+function isAtlasStageControl(el: HTMLElement): boolean {
+  return Boolean(
+    el.dataset?.stage || (typeof el.hasAttribute === 'function' && el.hasAttribute('data-stage')),
+  )
+}
+
+function getDirectionalModalFocusables(modal: HTMLElement): HTMLElement[] {
+  const controls = getModalFocusables(modal)
+  if (modal.id === 'atlas') {
+    const stages = controls.filter(isAtlasStageControl)
+    if (stages.length > 0) return stages
+  }
+  return controls
+}
+
 export function stepModalFocus(
   modal: HTMLElement,
   dx: AxisStep,
   dy: AxisStep,
   activeElement: Element | null,
 ): HTMLElement | null {
-  const controls = getModalFocusables(modal)
+  const controls = getDirectionalModalFocusables(modal)
   if (!controls.length) return null
 
   const currentIdx = activeElement ? controls.indexOf(activeElement as HTMLElement) : -1

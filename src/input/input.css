@@ -165,6 +165,7 @@ main:is([data-input='keys'], [data-input='gamepad']) #level {
    and audio-locked gamepad hints need clear space without clipping. */
 #input-hints[data-context='modal'],
 #input-hints[data-context='map'],
+#input-hints[data-context='splash'],
 #input-hints[data-context='intro'],
 #input-hints[data-context='title'],
 #input-hints[data-audio-locked='true'] {
@@ -244,9 +245,9 @@ main:has(output:not(:empty)) #input-hints {
 
 /* Compact landscape mobile (e.g. 844x390): sit cleanly between #speed (header right) and top-right medallions */
 @media (max-width: 1050px), (max-height: 480px) {
-  #input-hints:not([data-context='modal']):not([data-context='map']):not([data-context='intro']):not([data-context='title']),
+  #input-hints:not([data-context='modal']):not([data-context='map']):not([data-context='splash']):not([data-context='intro']):not([data-context='title']),
   main:has(output:not(:empty))
-    #input-hints:not([data-context='modal']):not([data-context='map']):not([data-context='intro']):not([data-context='title']) {
+    #input-hints:not([data-context='modal']):not([data-context='map']):not([data-context='splash']):not([data-context='intro']):not([data-context='title']) {
     top: var(--top, 9px);
     bottom: auto;
     left: 222px;
@@ -267,9 +268,9 @@ main:has(output:not(:empty)) #input-hints {
 
 /* Narrow portrait viewports: tuck hints cleanly below header so powers/summon stay clear */
 @media (max-width: 720px) {
-  #input-hints:not([data-context='modal']):not([data-context='map']):not([data-context='intro']):not([data-context='title']),
+  #input-hints:not([data-context='modal']):not([data-context='map']):not([data-context='splash']):not([data-context='intro']):not([data-context='title']),
   main:has(output:not(:empty))
-    #input-hints:not([data-context='modal']):not([data-context='map']):not([data-context='intro']):not([data-context='title']) {
+    #input-hints:not([data-context='modal']):not([data-context='map']):not([data-context='splash']):not([data-context='intro']):not([data-context='title']) {
     top: calc(var(--top, 9px) + 46px);
     bottom: auto;
     left: 50%;

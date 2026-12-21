@@ -126,6 +126,7 @@ export function bindInput(options: BindInputOptions): InputController {
     const modal = options.getOpenModal()
     if (modal) return modal.id === 'atlas' ? 'map' : 'modal'
     const screen = options.getScreenContext?.()
+    if (screen === 'splash') return 'splash'
     if (screen === 'intro') return 'intro'
     if (screen === 'title') return 'title'
     if (options.getGame().ended) return 'ended'
@@ -370,7 +371,7 @@ export function bindInput(options: BindInputOptions): InputController {
     if (e.repeat) return
 
     const screen = options.getScreenContext?.() ?? 'battle'
-    const nonBattleScreen = screen === 'intro' || screen === 'title'
+    const nonBattleScreen = screen === 'splash' || screen === 'intro' || screen === 'title'
 
     if (key === 'arrowleft' || key === 'arrowright' || key === 'arrowup' || key === 'arrowdown') {
       if (!nonBattleScreen && isButtonElement(e.target)) (e.target as HTMLElement).blur()

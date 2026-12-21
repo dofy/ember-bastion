@@ -19,7 +19,9 @@ import {
   createSceneGate,
   hasSeenIntro,
   mountIntroCinematic,
+  mountIntroSplash,
   mountTitleScreen,
+  resolveInitialScene,
   type ReturnTarget,
 } from './intro/index.ts'
 import { Clock, step } from './clock.ts'
@@ -208,6 +210,21 @@ let shownWave = -1
 const updateOrders = mountOrders(sendOrder)
 let lastTime = -1
 
+const introSplash = mountIntroSplash({
+  container: main,
+  reducedMotion: () => reduced.matches,
+  getAudioSettings: () => audio.getSettings(),
+  subscribeAudio: (listener) => audio.subscribe(listener),
+  onToggleMute: () => {
+    audio.toggleMute('master')
+  },
+  onEmbark: (source) => {
+    if (source === 'keys') input.setMode('keys')
+    if (source !== 'gamepad') audio.unlock()
+    sceneGate.setScene('intro')
+  },
+})
+
 const introCinematic = mountIntroCinematic({
   container: main,
   reducedMotion: () => reduced.matches,
@@ -227,6 +244,7 @@ const titleScreen = mountTitleScreen({
     openBriefing(game.mission, 'title')
   },
   onReplayIntro: () => {
+    audio.unlock()
     audio.playSfx({ type: 'ui.click' })
     sceneGate.setScene('intro')
   },
@@ -234,6 +252,19 @@ const titleScreen = mountTitleScreen({
 
 const sceneGate = createSceneGate({
   scenes,
+  onEnterSplash: () => {
+    menu.close()
+    audioControl.close()
+    atlas.hide()
+    briefing.hide()
+    if (dialog.open) dialog.close()
+    audio.setPaused(false)
+    introSplash.show()
+  },
+  onLeaveSplash: (next) => {
+    if (next === 'intro') introSplash.leave()
+    else introSplash.hide()
+  },
   onEnterIntro: () => {
     menu.close()
     audioControl.close()
@@ -244,6 +275,7 @@ const sceneGate = createSceneGate({
     introCinematic.start()
   },
   onLeaveIntro: () => {
+    introSplash.hide()
     introCinematic.hide()
   },
   onEnterTitle: () => {
@@ -297,6 +329,7 @@ const sceneGate = createSceneGate({
 
 function resizeActiveScene() {
   resize()
+  if (introSplash.isVisible()) introSplash.resize()
   if (introCinematic.isActive()) introCinematic.resize()
   if (titleScreen.isVisible()) titleScreen.resize()
 }
@@ -1007,6 +1040,7 @@ const sceneRouter = createSceneActionRouter({
   resolveScene: resolveActiveScene,
   globalHandler(action) {
     if (action.type === 'fullscreen.toggle') {
+      if (scenes.screen === 'splash') return true
       audio.play('ui.click')
       void pwa.toggleFullscreen()
       return true
@@ -1052,6 +1086,13 @@ const sceneRouter = createSceneActionRouter({
         return true
       }
       return handleModalLayer(dialog, action)
+    },
+    'screen:splash': (action, mode) => {
+      if (mode === 'gamepad' && (action.type === 'confirm' || action.type === 'pause.toggle')) {
+        introSplash.embark('gamepad')
+        return true
+      }
+      return true
     },
     'screen:intro': (action) => {
       if (
@@ -1145,7 +1186,13 @@ Object.defineProperty(window, '__emberState', {
     topLayer: scenes.top ?? null,
     battleTime: game.time,
     introTime: introCinematic.getTime(),
+    splashVisible: introSplash.isVisible(),
+    splashExiting: introSplash.isExiting(),
     audioUnlocked: audio.isUnlocked(),
+    audioMuted: audio.getSettings().muted.master,
+    audioContextState: audio.getContextState(),
+    audioCurrentTime: audio.getCurrentTime(),
+    musicPlaying: audio.isMusicPlaying(),
     musicTrack: audio.getActiveTrack(),
   }),
 })
@@ -1166,4 +1213,4 @@ document.addEventListener('visibilitychange', syncClock)
 new ResizeObserver(resizeActiveScene).observe(main)
 watchDensity()
 resize()
-sceneGate.setScene(hasSeenIntro() ? 'title' : 'intro')
+sceneGate.setScene(resolveInitialScene(hasSeenIntro()))

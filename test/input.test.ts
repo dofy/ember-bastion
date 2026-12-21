@@ -353,6 +353,91 @@ test('modal focus stepping cycles buttons and adjusts range sliders on horizonta
   equal(wrapped, closeBtn as unknown as HTMLElement)
 })
 
+test('atlas directional focus only cycles unlocked stage flags and never jumps to map-back while Tab and Esc/B still work', () => {
+  const atlas = new FakeElement('section')
+  atlas.id = 'atlas'
+  const chart = new FakeElement('div')
+  chart.id = 'chart'
+
+  const stage1 = new FakeElement('button')
+  stage1.setAttribute('data-stage', 'stage-01')
+  const stage2 = new FakeElement('button')
+  stage2.setAttribute('data-stage', 'stage-02')
+  stage2.disabled = true
+  const stage3 = new FakeElement('button')
+  stage3.setAttribute('data-stage', 'stage-03')
+  stage3.disabled = true
+  chart.append(stage1, stage2, stage3)
+
+  const mapBack = new FakeElement('button')
+  mapBack.id = 'map-back'
+  atlas.append(chart, mapBack)
+
+  // 1. Only stage-01 unlocked: any arrow direction keeps focus firmly on stage-01 (never #map-back)
+  for (const [dx, dy] of [
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1],
+  ] as const) {
+    const next = stepModalFocus(atlas as unknown as HTMLElement, dx, dy, stage1 as unknown as Element)
+    equal(next, stage1 as unknown as HTMLElement)
+  }
+  // Initial directional focus (activeElement=null or #map-back) also lands on unlocked stage-01
+  equal(
+    stepModalFocus(atlas as unknown as HTMLElement, -1, 0, null),
+    stage1 as unknown as HTMLElement,
+  )
+  equal(
+    stepModalFocus(atlas as unknown as HTMLElement, 1, 0, mapBack as unknown as Element),
+    stage1 as unknown as HTMLElement,
+  )
+
+  // #map-back remains enabled and reachable via getModalFocusables (native Tab pool)
+  deepEqual(getModalFocusables(atlas as unknown as HTMLElement), [
+    stage1 as unknown as HTMLElement,
+    mapBack as unknown as HTMLElement,
+  ])
+
+  // 2. Multiple stages unlocked: directional focus cycles strictly among unlocked stage flags, skipping locked & #map-back
+  stage2.disabled = false
+  stage3.disabled = false
+  equal(
+    stepModalFocus(atlas as unknown as HTMLElement, 1, 0, stage1 as unknown as Element),
+    stage2 as unknown as HTMLElement,
+  )
+  equal(
+    stepModalFocus(atlas as unknown as HTMLElement, 1, 0, stage2 as unknown as Element),
+    stage3 as unknown as HTMLElement,
+  )
+  equal(
+    stepModalFocus(atlas as unknown as HTMLElement, 1, 0, stage3 as unknown as Element),
+    stage1 as unknown as HTMLElement,
+  )
+  equal(
+    stepModalFocus(atlas as unknown as HTMLElement, -1, 0, stage1 as unknown as Element),
+    stage3 as unknown as HTMLElement,
+  )
+
+  // 3. Cancel action (Esc / Gamepad B) on screen:map still triggers closeMap cleanly
+  let closedCount = 0
+  const router = createSceneActionRouter({
+    resolveScene: () => 'screen:map',
+    handlers: {
+      'screen:map': (action) => {
+        if (action.type === 'cancel') {
+          closedCount++
+          return true
+        }
+        return false
+      },
+    },
+  })
+  equal(router.dispatch({ type: 'cancel', source: 'keys' }, 'keys'), true)
+  equal(router.dispatch({ type: 'cancel', source: 'gamepad' }, 'gamepad'), true)
+  equal(closedCount, 2)
+})
+
 test('topmost modal resolution and hidden ancestor isolation support nested overlays (e.g. briefing inside dialog)', () => {
   const dialog = Object.assign(new FakeElement('dialog'), { open: true })
   const resumeBtn = new FakeElement('button')
