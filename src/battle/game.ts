@@ -3,6 +3,7 @@ import { afflict, fire, impact, upgradeGuards } from './arsenal.ts'
 import { forms, nextForm, saleValue, type Upgrade, type Form } from './growth.ts'
 import { Warden, approach, heroId, type Power } from './hero.ts'
 import { applyPower, guards, updatePowers, type Lava, type Meteor, type Reinforcements } from './abilities.ts'
+import { erupt, hurtGuard, updateAshfalls, valkorn, type Ashfall } from './obsidian.ts'
 import type { BattleEvent, BattleEventListener, DamageSource } from './events.ts'
 import { foes, isBoss, towers, type FoeKind, type TowerKind } from './roster.ts'
 import { entrance, entryProgress, unitHoverOffset } from './path.ts'
@@ -19,6 +20,7 @@ export type Enemy = {
   hammer?: number
   throwIce?: number
   breath?: number
+  ash?: number
   escorted?: boolean
   haste?: number
   id: number
@@ -78,6 +80,9 @@ export type Effect = {
     | 'thaw'
     | 'mist'
     | 'escort'
+    | 'eruption'
+    | 'shatter'
+    | 'ashImpact'
     | 'gold'
     | 'burst'
     | 'heal'
@@ -119,6 +124,7 @@ export class Battle {
   readonly talents: Readonly<Talents>
   aid: Reinforcements[] = []
   meteors: Meteor[] = []
+  ashfalls: Ashfall[] = []
   lava: Lava[] = []
   phase: Phase = 'ready'
   time = 0
@@ -136,6 +142,7 @@ export class Battle {
   awaitingFirstEnemy = false
   approaching: Enemy[] = []
   enemies: Enemy[] = []
+  private pending: Enemy[] = []
   shots: Shot[] = []
   effects: Effect[] = []
   private sequence = 0
@@ -228,12 +235,17 @@ export class Battle {
     return true
   }
 
+  upgradeOffer(tower: Tower, action: Upgrade) {
+    if (!this.mission.towers.includes(tower.kind) || tower.form.level >= this.mission.maxTowerLevel) return
+    const next = nextForm(tower.form, action)
+    return next && this.towerForm(next)
+  }
+
   upgrade(id: Site['id'], action: Upgrade = 'upgrade') {
     const tower = this.built.get(id)
-    if (!tower || this.ended || !this.mission.towers.includes(tower.kind)) return false
-    const next = nextForm(tower.form, action)
-    if (!next || next.cost > this.gold) return false
-    const form = this.towerForm(next)
+    if (!tower || this.ended) return false
+    const form = this.upgradeOffer(tower, action)
+    if (!form || form.cost > this.gold) return false
     this.gold -= form.cost
     tower.spent += form.cost
     tower.form = form
@@ -310,10 +322,9 @@ export class Battle {
     })
   }
 
-  private prepareEnemy(kind: FoeKind): Enemy {
+  private prepareEnemy(kind: FoeKind, progress = this.start(kind), offsetLane?: number): Enemy {
     const id = ++this.sequence
-    const lane = [0, 10, -10, 5, -5][id % 5]!
-    const progress = this.start(kind)
+    const lane = offsetLane ?? [0, 10, -10, 5, -5][id % 5]!
     const maxHp = Math.round(foes[kind].hp * this.mission.hpScale)
     return {
       kind,
@@ -326,6 +337,14 @@ export class Battle {
       attack: 0,
       heal: 1.75,
       hit: 0,
+    }
+  }
+
+  private queuePair(parent: Enemy, kind: 'gargoyle' | 'shard', gap: number) {
+    const limit = Math.max(entryProgress, this.field.routeLength - 40)
+    for (const side of [-1, 1]) {
+      const progress = Math.max(entryProgress, Math.min(limit, parent.progress + side * gap))
+      this.pending.push(this.prepareEnemy(kind, progress, side * 8))
     }
   }
 
@@ -358,7 +377,7 @@ export class Battle {
   }
 
   hurt(e: Enemy, kind: DamageSource, damage: number, penetration = 0, spellId?: 'rain' | 'aid') {
-    if (e.hp <= 0 || e.progress < entryProgress) return
+    if (e.hp <= 0 || e.progress < entryProgress || e.progress >= this.field.routeLength) return
     e.hp -= damageAfterArmor(kind, e.kind, damage, penetration, !!e.hex)
     e.hit = 0.07
     this.emit({ type: 'enemy.hit', sourceKind: kind, enemyId: e.id })
@@ -367,6 +386,11 @@ export class Battle {
       this.kills++
       if (kind === 'camp' || kind === 'bow') this.patrolKills++
       if (this.hero.earn(kind === 'hero')) this.effect(this.hero.pos, 'level', this.hero.level)
+      if (e.kind === 'beetle') erupt(this, e.pos)
+      if (e.kind === 'golem') {
+        this.effect(e.pos, 'shatter')
+        this.queuePair(e, 'shard', 16)
+      }
       this.effect(e.pos, 'gold', foes[e.kind].gold, undefined, unitHoverOffset(e.kind))
       this.emit({
         type: 'enemy.death',
@@ -440,14 +464,9 @@ export class Battle {
         else this.hurt(enemy, 'spell', damage, 0, 'aid')
         g.cool = form?.interval ?? 0.85
       }
-      if (enemy.hp > 0 && enemy.attack <= 0) {
-        g.hp -= foes[enemy.kind].damage
+      if (g.hp > 0 && enemy.hp > 0 && enemy.attack <= 0) {
         enemy.attack = 1
-        this.effect(g.pos, 'hit')
-        if (g.hp <= 0) {
-          g.respawn = 6
-          g.target = null
-        }
+        hurtGuard(this, g, foes[enemy.kind].damage)
       }
     })
   }
@@ -480,7 +499,7 @@ export class Battle {
     }
   }
 
-  private velsara(e: Enemy, dt: number, spawnedEscorts: Enemy[]) {
+  private velsara(e: Enemy, dt: number) {
     e.breath = (e.breath ?? 2.2) - dt
     if (e.breath <= 0) {
       e.breath = 6.5
@@ -496,39 +515,19 @@ export class Battle {
     if (!e.escorted && e.hp <= maxHp * 0.5) {
       e.escorted = true
       this.effect(e.pos, 'escort', 96, undefined, unitHoverOffset('boss_velsara'))
-      const minP = entryProgress
-      const maxP = Math.max(entryProgress, this.field.routeLength - 40)
-      for (const [offset, lane] of [
-        [-36, -8],
-        [36, 8],
-      ] as const) {
-        const progress = Math.max(minP, Math.min(maxP, e.progress + offset))
-        const escortHp = Math.round(foes.gargoyle.hp * this.mission.hpScale)
-        spawnedEscorts.push({
-          id: ++this.sequence,
-          kind: 'gargoyle',
-          lane,
-          progress,
-          pos: this.field.onRoad(progress, lane),
-          hp: escortHp,
-          maxHp: escortHp,
-          attack: 0,
-          heal: 1.75,
-          hit: 0,
-        })
-      }
+      this.queuePair(e, 'gargoyle', 36)
     }
   }
 
   private march(dt: number, blocked: Set<Enemy>) {
-    const spawnedEscorts: Enemy[] = []
     for (const e of this.enemies) {
       if (e.hp <= 0) continue
       e.hit = Math.max(0, e.hit - dt)
       e.attack -= dt
       if (e.haste) e.haste = Math.max(0, e.haste - dt)
       if (e.kind === 'boss_skarg') this.skarg(e, dt)
-      if (e.kind === 'boss_velsara') this.velsara(e, dt, spawnedEscorts)
+      if (e.kind === 'boss_velsara') this.velsara(e, dt)
+      if (e.kind === 'boss_valkorn') valkorn(this, e, dt)
       if (e.kind === 'boss_grulk') {
         e.roar = (e.roar ?? 2.6) - dt
         if (e.roar <= 0) {
@@ -558,7 +557,6 @@ export class Battle {
         e.hp = 0
       }
     }
-    if (spawnedEscorts.length) this.enemies.push(...spawnedEscorts)
     this.enemies = this.enemies.filter((e) => e.hp > 0)
   }
 
@@ -615,8 +613,14 @@ export class Battle {
         this.emit({ type: 'tower.fire', towerKind: tower.kind, siteId: tower.site.id })
     }
     updatePowers(this, dt, blocked)
+    if (this.ashfalls.length) updateAshfalls(this, dt)
     this.march(dt, blocked)
     this.marchIn(dt)
+    // Summons join after all area damage and movement, but before the victory check.
+    if (this.pending.length) {
+      this.enemies.push(...this.pending)
+      this.pending.length = 0
+    }
     if (this.lives === 0) {
       this.phase = 'lost'
       this.emit({ type: 'battle.lose', wave: this.wave })

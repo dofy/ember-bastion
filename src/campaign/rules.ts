@@ -2,6 +2,7 @@ import { towerKinds, waves, type FoeKind, type TowerKind } from '../battle/roste
 import { millField, jadeField, wheatField, type Field } from './fields.ts'
 import { frostStages } from './frost.ts'
 import { gloomwoodStages } from './gloomwood.ts'
+import type { Form } from '../battle/growth.ts'
 import type { Power } from '../battle/hero.ts'
 import type { Talents } from './talents.ts'
 
@@ -33,6 +34,7 @@ export type Wave = { gap: number; units: readonly FoeKind[] }
 type Encounter = {
   gold: number
   hpScale: number
+  maxTowerLevel?: Form['level']
   waves: readonly Wave[]
   towers: readonly TowerKind[]
 }
@@ -252,6 +254,7 @@ export function prepare(order: Orders, progress: Progress) {
     mode: order.mode,
     difficulty: order.difficulty,
     ...encounter,
+    maxTowerLevel: encounter.maxTowerLevel ?? 4,
     name: stage.name,
     field: stage.field,
     lives: order.mode === 'campaign' ? 20 : 1,

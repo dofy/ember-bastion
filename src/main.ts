@@ -46,7 +46,7 @@ import { WaveScoutState, type WavePointerType } from './wave-scout.ts'
 import { scenery } from './art/secrets.ts'
 import { combat } from './art/battle.ts'
 import { Battle } from './battle/game.ts'
-import { nextForm, type Upgrade } from './battle/growth.ts'
+import type { Upgrade } from './battle/growth.ts'
 import { foes, isBoss, towers, towerKinds, type TowerKind } from './battle/roster.ts'
 import { mountOrders, type BattleOrder } from './orders.ts'
 import { powersOrder } from './battle/hero.ts'
@@ -739,6 +739,14 @@ function render(alpha = 0) {
   ctx.resetTransform()
   ctx.drawImage(cache, 0, 0)
   transform(ctx)
+  const impact = !reduced.matches && game.ashfalls.length > 0 &&
+    game.effects.find((e) => e.kind === 'ashImpact' && e.age < 0.14)
+  if (impact) {
+    const dy = Math.sin(impact.age * 142) * 2 * (1 - impact.age / 0.14)
+    ctx.translate(0, dy / view.scale)
+    const { left, top, width, height, scale } = view
+    ctx.drawImage(cache, -left / scale, -top / scale, width / scale, height / scale)
+  }
   const t = reduced.matches ? 0 : game.time + game.entryElapsed + alpha * step
   motion(ctx, view, t, game.field)
   const age = discoveries.age
@@ -1146,7 +1154,7 @@ function commitRingAction(action: RingAction, mode: InputMode) {
 
   let unaffordable = false
   if (action === 'upgrade' || action === 'a' || action === 'b') {
-    const next = tower ? nextForm(tower.form, action) : null
+    const next = tower ? game.upgradeOffer(tower, action) : null
     if (!next) return
     unaffordable = next.cost > game.gold
   } else if (action !== 'sell' && action !== 'rally') {

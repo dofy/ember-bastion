@@ -1,5 +1,6 @@
 import { skarg } from './skarg.ts'
 import { velsaraBody, velsaraGround } from './velsara.ts'
+import { beetle, golem, shard, valkornBody } from './obsidian.ts'
 import type { Form } from '../battle/growth.ts'
 import { swordMark } from './warden.ts'
 import { Brush, ink, shade } from './brush.ts'
@@ -250,7 +251,11 @@ export function drawEnemyGround(b: Brush, e: Enemy, t: number) {
   }
 }
 
-export function drawEnemy(b: Brush, e: Enemy, t: number, flip: boolean, includeGround = true) {
+export function drawEnemy(b: Brush, e: Enemy, t: number, flip: boolean, includeGround = true, reduced = false) {
+  if (e.kind === 'boss_valkorn') {
+    valkornBody(b, e, t, flip, reduced)
+    return
+  }
   if (e.kind === 'boss_velsara') {
     if (includeGround) velsaraGround(b, e, t)
     velsaraBody(b, e, t, flip)
@@ -268,13 +273,15 @@ export function drawEnemy(b: Brush, e: Enemy, t: number, flip: boolean, includeG
   }
   const hover = unitHoverOffset(e.kind)
   const flying = isFlying(e.kind)
-  const stride = Math.sin(e.progress * 0.16 + e.id)
-  const large = e.kind !== 'imp'
+  const rock = e.kind === 'golem'
+  const small = e.kind === 'beetle' || e.kind === 'shard'
+  const stride = reduced && (rock || small) ? 0 : Math.sin(e.progress * (rock ? 0.08 : 0.16) + e.id)
+  const large = e.kind !== 'imp' && !small
   if (flying) {
     if (includeGround) drawEnemyGround(b, e, t)
   } else {
-    const shadowRx = e.kind === 'ogre' ? 22 : e.kind === 'wraith' ? 12 : large ? 16 : 11
-    const shadowRy = e.kind === 'ogre' ? 7 : e.kind === 'wraith' ? 4 : 5
+    const shadowRx = rock ? 26 : e.kind === 'ogre' ? 22 : e.kind === 'wraith' ? 12 : large ? 16 : 11
+    const shadowRy = rock || e.kind === 'ogre' ? 7 : e.kind === 'wraith' ? 4 : 5
     b.oval(1, 0, shadowRx, shadowRy, shade)
   }
   if (e.haste) b.path(`M-11 ${-55 + hover}L-12 ${-65 + hover}L-4 ${-60 + hover}L0 ${-69 + hover}L4 ${-60 + hover}L11 ${-65 + hover}L10 ${-55 + hover}Z`, '#ff6929', ink, 2)
@@ -287,9 +294,18 @@ export function drawEnemy(b: Brush, e: Enemy, t: number, flip: boolean, includeG
         : -Math.abs(stride) * 2
   b.at(0, hover + bob, 1, () => {
     if (flip) b.c.scale(-1, 1)
-    if (e.kind !== 'wolf' && e.kind !== 'ogre' && e.kind !== 'gargoyle' && e.kind !== 'wraith')
+    if (!rock && !small && e.kind !== 'wolf' && e.kind !== 'ogre' && e.kind !== 'gargoyle' && e.kind !== 'wraith')
       feet(b, stride * 2.3)
     switch (e.kind) {
+      case 'beetle':
+        beetle(b, e, t, reduced)
+        break
+      case 'golem':
+        golem(b, stride)
+        break
+      case 'shard':
+        shard(b, stride)
+        break
       case 'imp':
         goblin(b)
         break
@@ -316,7 +332,7 @@ export function drawEnemy(b: Brush, e: Enemy, t: number, flip: boolean, includeG
         wraith(b, t, e.id)
         break
     }
-    if (e.hit > 0) b.glow(1, -15, e.kind === 'ogre' ? 32 : 25, '#fffbeccc')
+    if (e.hit > 0) b.glow(1, rock ? -30 : -15, rock || e.kind === 'ogre' ? 32 : 25, '#fffbeccc')
   })
   if (e.poison || e.hex) b.oval(0, 1 + hover, 14, 5, null, e.hex ? '#bf61f5' : '#9fff45', 3)
   if (e.hex)
@@ -324,7 +340,7 @@ export function drawEnemy(b: Brush, e: Enemy, t: number, flip: boolean, includeG
       b.path('M-10 -8L0 -12L10 -8L9 3L0 12L-9 3Z', '#a485bc', ink, 2)
       b.path('M-2 -11L4 -3L-3 1L3 11', null, ink, 3)
     })
-  const barY = e.kind === 'ogre' ? -60 : e.kind === 'gargoyle' ? -36 + hover : (large ? -48 : -32) + hover
+  const barY = rock ? -64 : e.kind === 'ogre' ? -60 : e.kind === 'gargoyle' ? -36 + hover : (large ? -48 : -32) + hover
   health(b, barY, e.hp / (e.maxHp ?? foes[e.kind].hp))
 }
 

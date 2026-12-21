@@ -32,9 +32,13 @@ const reach: Record<FoeKind, [number, number]> = {
   ogre: [34, 60],
   gargoyle: [32, 68],
   wraith: [24, 52],
+  beetle: [48, 48],
+  golem: [48, 68],
+  shard: [48, 48],
   boss_grulk: [69, 88],
   boss_skarg: [68, 96],
   boss_velsara: [73, 122],
+  boss_valkorn: [76, 136],
 }
 
 export const unitScale = (view: View) => Math.max(1, Math.min(1.44, 0.73 / view.scale))

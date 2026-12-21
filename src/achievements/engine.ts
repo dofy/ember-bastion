@@ -1,6 +1,6 @@
 import type { BattleEvent, TowerKind } from '../battle/events.ts'
 import type { Battle } from '../battle/game.ts'
-import { foes, isBoss, type FoeKind } from '../battle/roster.ts'
+import type { FoeKind } from '../battle/roster.ts'
 import { starsFor, storyIds } from '../campaign/rules.ts'
 import { mainEggIds, secretUnlocks, type Save } from '../save/schema.ts'
 import { entries, type AchievementId, type Entry } from './catalog.ts'
@@ -11,7 +11,9 @@ const towers = Object.values(names).flatMap((kind) =>
 const specializations = towers.filter((id) => /_4[ab]$/.test(id))
 const bosses = ['boss_grulk', 'boss_skarg', 'boss_velsara', 'boss_valkorn']
 const heroes = ['hero_kaelen', 'hero_elara', 'hero_borrik']
-const regular = Object.keys(foes).filter((id) => !isBoss(id as FoeKind))
+const regular = [
+  'imp', 'brute', 'knight', 'wolf', 'shaman', 'ogre', 'gargoyle', 'wraith', 'beetle', 'golem',
+] satisfies FoeKind[]
 const individual: Partial<Record<AchievementId, string>> = {
   'ach.egg.morning_meal': 'egg.s01.windmill_meal',
   'ach.egg.waterfall_whisper': 'egg.s01.waterfall_vault',
@@ -32,8 +34,9 @@ export function include<T>(list: T[], item: T) {
 }
 
 // Only the bestiary can report seen entries. Its roster expands with the campaign.
-export function bookProgress(seen: string[], roster = regular) {
-  return Math.min(10, count(seen, roster)) + count(seen, bosses) + count(seen, towers)
+export function bookProgress(seen: string[], roster?: readonly string[]) {
+  const species = roster?.filter((id) => id !== 'shard' && !bosses.includes(id) && !towers.includes(id)) ?? regular
+  return Math.min(10, count(seen, species)) + count(seen, bosses) + count(seen, towers)
 }
 
 export function investment(save: Save, spent: number) {

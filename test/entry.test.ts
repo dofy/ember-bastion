@@ -25,6 +25,7 @@ test('all roads start off canvas and keep the same stride through the combat lin
   const bounds: Record<FoeKind, [number, number]> = {
     imp: [17, 28], brute: [21, 38], knight: [20, 42], wolf: [27, 37],
     shaman: [31, 46], ogre: [34, 60], gargoyle: [32, 68], wraith: [24, 52],
+    beetle: [18, 27], golem: [32, 60], shard: [17, 28], boss_valkorn: [69, 132],
     boss_grulk: [69, 88], boss_skarg: [68, 96], boss_velsara: [73, 122],
   }
   for (const [width, height] of [

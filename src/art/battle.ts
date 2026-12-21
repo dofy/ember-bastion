@@ -1,5 +1,7 @@
 import { shell, frostRing, boulder } from './skarg.ts'
 import { escortWave, mistBreath, mistShell } from './velsara.ts'
+import { ashGround, ashRock, shock } from './obsidian.ts'
+import { warningSeconds } from '../battle/obsidian.ts'
 import { type View, type Point } from '../world.ts'
 import { unitHoverOffset, unitScale } from '../battle/path.ts'
 import { isFlying } from '../battle/roster.ts'
@@ -50,7 +52,7 @@ function projectile(b: Brush, view: View, s: Shot, unitSize: number) {
   }
 }
 
-function effect(b: Brush, e: Effect, scale: number, view: View, unitSize: number) {
+function effect(b: Brush, e: Effect, scale: number, view: View, unitSize: number, reduced: boolean) {
   const f = e.age / 0.65
   b.c.globalAlpha = 1 - f * f
   if (e.kind === 'gold' || e.kind === 'leak') {
@@ -68,6 +70,8 @@ function effect(b: Brush, e: Effect, scale: number, view: View, unitSize: number
     mistBreath(b, e, view, f, unitSize)
   } else if (e.kind === 'escort') {
     escortWave(b, e.value, f)
+  } else if (e.kind === 'shatter' || e.kind === 'eruption' || e.kind === 'ashImpact') {
+    shock(b, e.value, f, e.kind === 'shatter', reduced)
   } else if (e.kind === 'heal') {
     b.glow(0, -20, 34, '#55ffb990')
     b.c.translate(0, -f * 40)
@@ -129,6 +133,10 @@ export function combat(
   const entities: { pos: Point; size: number; draw: () => void }[] = []
   const flyers: { pos: Point; size: number; draw: () => void }[] = []
   const unitSize = unitScale(view)
+  for (const fall of game.ashfalls) {
+    const p = view.project(fall.pos)
+    b.at(p.x, p.y, 1, () => ashGround(b, fall, t))
+  }
   groundEffects(b, view, game, aim, cursor, t)
   // Ground contact shadows & boss rune rings for flying foes remain anchored in the ground layer.
   for (const enemy of game.approaching) {
@@ -207,14 +215,14 @@ export function combat(
     const pos = view.project(enemy.pos)
     if (isFlying(enemy.kind))
       flyers.push({ pos, size: unitSize, draw: () => drawEnemy(b, enemy, t, false, false) })
-    else entities.push({ pos, size: unitSize, draw: () => drawEnemy(b, enemy, t, false) })
+    else entities.push({ pos, size: unitSize, draw: () => drawEnemy(b, enemy, t, false, true, reduced) })
   }
   for (const enemy of game.enemies) {
     const pos = view.project(enemy.pos)
     const ahead = view.project(onRoad(enemy.progress + 5, enemy.lane))
     if (isFlying(enemy.kind))
       flyers.push({ pos, size: unitSize, draw: () => drawEnemy(b, enemy, t, ahead.x < pos.x, false) })
-    else entities.push({ pos, size: unitSize, draw: () => drawEnemy(b, enemy, t, ahead.x < pos.x) })
+    else entities.push({ pos, size: unitSize, draw: () => drawEnemy(b, enemy, t, ahead.x < pos.x, true, reduced) })
   }
   entities.sort((a, b) => a.pos.y - b.pos.y)
   for (const obj of entities) b.at(obj.pos.x, obj.pos.y, obj.size, obj.draw)
@@ -245,12 +253,19 @@ export function combat(
       Math.atan2(goalY - (pos.y - 12), goal.x - pos.x),
     )
   }
-  if (!reduced) boulder(b, game, view)
+  if (!reduced) {
+    boulder(b, game, view)
+    for (const fall of game.ashfalls) {
+      if (fall.hits || fall.age < warningSeconds - 0.48) continue
+      const p = view.project(fall.pos)
+      b.at(p.x, p.y, 1, () => ashRock(b, fall))
+    }
+  }
   for (const s of game.shots) projectile(b, view, s, unitSize)
   for (const e of game.effects) {
     if (reduced && e.kind === 'build') continue
     const p = view.project(e.pos)
     const hoverY = (e.hover ?? 0) * unitSize
-    b.at(p.x, p.y + hoverY, 1, () => effect(b, e, view.scale, view, unitSize))
+    b.at(p.x, p.y + hoverY, 1, () => effect(b, e, view.scale, view, unitSize, reduced))
   }
 }
