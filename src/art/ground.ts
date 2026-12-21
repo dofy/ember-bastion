@@ -75,8 +75,11 @@ export function ribbon(nodes: Point[], radius: number, noise: number, seed: numb
   return edge
 }
 
-export function trail(b: Brush, path: Point[], frost = false) {
+export function trail(b: Brush, path: Point[], reach: number, frost = false) {
   const route = [...Array.from({ length: 185 }, (_, i) => point(spawn.x - (185 - i) * 4, spawn.y)), ...path]
+  // Extend only the outer end on ultrawide canvases, preserving the seeded
+  // detail (and point indices) on the original road.
+  route[0]!.x = Math.min(route[0]!.x, 640 - reach / 2 - 40)
   const r = random(551)
   // Transition lip, packed earth, lighter crown, then broken edge marks.
   b.path(ribbon(route, 34, 5, 55), frost ? '#636a78a6' : 'rgba(134, 142, 71, 0.65)')

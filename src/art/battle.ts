@@ -1,5 +1,6 @@
 import { shell, frostRing, boulder } from './skarg.ts'
-import { type View, type Point } from '../world.ts'
+import { point, spawn, type View, type Point } from '../world.ts'
+import { approachLength, approachSeconds } from '../battle/path.ts'
 import type { Battle, Effect, Shot } from '../battle/game.ts'
 import type { Form } from '../battle/growth.ts'
 import type { Targeting } from '../battle/hero.ts'
@@ -8,6 +9,20 @@ import { Brush, ink, type Context } from './brush.ts'
 import { sign } from './bastion.ts'
 import { drawTower } from './towers.ts'
 import { drawGuard, drawEnemy } from './units.ts'
+
+export const unitScale = (view: View) => Math.max(1, Math.min(1.44, 0.73 / view.scale))
+
+// Letterboxing exposes extra road to the left (below in portrait). Stretch
+// only the approach, easing out the extra distance before combat. Reserve
+// the full upright boss, weapon glow and HP bar, plus 80 CSS pixels even
+// after the slowest first paint (100 ms at 3x).
+export function approachPosition(view: View, pos: Point, remaining: number) {
+  const edge = view.world(point(0, view.height)).x
+  const distance = spawn.x - edge + 120 * unitScale(view) + 80 / view.scale
+  const firstFrame = 1 - 0.3 / approachSeconds
+  const extra = Math.max(0, distance / firstFrame ** 2 - approachLength)
+  return view.project(point(pos.x - extra * (remaining / approachSeconds) ** 2, pos.y))
+}
 
 function projectile(b: Brush, view: View, s: Shot) {
   if (s.age < 0) return
@@ -119,7 +134,7 @@ export function combat(
     })
   }
   const entities: { pos: Point; size: number; draw: () => void }[] = []
-  const unitSize = Math.max(1, Math.min(1.44, 0.73 / view.scale))
+  const unitSize = unitScale(view)
   groundEffects(b, view, game, aim, cursor, t)
   const current = sites[selected]
   if (current) {
@@ -182,6 +197,10 @@ export function combat(
     for (const g of squad.guards)
       if (g.hp > 0)
         entities.push({ pos: view.project(g.pos), size: unitSize, draw: () => drawGuard(b, g, t) })
+  for (const { enemy, remaining } of game.approaching) {
+    const pos = approachPosition(view, enemy.pos, remaining)
+    entities.push({ pos, size: unitSize, draw: () => drawEnemy(b, enemy, t, false) })
+  }
   for (const enemy of game.enemies) {
     const pos = view.project(enemy.pos)
     const ahead = view.project(onRoad(enemy.progress + 5, enemy.lane))

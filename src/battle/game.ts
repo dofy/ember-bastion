@@ -5,6 +5,7 @@ import { Warden, approach, heroId, type Power } from './hero.ts'
 import { applyPower, guards, updatePowers, type Lava, type Meteor, type Reinforcements } from './abilities.ts'
 import type { BattleEvent, BattleEventListener, DamageSource } from './events.ts'
 import { foes, isBoss, towers, type FoeKind, type TowerKind } from './roster.ts'
+import { approachLength, approachProgress, approachSeconds } from './path.ts'
 
 import { first, prepare, type Mission, type Orders, type Progress } from '../campaign/rules.ts'
 
@@ -116,6 +117,8 @@ export class Battle {
   patrolKills = 0
   ice: { from: Point; target: Tower; remaining: number } | null = null
   readonly built = new Map<Site['id'], Tower>()
+  // Only enemies past the line participate in combat, even in area queries.
+  readonly approaching: { enemy: Enemy; remaining: number }[] = []
   enemies: Enemy[] = []
   shots: Shot[] = []
   effects: Effect[] = []
@@ -258,18 +261,35 @@ export class Battle {
     const id = ++this.sequence
     const lane = [0, 10, -10, 5, -5][id % 5]!
     const maxHp = Math.round(foes[kind].hp * this.mission.hpScale)
-    this.enemies.push({
+    const enemy = {
       kind,
       id,
       lane,
-      pos: this.field.onRoad(0, lane),
-      progress: 0,
+      pos: this.field.onRoad(-approachLength, lane),
+      progress: -approachLength,
       hp: maxHp,
       maxHp,
       attack: 0,
       heal: 1.75,
       hit: 0,
-    })
+    }
+    this.approaching.push({ enemy, remaining: approachSeconds })
+  }
+
+  private advanceApproach(dt: number) {
+    // Equal travel times preserve FIFO order, including overlapping early waves.
+    while (this.approaching.length && this.approaching[0]!.remaining <= dt + 1e-9) {
+      const { enemy } = this.approaching.shift()!
+      enemy.progress = 0
+      enemy.pos = this.field.onRoad(0, enemy.lane)
+      this.enemies.push(enemy)
+    }
+    for (const arrival of this.approaching) {
+      const { enemy } = arrival
+      arrival.remaining -= dt
+      enemy.progress = approachProgress(arrival.remaining, foes[enemy.kind].speed)
+      enemy.pos = this.field.onRoad(enemy.progress, enemy.lane)
+    }
   }
 
   nearestGate(pos: Point, radius: number, blocked?: Set<Enemy>) {
@@ -287,7 +307,7 @@ export class Battle {
   }
 
   hurt(e: Enemy, kind: DamageSource, damage: number, penetration = 0) {
-    if (e.hp <= 0) return
+    if (e.hp <= 0 || e.progress < 0) return
     e.hp -= damageAfterArmor(kind, e.kind, damage, penetration, !!e.hex)
     e.hit = 0.07
     this.emit({ type: 'enemy.hit', sourceKind: kind, enemyId: e.id })
@@ -479,6 +499,7 @@ export class Battle {
     }
     updatePowers(this, dt, blocked)
     this.march(dt, blocked)
+    this.advanceApproach(dt)
     if (this.lives === 0) {
       this.phase = 'lost'
       this.emit({ type: 'battle.lose', wave: this.wave })
@@ -486,6 +507,7 @@ export class Battle {
       wave &&
       this.wave === this.mission.waves.length &&
       this.spawned === wave.units.length &&
+      !this.approaching.length &&
       !this.enemies.length
     ) {
       this.phase = 'won'

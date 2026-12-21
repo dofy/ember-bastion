@@ -1,5 +1,16 @@
 import { distance, point, route, type Point } from '../world.ts'
 
+// The old road origin is still the combat line. All units spend the same time
+// on the straight approach so mixed waves keep their order and exact gaps.
+export const approachSeconds = 3
+export const approachLength = 360
+
+// Match the unit's normal marching speed at the join (remaining = 0).
+export function approachProgress(remaining: number, speed: number) {
+  const fraction = remaining / approachSeconds
+  return -speed * remaining - (approachLength - speed * approachSeconds) * fraction ** 2
+}
+
 // Measure in world units once. Canvas size and orientation never enter combat.
 export function measureRoad(route: Point[]) {
   const lengths = [0]
@@ -21,7 +32,7 @@ export function measureRoad(route: Point[]) {
     const length = lengths[hi]! - lengths[lo]!
     const t = Math.max(0, Math.min(1, (progress - lengths[lo]!) / length))
     return point(
-      a.x + (b.x - a.x) * t - ((b.y - a.y) * lane) / length,
+      a.x + (b.x - a.x) * t - ((b.y - a.y) * lane) / length + Math.min(0, progress),
       a.y + (b.y - a.y) * t + ((b.x - a.x) * lane) / length,
     )
   }

@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
 import { preview } from 'vite'
 import { distance, sites, spawn, stream, viewport } from '../src/world.ts'
-import { nearestRoad, onRoad } from '../src/battle/path.ts'
+import { approachSeconds, nearestRoad, onRoad } from '../src/battle/path.ts'
 import { powers } from '../src/battle/hero.ts'
 import { chapter } from './greenvale.mjs'
 import { watchMapTaps } from './map-taps.mjs'
@@ -443,6 +443,9 @@ async function run(width, height, dpr, insets) {
   assert.equal(await gold(), 190)
   await retry()
   await touch('#summon')
+  // Keep the original spell timing relative to the first targetable unit.
+  await frames(approachSeconds * 10)
+  assert.equal(await gold(), 250)
   await frames(15)
   await select('rain')
   await touch(power('rain'))
@@ -568,23 +571,29 @@ async function run(width, height, dpr, insets) {
     assert.equal(await gold(), 10)
     await touch('#ring .close')
     await touch('#summon')
-    await frames(47)
     const canvasPixels = () => page.locator('main > canvas').evaluate((c) => c.toDataURL())
-    const before = await canvasPixels()
-    const hud = await text('header')
     const rotate = async (w, h) => {
       await page.setViewportSize({ width: w, height: h })
       await page.waitForFunction((w) => document.querySelector('main > canvas').width === w, w * dpr, {
         polling: 40,
       })
     }
-    await capture('first-wave')
-    await rotate(height, width)
-    await capture('rotated')
-    assert.equal(await text('header'), hud)
-    await rotate(width, height)
-    assert.equal(await text('header'), hud)
-    assert(before === (await canvasPixels()), label + ' battlefield changed across rotation')
+    const roundTrip = async (name, rotated) => {
+      const before = await canvasPixels()
+      const hud = await text('header')
+      await capture(name)
+      await rotate(height, width)
+      await capture(rotated)
+      assert.equal(await text('header'), hud)
+      await rotate(width, height)
+      assert.equal(await text('header'), hud)
+      assert(before === (await canvasPixels()), label + ' battlefield changed across rotation')
+      return hud
+    }
+    await frames(23)
+    await roundTrip('approach', 'approach-rotated')
+    await frames(approachSeconds * 10 + 47 - 23)
+    const hud = await roundTrip('first-wave', 'rotated')
     await touch('#pause')
     await frames(50)
     assert.equal(await text('header'), hud)
@@ -899,6 +908,8 @@ try {
         [390, 844, 2, { top: 47, bottom: 34 }],
         [768, 1024, 2, { top: 24, bottom: 34 }],
         [844, 390, 2, { left: 47, right: 47, bottom: 21 }],
+        [1280, 720, 1, { top: 16, left: 32, right: 32, bottom: 18 }],
+        [1280, 720, 2, { top: 16, left: 32, right: 32, bottom: 18 }],
       ]) {
     if (process.env.EMBER_VIEW && args.slice(0, 3).join('x') !== process.env.EMBER_VIEW) continue
     if (!safeOnly || args[3]) {
