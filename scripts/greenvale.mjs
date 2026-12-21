@@ -224,6 +224,7 @@ async function controller({ page, touch, frames, capture, text, gold, label, vie
   const A = 0,
     B = 1,
     LB = 4,
+    RB = 5,
     Y = 3,
     START = 9,
     LEFT = 14,
@@ -241,10 +242,7 @@ async function controller({ page, touch, frames, capture, text, gold, label, vie
   await touch('#map-open')
   assert.equal(await input(), 'touch')
   assert.equal(await active(), 'stage-01')
-  await press(LEFT)
-  await press(LEFT)
-  assert.equal(await active(), 'chapter-turn')
-  await press(A)
+  await press(RB)
   assert.equal(await active(), 'stage-04')
   await capture('frost-pad-map')
   assert.deepEqual(
@@ -261,13 +259,16 @@ async function controller({ page, touch, frames, capture, text, gold, label, vie
     label + ' map hints',
   )
   await press(RIGHT)
+  assert.equal(await active(), 'stage-05')
   await press(RIGHT)
+  assert.equal(await active(), 'stage-06')
   await press(A)
   assert.equal(await text('#stage-name'), '寒铁雪堡')
   await press(B)
   assert.equal(await active(), 'stage-06')
-  await press(RIGHT)
-  await press(A)
+  await press(LB)
+  assert.equal(await active(), 'stage-01')
+  await press(LEFT)
   assert.equal(await active(), 'stage-03')
   await press(LEFT)
   assert.equal(await active(), 'stage-02')
@@ -330,7 +331,13 @@ async function controller({ page, touch, frames, capture, text, gold, label, vie
   await capture('controller-map')
   await press(Y)
   await press(LB)
+  assert.equal(await active(), 'stage-04')
+  await press(RB)
+  assert.equal(await active(), 'stage-01')
+  await press(RIGHT)
+  assert.equal(await active(), 'stage-02')
   await press(A)
+  assert.equal(await text('#stage-name'), '碧石古桥')
   await frames(80)
   await press(B)
   assert.equal(await active(), 'stage-02')
