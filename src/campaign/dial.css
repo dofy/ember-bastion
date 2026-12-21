@@ -227,7 +227,7 @@ main:has(#talents:not([hidden])) #input-hints[popover]:popover-open {
     font-size: clamp(18px, 4cqh, 24px);
   }
 }
-@container (height < 490px) and (orientation: portrait) {
+@container (height < 660px) and (orientation: portrait) {
   #constellation { width: min(90cqw, 44cqh); }
   #talent-detail { gap: 4px; }
   #talent-preview { padding: 4px 2px; gap: 2px; line-height: 1.15; font-size: 15px; }
@@ -239,6 +239,7 @@ main:has(#talents:not([hidden])) #input-hints[popover]:popover-open {
     padding: 6px 10px 48px;
   }
   #talent-detail {
+    margin-block: auto;
     width: min(52cqw, 310px);
     gap: 4px;
     line-height: 1.2;
@@ -254,4 +255,10 @@ main:has(#talents:not([hidden])) #input-hints[popover]:popover-open {
     font-size: 12px;
     line-height: 1.1;
   }
+}
+@media (orientation: landscape) and (max-height: 360px) {
+  /* Fit the five-tier preview without shifting the dial or stealing the hint strip. */
+  #talent-detail { padding-top: 6px; gap: 3px; }
+  #talent-title { font-size: 20px; }
+  #talent-preview { padding-block: 3px; gap: 1px; }
 }

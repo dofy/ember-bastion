@@ -9,6 +9,7 @@ import { sites, viewport } from '../src/world.ts'
 import { Battle } from '../src/battle/game.ts'
 import { forms } from '../src/battle/growth.ts'
 import { first } from '../src/campaign/rules.ts'
+import { audit, pad, shortLandscape } from './talent-layout.mjs'
 import { watchMapTaps } from './map-taps.mjs'
 
 const folder = process.argv[2] ?? 'output/talents'
@@ -23,48 +24,6 @@ const six = {
   campaignStars: Object.fromEntries([1, 2, 3, 4, 5, 6].map((i) => ['stage-0' + i, 3])),
   challengeBadges: { heroic: ['stage-01'], iron: ['stage-01'] },
   heroXp: 80,
-}
-
-function audit() {
-  const main = document.querySelector('main').getBoundingClientRect()
-  const hints = document.getElementById('input-hints').getBoundingClientRect()
-  const issues = []
-  for (const el of document.querySelectorAll('dialog button,#talent-preview,#talent-rule,#talent-stars,#talent-title')) {
-    if (!el.checkVisibility()) continue
-    const rect = el.getBoundingClientRect()
-    const name = el.id || el.dataset.talent || el.dataset.stage
-    if (rect.x < main.x || rect.y < main.y || rect.right > main.right || rect.bottom > main.bottom)
-      issues.push(name + ' outside safe area')
-    if (rect.x < hints.right && rect.right > hints.x && rect.top < hints.bottom && rect.bottom > hints.top)
-      issues.push(name + ' under input hints')
-    if (!el.matches('button')) continue
-    if (rect.width < 44 || rect.height < 44) issues.push(name + ' too small')
-    for (const dx of [-21.8, 0, 21.8])
-      for (const dy of [-21.8, 0, 21.8]) {
-        const hit = document.elementFromPoint(rect.x + rect.width / 2 + dx, rect.y + rect.height / 2 + dy)
-        if (hit?.closest('button') !== el) issues.push([name, dx, dy, hit?.id])
-      }
-  }
-  return issues
-}
-
-async function pad(page, index) {
-  await page.evaluate(async (index) => {
-    if (!window.testPad) {
-      const buttons = Array.from({ length: 17 }, () => ({ pressed: false, value: 0 }))
-      window.testPad = { buttons, axes: [0, 0, 0, 0], connected: true, index: 0, mapping: 'standard' }
-      Object.defineProperty(navigator, 'getGamepads', { value: () => [window.testPad] })
-      window.dispatchEvent(new Event('gamepadconnected'))
-    }
-    const frames = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)))
-    const b = window.testPad.buttons[index]
-    b.pressed = true
-    b.value = 1
-    await frames()
-    b.pressed = false
-    b.value = 0
-    await frames()
-  }, index)
 }
 
 async function concurrentTabs() {
@@ -274,7 +233,7 @@ async function run(width, height, dpr, insets) {
   assert.deepEqual(saved.challengeBadges, six.challengeBadges)
   assert.equal(saved.progress['ach.prog.upgrades_25'], 1)
   assert.equal(saved.unlocked['ach.prog.upgrades_25'], undefined)
-  if (width === 320 || width === 568) {
+  if (width === 320 || width === 568 || width === 844) {
     await tap('#pause')
     await tap('#map-open')
     await tap('#talents-open')
@@ -294,7 +253,7 @@ async function run(width, height, dpr, insets) {
         assert((await text('#talent-name')).endsWith(rank + ' 级'))
         assert((await text('#talent-bonus')).endsWith('+' + rank * percent + '% → +' + (rank + 1) * percent + '%'))
         const actual = await page.evaluate(() => {
-          const hints = ['#talent-behavior', '#talent-bonus', '#talent-notice']
+          const hints = ['#talent-title', '#talent-stars', '#talent-name', '#talent-behavior', '#talent-bonus', '#talent-notice', '#talent-rule']
           const cols = [...document.querySelectorAll('#talent-values span')]
           const fits = hints.every((selector) => {
             const el = document.querySelector(selector)
@@ -352,6 +311,11 @@ async function run(width, height, dpr, insets) {
 }
 
 try {
+  for (const [width, height, insets] of [
+    [568, 320, { left: 24, right: 24, bottom: 12 }],
+    [568, 320, { left: 47, right: 47, bottom: 21 }],
+    [640, 360, { left: 24, right: 24, bottom: 12 }],
+  ]) await shortLandscape(browser, url, folder, six, saveKey, width, height, insets)
   await concurrentTabs()
   for (const args of [
     [320, 568, 2, { top: 20, bottom: 16 }],
