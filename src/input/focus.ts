@@ -159,7 +159,7 @@ export function findAtlasChapterTurnTrigger(
         const val = el.dataset?.chapterTurn ?? el.getAttribute?.('data-chapter-turn') ?? ''
         return want.includes(val)
       })
-      if (exact) return exact
+      return exact ?? null
     }
     return directional[0]!
   }

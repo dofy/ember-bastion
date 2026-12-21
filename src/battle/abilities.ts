@@ -2,9 +2,16 @@ import { distance, point, type Point } from '../world.ts'
 import { foes } from './roster.ts'
 import { restricted } from '../campaign/rules.ts'
 import { bonus, powerBase } from '../campaign/talents.ts'
-import { nearestRoad } from './path.ts'
+import { nearestRoad, unitHoverOffset } from './path.ts'
 import { powers, type Power } from './hero.ts'
+import { canTargetFoe, type AttackChannel } from './targeting.ts'
 import type { Battle, Enemy, Guard } from './game.ts'
+
+const heroSlashChannel: AttackChannel = { type: 'hero', mode: 'slash' }
+const heroMeleeChannel: AttackChannel = { type: 'hero', mode: 'melee' }
+const heroRangedChannel: AttackChannel = { type: 'hero', mode: 'ranged' }
+const rainChannel: AttackChannel = { type: 'spell', spell: 'rain' }
+const lavaChannel: AttackChannel = { type: 'lava' }
 
 export type Reinforcements = { rally: Point; guards: Guard[]; time: number }
 export type Meteor = { target: Enemy | null; pos: Point; remaining: number }
@@ -56,7 +63,9 @@ export function applyPower(game: Battle, power: Power, p: Point) {
     case 'slash': {
       const a = Math.atan2(goal.y - h.pos.y, goal.x - h.pos.x)
       h.look = goal
+      h.lookHover = 0
       for (const e of game.enemies) {
+        if (!canTargetFoe(heroSlashChannel, e.kind)) continue
         const diff = Math.atan2(e.pos.y - h.pos.y, e.pos.x - h.pos.x) - a
         if (distance(h.pos, e.pos) <= radius && Math.cos(diff) >= 0.5)
           game.hurt(e, 'hero', 56 + 6 * h.level, 0.5)
@@ -77,7 +86,7 @@ export function applyPower(game: Battle, power: Power, p: Point) {
     }
     case 'rain': {
       const targets = game.enemies
-        .filter((e) => e.hp > 0 && distance(goal, e.pos) <= radius)
+        .filter((e) => e.hp > 0 && canTargetFoe(rainChannel, e.kind) && distance(goal, e.pos) <= radius)
         .sort((a, b) => b.progress - a.progress)
       for (let i = 0; i < 4; i++) {
         const target = targets.length ? targets[i % targets.length]! : null
@@ -127,7 +136,9 @@ export function updatePowers(game: Battle, dt: number, blocked: Set<Enemy>) {
       if (m.target && m.target.hp > 0) m.pos = m.target.pos
       if ((m.remaining -= dt) > 0) return true
       const damage = powerBase.rain + bonus(game.talents, 'rain', powerBase.rain)
-      for (const e of game.enemies) if (distance(e.pos, m.pos) <= 62) game.hurt(e, 'spell', damage, 0, 'rain')
+      for (const e of game.enemies)
+        if (canTargetFoe(rainChannel, e.kind) && distance(e.pos, m.pos) <= 62)
+          game.hurt(e, 'spell', damage, 0, 'rain')
       game.effect(m.pos, 'burst')
       return false
     })
@@ -136,7 +147,9 @@ export function updatePowers(game: Battle, dt: number, blocked: Set<Enemy>) {
       pool.remaining -= dt
       if ((pool.tick -= dt) <= 0) {
         pool.tick += 0.5
-        for (const e of game.enemies) if (distance(pool.pos, e.pos) <= 68) game.hurt(e, 'mortar', 13, 1)
+        for (const e of game.enemies)
+          if (canTargetFoe(lavaChannel, e.kind) && distance(pool.pos, e.pos) <= 68)
+            game.hurt(e, 'mortar', 13, 1)
       }
       return pool.remaining > 0
     })
@@ -146,17 +159,19 @@ export function updatePowers(game: Battle, dt: number, blocked: Set<Enemy>) {
   }
   if (game.aid.length) game.aid = game.aid.filter((s) => s.time > 0 && s.guards.some((g) => g.hp > 0))
   if (h.hp <= 0 || h.moving) return
-  const foe = game.nearestGate(h.pos, 34, blocked) ?? game.nearestGate(h.pos, powers.move.radius)
+  const meleeFoe = game.nearestGate(h.pos, 34, blocked, heroMeleeChannel)
+  const foe = meleeFoe ?? game.nearestGate(h.pos, powers.move.radius, undefined, heroRangedChannel)
   if (!foe) {
     h.hp = Math.min(h.maxHp, h.hp + dt * 5)
     return
   }
-  const melee = distance(h.pos, foe.pos) <= 34 && !blocked.has(foe)
+  const melee = Boolean(meleeFoe)
   if (melee) blocked.add(foe)
   if (h.cool <= 0) {
     h.swing = 0.26
     h.ranged = !melee
     h.look = foe.pos
+    h.lookHover = melee ? 0 : unitHoverOffset(foe.kind)
     h.cool = melee ? 0.72 : 1.12
     game.hurt(foe, 'hero', Math.round((melee ? 16 + h.level * 2 : 10 + h.level) * (h.buff ? 1.45 : 1)))
   }

@@ -378,7 +378,7 @@ export async function assertFullBleed(page, { width, height, insets, scene, labe
             : scene === 'title'
               ? '.title-crest,.title-heading,#title-start,#title-briefing,#title-replay,#title-footer,#audio-toggle,#fullscreen-btn'
               : scene === 'atlas'
-                ? '#atlas h2,#tally,#map-back,#chapter-turn,#chart [data-stage]'
+                ? '#atlas h2,#tally,#atlas .chapter-turn,#atlas .atlas-footer-btn,#chart [data-stage]'
                 : 'header,#pause,#audio-toggle,#fullscreen-btn,#summon,#incoming,#incoming-pill,#scout,#powers button,#level,#cancel,output'
       const hudIssues = []
       const hudBoxes = []

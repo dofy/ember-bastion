@@ -104,12 +104,14 @@ export function groundEffects(
     b.path('M0 -23V-8M0 8V23M-23 0H-8M8 0H23', null, '#ffe77a', 4)
   })
 }
-export function specialEffect(b: Brush, e: Effect, view: View, f: number) {
+export function specialEffect(b: Brush, e: Effect, view: View, f: number, unitSize = 1) {
   if (e.from) {
     const a = view.project(e.from),
       p = view.project(e.pos)
+    const targetHover = (e.hover ?? 0) * unitSize
+    const originY = e.fromHover !== undefined ? a.y + e.fromHover * unitSize - 16 * unitSize : a.y - 34
     const dx = a.x - p.x,
-      dy = a.y - p.y - 34
+      dy = originY - (p.y + targetHover)
     const beam = e.kind === 'beam'
     const line = new Path2D()
     line.moveTo(dx, dy)

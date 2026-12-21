@@ -1084,6 +1084,8 @@ async function run(width, height, dpr, insets) {
         await page.keyboard.press('ArrowLeft')
         assert.equal(await page.evaluate(() => document.activeElement.dataset.stage), 'stage-01')
         await page.keyboard.press('Tab')
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'talents-open')
+        await page.keyboard.press('Tab')
         assert.equal(await page.evaluate(() => document.activeElement.id), 'map-back')
         await page.keyboard.press('Alt+f')
         assert(await page.locator('#fullscreen-tip').isVisible())

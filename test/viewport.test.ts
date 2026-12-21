@@ -79,11 +79,12 @@ test('index.html declares iPhone full-bleed viewport-fit=cover, #140e0e first-fr
 })
 
 test('CSS stage is full-bleed inset:0 with dual single-side probes, unified --safe-* variables, and zero double-deduction', async () => {
-  const [styleCss, introCss, inputCss, atlasCss, audioCss, pwaCss, briefingCss] = await Promise.all([
+  const [styleCss, introCss, inputCss, atlasCss, dialCss, audioCss, pwaCss, briefingCss] = await Promise.all([
     readFile('src/style.css', 'utf8'),
     readFile('src/intro/intro.css', 'utf8'),
     readFile('src/input/input.css', 'utf8'),
     readFile('src/campaign/atlas.css', 'utf8'),
+    readFile('src/campaign/dial.css', 'utf8'),
     readFile('src/audio/audio.css', 'utf8'),
     readFile('src/pwa/pwa.css', 'utf8'),
     readFile('src/campaign/briefing.css', 'utf8'),
@@ -114,7 +115,7 @@ test('CSS stage is full-bleed inset:0 with dual single-side probes, unified --sa
       `missing --${side} composition with ${vvMap[side]}`,
     )
   }
-  const allCss = [styleCss, introCss, inputCss, atlasCss, audioCss, pwaCss, briefingCss].join('\n')
+  const allCss = [styleCss, introCss, inputCss, atlasCss, dialCss, audioCss, pwaCss, briefingCss].join('\n')
   equal(
     (allCss.match(/env\(safe-area-inset-/g) ?? []).length,
     4,
@@ -158,8 +159,27 @@ test('CSS stage is full-bleed inset:0 with dual single-side probes, unified --sa
   ok(atlasDialog.includes('max-height: none;'), 'atlas dialog must allow full-bleed height')
   equal(atlasDialog.includes('--vv-height'), false, 'atlas dialog must NEVER be clipped by --vv-height')
   equal(atlasDialog.includes('--vv-width'), false, 'atlas dialog must NEVER be clipped by --vv-width')
-  ok(atlasCss.includes('calc(var(--vv-top, 0px) + var(--safe-top) + 12px)'), 'atlas header must respect --vv-top + --safe-top')
-  ok(atlasCss.includes('calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 16px)'), 'atlas back button must respect --vv-bottom-gap + --safe-bottom')
+  ok(
+    atlasCss.includes('calc(var(--vv-top, 0px) + var(--safe-top) + var(--atlas-top-pad, 12px))'),
+    'atlas header must respect --vv-top + --safe-top',
+  )
+  ok(
+    atlasCss.includes('var(--vv-bottom-gap, 0px) + var(--safe-bottom)'),
+    'atlas footer buttons must respect --vv-bottom-gap + --safe-bottom',
+  )
+  ok(
+    atlasCss.includes('max(var(--atlas-footer-base, 16px), var(--atlas-footer-clear, 0px))'),
+    'atlas footer buttons must share unified --atlas-footer-base and --atlas-footer-clear',
+  )
+  ok(
+    atlasCss.includes('grid-template-columns: 1fr auto 1fr;'),
+    'atlas chapter nav must keep #chapter-title strictly centered via symmetric 1fr auto 1fr grid',
+  )
+  ok(
+    html.includes('data-chapter-turn="-1"') && html.includes('data-chapter-turn="1"'),
+    'index.html must declare bidirectional top-bar [data-chapter-turn] buttons',
+  )
+  equal(html.includes('id="chapter-turn"'), false, 'legacy single #chapter-turn button must be removed')
   ok(
     atlasCss.includes("#chart[data-pannable='true'][data-dragging='true']"),
     'atlas grabbing cursor must bind to active drag state (not :active pseudo-class)',

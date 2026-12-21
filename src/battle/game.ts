@@ -5,7 +5,10 @@ import { Warden, approach, heroId, type Power } from './hero.ts'
 import { applyPower, guards, updatePowers, type Lava, type Meteor, type Reinforcements } from './abilities.ts'
 import type { BattleEvent, BattleEventListener, DamageSource } from './events.ts'
 import { foes, isBoss, towers, type FoeKind, type TowerKind } from './roster.ts'
-import { entrance, entryProgress } from './path.ts'
+import { entrance, entryProgress, unitHoverOffset } from './path.ts'
+import { canTargetFoe, type AttackChannel } from './targeting.ts'
+
+const guardChannel: AttackChannel = { type: 'guard' }
 
 import { first, prepare, restricted, type Mission, type Orders, type Progress } from '../campaign/rules.ts'
 import { bonus, readTalents, type Talents } from '../campaign/talents.ts'
@@ -15,6 +18,8 @@ export type Enemy = {
   roar?: number
   hammer?: number
   throwIce?: number
+  breath?: number
+  escorted?: boolean
   haste?: number
   id: number
   kind: FoeKind
@@ -44,6 +49,7 @@ export type Tower = {
   form: Form
   spent: number
   frozen: number
+  mist: number
   hold?: { id: number; progress: number; until: number } | undefined
   volleys: number
   buff: number
@@ -70,6 +76,8 @@ export type Effect = {
   kind:
     | 'frost'
     | 'thaw'
+    | 'mist'
+    | 'escort'
     | 'gold'
     | 'burst'
     | 'heal'
@@ -86,6 +94,8 @@ export type Effect = {
     | 'vine'
     | 'spin'
   from?: Point
+  hover?: number
+  fromHover?: number
   age: number
   value: number
 }
@@ -205,6 +215,7 @@ export class Battle {
       cool: 0,
       volleys: 0,
       frozen: 0,
+      mist: 0,
       buff: 0,
       ward: 0,
       target: null,
@@ -287,8 +298,16 @@ export class Battle {
     return true
   }
 
-  effect(pos: Point, kind: Effect['kind'], value = 0, from?: Point) {
-    this.effects.push({ pos, kind, age: 0, value, ...(from ? { from } : {}) })
+  effect(pos: Point, kind: Effect['kind'], value = 0, from?: Point, hover?: number, fromHover?: number) {
+    this.effects.push({
+      pos,
+      kind,
+      age: 0,
+      value,
+      ...(from ? { from } : {}),
+      ...(hover ? { hover } : {}),
+      ...(fromHover !== undefined ? { fromHover } : {}),
+    })
   }
 
   private prepareEnemy(kind: FoeKind): Enemy {
@@ -323,11 +342,12 @@ export class Battle {
     }
   }
 
-  nearestGate(pos: Point, radius: number, blocked?: Set<Enemy>) {
+  nearestGate(pos: Point, radius: number, blocked?: Set<Enemy>, channel?: AttackChannel) {
     let target: Enemy | null = null
     for (const e of this.enemies) {
       if (
         e.hp > 0 &&
+        (!channel || canTargetFoe(channel, e.kind)) &&
         (!target || e.progress > target.progress) &&
         !blocked?.has(e) &&
         distance(pos, e.pos) <= radius
@@ -347,13 +367,15 @@ export class Battle {
       this.kills++
       if (kind === 'camp' || kind === 'bow') this.patrolKills++
       if (this.hero.earn(kind === 'hero')) this.effect(this.hero.pos, 'level', this.hero.level)
-      this.effect(e.pos, 'gold', foes[e.kind].gold)
+      this.effect(e.pos, 'gold', foes[e.kind].gold, undefined, unitHoverOffset(e.kind))
       this.emit({
         type: 'enemy.death',
         enemyId: e.id,
         sourceKind: kind,
         ...(spellId ? { spellId } : {}),
         ...(isBoss(e.kind) ? { bossId: e.kind } : {}),
+        foeKind: e.kind,
+        flying: foes[e.kind].flying,
       })
     }
   }
@@ -368,9 +390,9 @@ export class Battle {
     })
   }
 
-  skirmish(tower: Tower | Reinforcements, dt: number, blocked: Set<Enemy>) {
+  skirmish(tower: Tower | Reinforcements, dt: number, blocked: Set<Enemy>, coolDt = dt) {
     const form = 'form' in tower ? tower.form : null
-    if ('ward' in tower && form?.kind === 'camp' && form.branch === 'a' && (tower.ward -= dt) <= 0) {
+    if ('ward' in tower && form?.kind === 'camp' && form.branch === 'a' && (tower.ward -= coolDt) <= 0) {
       tower.ward = 3
       for (const g of tower.guards)
         if (g.hp > 0 && g.hp < g.maxHp) {
@@ -382,21 +404,22 @@ export class Battle {
       g.buff = Math.max(0, g.buff - dt)
       if (g.hp <= 0) {
         if (!('site' in tower)) return
-        g.respawn -= dt
+        g.respawn -= coolDt
         if (g.respawn > 0) return
         g.hp = g.maxHp
         g.pos = tower.site
       }
       if (g.chill) g.chill = Math.max(0, g.chill - dt)
       const pace = g.chill ? 0.4 : 1
-      g.cool = Math.max(0, g.cool - dt * pace)
+      g.cool = Math.max(0, g.cool - coolDt * pace)
       if (
         !g.target ||
         g.target.hp <= 0 ||
+        !canTargetFoe(guardChannel, g.target.kind) ||
         distance(g.target.pos, tower.rally) > 53 ||
         blocked.has(g.target)
       ) {
-        g.target = this.nearestGate(tower.rally, 42, blocked)
+        g.target = this.nearestGate(tower.rally, 42, blocked, guardChannel)
       }
       const enemy = g.target
       const goal = enemy
@@ -410,7 +433,9 @@ export class Battle {
         const damage = Math.round((form?.kind === 'magic' ? 15 : (form?.damage ?? 10)) * (g.buff ? 1.45 : 1))
         if (form?.kind === 'camp' && form.branch === 'b') {
           this.effect(g.pos, 'spin')
-          for (const foe of this.enemies) if (distance(g.pos, foe.pos) <= 51) this.hurt(foe, 'camp', damage)
+          for (const foe of this.enemies)
+            if (canTargetFoe(guardChannel, foe.kind) && distance(g.pos, foe.pos) <= 51)
+              this.hurt(foe, 'camp', damage)
         } else if (form) this.hurt(enemy, form.kind, damage)
         else this.hurt(enemy, 'spell', damage, 0, 'aid')
         g.cool = form?.interval ?? 0.85
@@ -455,13 +480,55 @@ export class Battle {
     }
   }
 
+  private velsara(e: Enemy, dt: number, spawnedEscorts: Enemy[]) {
+    e.breath = (e.breath ?? 2.2) - dt
+    if (e.breath <= 0) {
+      e.breath = 6.5
+      const targets = [...this.built.values()]
+        .sort((a, b) => distance(e.pos, a.site) - distance(e.pos, b.site))
+        .slice(0, 2)
+      for (const tower of targets) {
+        tower.mist = 3.5
+        this.effect(tower.site, 'mist', 0, e.pos, 0, unitHoverOffset('boss_velsara'))
+      }
+    }
+    const maxHp = e.maxHp ?? foes[e.kind].hp
+    if (!e.escorted && e.hp <= maxHp * 0.5) {
+      e.escorted = true
+      this.effect(e.pos, 'escort', 96, undefined, unitHoverOffset('boss_velsara'))
+      const minP = entryProgress
+      const maxP = Math.max(entryProgress, this.field.routeLength - 40)
+      for (const [offset, lane] of [
+        [-36, -8],
+        [36, 8],
+      ] as const) {
+        const progress = Math.max(minP, Math.min(maxP, e.progress + offset))
+        const escortHp = Math.round(foes.gargoyle.hp * this.mission.hpScale)
+        spawnedEscorts.push({
+          id: ++this.sequence,
+          kind: 'gargoyle',
+          lane,
+          progress,
+          pos: this.field.onRoad(progress, lane),
+          hp: escortHp,
+          maxHp: escortHp,
+          attack: 0,
+          heal: 1.75,
+          hit: 0,
+        })
+      }
+    }
+  }
+
   private march(dt: number, blocked: Set<Enemy>) {
+    const spawnedEscorts: Enemy[] = []
     for (const e of this.enemies) {
       if (e.hp <= 0) continue
       e.hit = Math.max(0, e.hit - dt)
       e.attack -= dt
       if (e.haste) e.haste = Math.max(0, e.haste - dt)
       if (e.kind === 'boss_skarg') this.skarg(e, dt)
+      if (e.kind === 'boss_velsara') this.velsara(e, dt, spawnedEscorts)
       if (e.kind === 'boss_grulk') {
         e.roar = (e.roar ?? 2.6) - dt
         if (e.roar <= 0) {
@@ -477,7 +544,7 @@ export class Battle {
           const maxHp = ally.maxHp ?? foes[ally.kind].hp
           if (ally.hp > 0 && ally.hp < maxHp && distance(ally.pos, e.pos) <= 95) {
             ally.hp = Math.min(maxHp, ally.hp + 18)
-            this.effect(ally.pos, 'heal')
+            this.effect(ally.pos, 'heal', 0, undefined, unitHoverOffset(ally.kind))
           }
         }
       }
@@ -486,11 +553,12 @@ export class Battle {
       e.pos = this.field.onRoad(e.progress, e.lane)
       if (e.progress >= this.field.routeLength) {
         this.lives = Math.max(0, this.lives - foes[e.kind].loss)
-        this.effect(e.pos, 'leak', foes[e.kind].loss)
+        this.effect(e.pos, 'leak', foes[e.kind].loss, undefined, unitHoverOffset(e.kind))
         this.emit({ type: 'enemy.leak', enemyId: e.id, loss: foes[e.kind].loss })
         e.hp = 0
       }
     }
+    if (spawnedEscorts.length) this.enemies.push(...spawnedEscorts)
     this.enemies = this.enemies.filter((e) => e.hp > 0)
   }
 
@@ -534,13 +602,16 @@ export class Battle {
     for (const tower of this.built.values()) {
       tower.age += dt
       tower.buff = Math.max(0, tower.buff - dt)
+      const misted = tower.mist > 0
+      if (misted) tower.mist = Math.max(0, tower.mist - dt)
       if (tower.frozen) {
         tower.frozen = Math.max(0, tower.frozen - dt)
         if (!tower.frozen) this.effect(tower.site, 'thaw')
         continue
       }
-      if (tower.guards.length) this.skirmish(tower, dt, blocked)
-      if (tower.kind !== 'camp' && fire(this, tower, dt))
+      const coolDt = misted ? dt * 0.5 : dt
+      if (tower.guards.length) this.skirmish(tower, dt, blocked, coolDt)
+      if (tower.kind !== 'camp' && fire(this, tower, dt, coolDt))
         this.emit({ type: 'tower.fire', towerKind: tower.kind, siteId: tower.site.id })
     }
     updatePowers(this, dt, blocked)

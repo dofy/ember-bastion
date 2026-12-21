@@ -57,48 +57,14 @@
   letter-spacing: 0;
   font-size: clamp(13px, 4vw, 15px);
 }
-#atlas-bar {
-  display: contents;
-}
-#atlas-left-actions {
-  position: absolute;
-  left: calc(var(--vv-left, 0px) + var(--safe-left) + 16px);
-  bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + max(var(--talents-open-base, 16px), var(--talents-open-clear, 0px)));
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  pointer-events: none;
-}
-#battle-dialog #atlas #atlas-left-actions button {
-  position: relative;
-  inset: auto;
-  transform: none;
-  flex-shrink: 0;
-  pointer-events: auto;
-}
-#battle-dialog #talents-open {
-  order: 1;
-}
-#battle-dialog #achievements-open {
-  order: 2;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-width: 44px;
-  min-height: 46px;
-  height: 46px;
-  margin: 0;
-  padding: 4px 10px;
-  white-space: nowrap;
-  background: linear-gradient(#7c4123, #3f241b);
-  border-color: #ebb458;
-}
 #achievements-open .hall-label::before {
   content: '成就殿堂';
 }
 #achievements-open svg {
-  width: 31px;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  display: block;
 }
 #battle-dialog:has(#achievements:not([hidden])) {
   width: min(92vw, 920px);
@@ -289,80 +255,19 @@ main:has(#achievements:not([hidden])) #input-hints[popover]:popover-open {
   #hall-list article { padding: 7px; min-height: 100px; }
   #battle-dialog #hall-tabs button { padding: 3px 7px; font-size: 14px; }
 }
-@media (max-height: 420px) {
-  #atlas-left-actions {
-    --talents-open-base: 10px;
-    left: calc(var(--vv-left, 0px) + var(--safe-left) + 10px);
-    gap: 8px;
+@media (max-width: 540px) {
+  #achievements-open svg {
+    width: 22px;
+    height: 22px;
   }
-  #battle-dialog #achievements-open { padding: 2px 6px; }
 }
 @media (max-width: 540px) and (min-height: 421px) {
   #hall-list { grid-template-columns: 1fr; }
-  #atlas-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    position: absolute;
-    left: calc(var(--vv-left, 0px) + var(--safe-left) + 10px);
-    right: calc(var(--vv-right-gap, 0px) + var(--safe-right) + 10px);
-    bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + max(50px, var(--talents-open-clear, 0px)));
-    pointer-events: none;
-  }
-  #battle-dialog #atlas #atlas-bar button {
-    position: relative;
-    inset: auto;
-    transform: none;
-    min-height: 46px;
-    height: 46px;
-    flex-shrink: 0;
-    pointer-events: auto;
-    white-space: nowrap;
-  }
-  #atlas-left-actions {
-    position: static;
-    gap: 8px;
-  }
-  #battle-dialog #chapter-turn[hidden] + #atlas-left-actions {
-    margin-right: auto;
-  }
-  #battle-dialog #achievements-open {
-    padding: 3px 8px;
-    font-size: 14px;
-    gap: 4px;
-  }
-  #achievements-open svg { width: 24px; }
 }
 @media (max-width: 360px) and (min-height: 421px) {
-  #atlas-bar {
-    left: calc(var(--vv-left, 0px) + var(--safe-left) + 6px);
-    right: calc(var(--vv-right-gap, 0px) + var(--safe-right) + 6px);
-    gap: 8px;
-  }
-  #atlas-left-actions { gap: 8px; }
-  #battle-dialog #chapter-turn {
-    font-size: 12px;
-    padding: 4px 6px;
-  }
-  #battle-dialog #talents-open {
-    font-size: 12px;
-    gap: 2px;
-    padding: 3px 6px;
-    min-width: 44px;
-  }
-  #talents-open svg { width: 20px; }
-  #battle-dialog #achievements-open {
-    font-size: 12px;
-    gap: 2px;
-    padding: 3px 6px;
-    min-width: 44px;
-  }
-  #achievements-open svg { width: 20px; }
-  #battle-dialog #atlas #map-back {
-    font-size: 13px;
-    padding: 4px 6px;
-    min-width: 48px;
+  #achievements-open svg {
+    width: 20px;
+    height: 20px;
   }
 }
 #achievement-toast {

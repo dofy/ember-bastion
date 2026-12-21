@@ -111,7 +111,7 @@ export function approachOuterX(reach: number, visibleLeft?: number) {
   return Math.min(
     spawn.x - 185 * 4,
     640 - reach / 2 - 40,
-    visibleLeft !== undefined ? visibleLeft - 160 : Infinity,
+    visibleLeft !== undefined ? visibleLeft - 220 : Infinity,
   )
 }
 
