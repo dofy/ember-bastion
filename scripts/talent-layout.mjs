@@ -114,6 +114,14 @@ export function audit() {
       if (Math.abs(leftDiff) > 1 || Math.abs(rightDiff) > 1) {
         issues.push('talent-actions edge mismatch ' + leftDiff + '/' + rightDiff)
       }
+      const span = (vals) => +(Math.max(...vals) - Math.min(...vals)).toFixed(2)
+      const hDiff = span(actions.map((b) => b.height))
+      const tDiff = span(actions.map((b) => b.top))
+      const bDiff = span(actions.map((b) => b.bottom))
+      const cyDiff = span(actions.map((b) => (b.top + b.bottom) / 2))
+      if (hDiff > 1 || tDiff > 1 || bDiff > 1 || cyDiff > 1) {
+        issues.push('talent-actions row mismatch h=' + hDiff + ' t=' + tDiff + ' b=' + bDiff + ' cy=' + cyDiff)
+      }
     }
   }
   return issues
@@ -184,10 +192,18 @@ export function mapAudit() {
       if (b.left < hints.right && b.right > hints.left && b.top < hints.bottom && b.bottom > hints.top) {
         issues.push(id + ' under input hints')
       }
-      if (isPortraitRowLayout || id === 'talents-open') {
+      if (isPortraitRowLayout || id !== 'chapter-turn') {
         const g = +(hints.top - (b.bottom + eOutline)).toFixed(2)
         if (g < 6) issues.push(id + ' focus hints gap ' + g + ' < 6')
       }
+    }
+    const bCy = (b.top + b.bottom) / 2
+    for (const child of el.children) {
+      if (!child.checkVisibility()) continue
+      const cb = child.getBoundingClientRect()
+      if (cb.width <= 0 || cb.height <= 0) continue
+      const cDiff = Math.abs((cb.top + cb.bottom) / 2 - bCy)
+      if (cDiff > 1) issues.push(id + ' child ' + child.tagName.toLowerCase() + ' centerY diff ' + cDiff.toFixed(2) + ' > 1')
     }
   }
   const turnBox = chromeBoxes.find((entry) => entry.id === 'chapter-turn')
@@ -208,11 +224,11 @@ export function mapAudit() {
   const rowHeightDiff = diffOf(bottomRow, (c) => c.rect.height)
   const rowTopDiff = diffOf(bottomRow, (c) => c.rect.top)
   const rowBottomDiff = diffOf(bottomRow, (c) => c.rect.bottom)
-  if (isPortraitRowLayout || !hasHints) {
-    if (rowHeightDiff > 1) issues.push('row height diff ' + rowHeightDiff + ' > 1')
-    if (rowTopDiff > 1) issues.push('row top diff ' + rowTopDiff + ' > 1')
-    if (rowBottomDiff > 1) issues.push('row bottom diff ' + rowBottomDiff + ' > 1')
-  }
+  const rowCenterYDiff = diffOf(bottomRow, (c) => (c.rect.top + c.rect.bottom) / 2)
+  if (rowHeightDiff > 1) issues.push('row height diff ' + rowHeightDiff + ' > 1')
+  if (rowTopDiff > 1) issues.push('row top diff ' + rowTopDiff + ' > 1')
+  if (rowBottomDiff > 1) issues.push('row bottom diff ' + rowBottomDiff + ' > 1')
+  if (rowCenterYDiff > 1) issues.push('row centerY diff ' + rowCenterYDiff + ' > 1')
   let minControlGap = Infinity
   for (let i = 0; i < chromeBoxes.length; i++) {
     for (let j = i + 1; j < chromeBoxes.length; j++) {
@@ -257,6 +273,7 @@ export function mapAudit() {
       heightDiff: rowHeightDiff,
       topDiff: rowTopDiff,
       bottomDiff: rowBottomDiff,
+      centerYDiff: rowCenterYDiff,
       allHeightDiff,
     },
     minControlGap: +minControlGap.toFixed(2),

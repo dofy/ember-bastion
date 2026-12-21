@@ -197,10 +197,10 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
       const box = visibleBox(el)
       if (box) {
         avoidBoxes.push({
-          left: box.left - 4,
-          top: box.top - 4,
-          right: box.right + 4,
-          bottom: box.bottom + 4,
+          left: box.left - 8,
+          top: box.top - 8,
+          right: box.right + 8,
+          bottom: box.bottom + 8,
         })
       }
     }
@@ -260,7 +260,7 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
       : 173 + insets.bottom
     const low = Math.max(0.48, Math.min(0.74, (panel.clientHeight - bottomReserve) / h))
     const leftY = Math.min(0.58, Math.max(0.34, (panel.clientHeight - insets.bottom - 182) / h))
-    const rightY = visibleHeight <= 360 ? 0.5 : h < 320 ? 0.5 : 0.59
+    const rightY = visibleHeight <= 330 ? 0.39 : visibleHeight <= 420 ? 0.44 : 0.59
     const pins =
       panel.clientHeight > panel.clientWidth
         ? [point(0.32, low), point(0.69, (low + 0.28) / 2), point(0.32, 0.28)]

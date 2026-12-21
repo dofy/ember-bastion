@@ -101,6 +101,9 @@ html[data-standalone='true'] #battle-dialog:has(#atlas:not([hidden])) {
   min-height: 46px;
   height: 46px;
 }
+#battle-dialog #atlas #map-back {
+  bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + max(var(--map-back-base, 16px), var(--talents-open-clear, 0px)));
+}
 #atlas #tally {
   left: calc(var(--vv-left, 0px) + var(--safe-left) + 15px);
   top: calc(var(--vv-top, 0px) + var(--safe-top) + 15px);
@@ -225,7 +228,7 @@ html[data-standalone='true'] #battle-dialog:has(#atlas:not([hidden])) {
     font-size: 14px;
   }
   #battle-dialog #atlas #map-back {
-    bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 10px);
+    --map-back-base: 10px;
     right: calc(var(--vv-right-gap, 0px) + var(--safe-right) + 10px);
   }
   #battle-dialog #atlas [data-stage] {
