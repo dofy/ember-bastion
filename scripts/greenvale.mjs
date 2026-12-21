@@ -193,6 +193,7 @@ export async function chapter({
     gold,
     action,
     checkButtons,
+    enterFromTitle,
     field,
     view,
     label,
@@ -245,6 +246,20 @@ async function controller({ page, touch, frames, capture, text, gold, label, vie
   assert.equal(await active(), 'chapter-turn')
   await press(A)
   assert.equal(await active(), 'stage-04')
+  await capture('frost-pad-map')
+  assert.deepEqual(
+    await page.evaluate(() => {
+      const hints = document.querySelector('#input-hints').getBoundingClientRect()
+      return [...document.querySelectorAll('#atlas button, #chart [data-stage] span')]
+        .filter((el) => {
+          const b = el.getBoundingClientRect()
+          return b.left < hints.right && b.right > hints.left && b.top < hints.bottom && b.bottom > hints.top
+        })
+        .map((el) => el.id || el.dataset.stage || el.textContent)
+    }),
+    [],
+    label + ' map hints',
+  )
   await press(RIGHT)
   await press(RIGHT)
   await press(A)

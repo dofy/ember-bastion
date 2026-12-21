@@ -19,6 +19,7 @@ export async function crossPass({
   gold,
   action,
   checkButtons,
+  enterFromTitle,
   field,
   view,
   label,
@@ -233,6 +234,10 @@ export async function crossPass({
   const response = await page.reload()
   if (!localFile) assert(response.fromServiceWorker())
   assert.equal(await page.evaluate(() => navigator.onLine), false)
+  await frames(1)
+  assert.equal(await text('#title-progress'), '★ 18 / 36 星 · 银翼 6 · 钢铁 6')
+  await capture('frost-title')
+  await enterFromTitle(true)
   await frames(1)
   const after = await save(page)
   assert.equal(new Set(after.easterEggsFound).size, 13)

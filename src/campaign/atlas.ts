@@ -40,12 +40,14 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
   let painted = ''
   function layout() {
     if (panel.hidden || !panel.clientWidth) return
+    const { clientWidth: w, clientHeight: h } = chart
+    // Leave room for the stars, chapter control and input hints at full pan.
+    const low = turn.hidden ? 0.74 : Math.max(0.6, Math.min(0.74, (panel.clientHeight - 173) / h))
     const pins =
       panel.clientHeight > panel.clientWidth
-        ? [point(0.32, 0.74), point(0.69, 0.51), point(0.32, 0.28)]
-        : [point(0.2, 0.58), point(0.5, 0.42), point(0.8, 0.59)]
-    const { clientWidth: w, clientHeight: h } = chart
-    const key = [w, h, devicePixelRatio, page].join('/')
+        ? [point(0.32, low), point(0.69, (low + 0.28) / 2), point(0.32, 0.28)]
+        : [point(0.2, 0.58), point(0.5, 0.42), point(0.8, h < 320 ? 0.5 : 0.59)]
+    const key = [w, h, devicePixelRatio, page, low].join('/')
     if (painted !== key) {
       drag = undefined
       pan = point(0, 0)

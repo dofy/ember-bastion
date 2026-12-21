@@ -225,10 +225,20 @@
 #battle-dialog .winter #chapter-turn {
   background: linear-gradient(#407557, #173932);
 }
-@media (max-width: 540px) {
+@media (max-width: 540px) and (min-height: 421px) {
+  #input-hints[popover][data-context='map']:popover-open {
+    bottom: calc(6px + env(safe-area-inset-bottom, 0px));
+    width: max-content;
+    padding: 3px 6px;
+    font-size: 11px;
+    gap: 3px;
+  }
+  #battle-dialog #atlas #map-back,
+  #battle-dialog #chapter-turn {
+    bottom: 50px;
+  }
   #battle-dialog #chapter-turn {
     top: auto;
-    bottom: 16px;
     left: 13px;
     right: auto;
     font-size: 14px;

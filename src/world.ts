@@ -133,7 +133,7 @@ export function waveMarker(view: View, pads: readonly Site[] = sites) {
     const q = view.screen(site)
     return Math.max(Math.abs(q.x - (p.x - offset)), Math.abs(q.y - y)) < 48
   })
-  return point(p.x + (obstructed ? offset : -offset), y)
+  return obstructed ? point(p.x + offset, Math.min(y, view.height - 94)) : point(p.x - offset, y)
 }
 
 export function siteAt(view: View, p: Point, pads: readonly Site[] = sites) {
