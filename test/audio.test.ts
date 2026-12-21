@@ -101,7 +101,7 @@ class FakeCompressorNode extends FakeAudioNode {
 }
 
 class FakeAudioContext {
-  state: AudioContextState = 'suspended'
+  state: AudioContextState | 'interrupted' = 'suspended'
   currentTime = 0
   sampleRate = 44100
   destination = new FakeAudioNode()
@@ -208,11 +208,11 @@ class FakeEventTarget {
   removeEventListener(type: string, listener: EventListener) {
     this.map.get(type)?.delete(listener)
   }
-  dispatch(type: string) {
+  dispatch(type: string, init: Record<string, unknown> = {}) {
     const list = this.map.get(type)
     if (!list) return
     for (const listener of Array.from(list)) {
-      listener({ type } as Event)
+      listener({ type, ...init } as unknown as Event)
     }
   }
   listenerCount() {
@@ -223,6 +223,15 @@ class FakeEventTarget {
   hasListener(type: string) {
     return (this.map.get(type)?.size ?? 0) > 0
   }
+}
+
+type FakeUserActivation = {
+  isActive: boolean
+  hasBeenActive: boolean
+}
+
+class FakeWindow extends FakeEventTarget {
+  navigator?: { userActivation?: FakeUserActivation }
 }
 
 class FakeDocument extends FakeEventTarget {
@@ -239,10 +248,16 @@ class MemoryStorage implements StorageLike {
   }
 }
 
-function createHarness(configureCtx?: (ctx: FakeAudioContext) => void) {
+function createHarness(
+  configureCtx?: (ctx: FakeAudioContext) => void,
+  options?: { userActivation?: FakeUserActivation },
+) {
   const contexts: FakeAudioContext[] = []
   const storage = new MemoryStorage()
-  const win = new FakeEventTarget()
+  const win = new FakeWindow()
+  if (options?.userActivation) {
+    win.navigator = { userActivation: options.userActivation }
+  }
   const doc = new FakeDocument()
   let clockMs = 1000
   const engine = createAudioEngine({
@@ -270,6 +285,8 @@ function createHarness(configureCtx?: (ctx: FakeAudioContext) => void) {
   }
 }
 
+const UNLOCK_EVENTS = ['pointerdown', 'mousedown', 'pointerup', 'touchend', 'click', 'keydown'] as const
+
 test('does not unlock before first interaction and starts queued BGM on unlock', () => {
   const h = createHarness()
   try {
@@ -279,8 +296,8 @@ test('does not unlock before first interaction and starts queued BGM on unlock',
     equal(h.engine.getActiveTrack(), 'title')
     equal(h.engine.play('ui.click'), false)
 
-    // First user gesture unlocks AudioContext once and begins queued title BGM.
-    h.win.dispatch('pointerdown')
+    // First valid mouse gesture unlocks AudioContext once and begins queued title BGM.
+    h.win.dispatch('pointerdown', { pointerType: 'mouse' })
     equal(h.contexts.length, 1)
     equal(h.engine.isUnlocked(), true)
     const ctx = h.contexts[0]!
@@ -290,7 +307,7 @@ test('does not unlock before first interaction and starts queued BGM on unlock',
 
     // Subsequent unlock gestures are idempotent and do not call resume() again.
     const resumesAfterUnlock = ctx.resumeCalls
-    h.win.dispatch('keydown')
+    h.win.dispatch('keydown', { key: 'Enter' })
     h.win.dispatch('click')
     h.engine.unlock()
     equal(h.contexts.length, 1)
@@ -300,20 +317,116 @@ test('does not unlock before first interaction and starts queued BGM on unlock',
   }
 })
 
-test('retains unlock listeners across suspended touchstart/pointerdown and unlocks on touchend/pointerup/click with silent buffer', () => {
+test('ignores non-activating events (touchstart, touch pointerdown, inactive userActivation) without creating AudioContext', () => {
+  const userActivation: FakeUserActivation = { isActive: false, hasBeenActive: false }
+  const h = createHarness(undefined, { userActivation })
+  try {
+    h.engine.playMusic('battle')
+
+    // touchstart must never be registered as an unlock listener.
+    equal(h.win.hasListener('touchstart'), false)
+    for (const evt of UNLOCK_EVENTS) {
+      equal(h.win.hasListener(evt), true, `expected unlock listener for ${evt}`)
+    }
+
+    // Non-activating gestures and pre-activation calls must NOT create AudioContext or call resume/silent buffer.
+    h.win.dispatch('pointerdown', { pointerType: 'touch', isTrusted: true })
+    h.win.dispatch('pointerdown', { pointerType: 'pen', isTrusted: true })
+    h.win.dispatch('touchstart', { isTrusted: true })
+    h.win.dispatch('pointerup', { pointerType: 'touch', isTrusted: true })
+    h.win.dispatch('touchend', { isTrusted: true })
+    h.win.dispatch('click', { isTrusted: true })
+    h.win.dispatch('keydown', { key: 'Escape', isTrusted: true })
+    h.win.dispatch('keydown', { key: 'Enter', isTrusted: true })
+    equal(h.engine.unlock(), false)
+
+    equal(h.contexts.length, 0, 'AudioContext must not be created before valid user activation')
+    equal(h.engine.isUnlocked(), false)
+    for (const evt of UNLOCK_EVENTS) {
+      equal(h.win.hasListener(evt), true, `listener for ${evt} must remain attached`)
+    }
+
+    // Even once userActivation is active, touch pointerdown and untrusted events are still ignored.
+    userActivation.isActive = true
+    userActivation.hasBeenActive = true
+    h.win.dispatch('pointerdown', { pointerType: 'touch', isTrusted: true })
+    h.win.dispatch('click', { isTrusted: false })
+    h.win.dispatch('keydown', { key: 'Escape', isTrusted: true })
+    equal(h.contexts.length, 0)
+
+    // On touch release (pointerup with active userActivation), AudioContext is created and unlocked.
+    h.win.dispatch('pointerup', { pointerType: 'touch', isTrusted: true })
+    equal(h.contexts.length, 1)
+    const ctx = h.contexts[0]!
+    equal(ctx.state, 'running')
+    equal(h.engine.isUnlocked(), true)
+    ok(ctx.oscillators.length > 0, 'queued battle BGM starts on first valid activation')
+    for (const evt of UNLOCK_EVENTS) {
+      equal(h.win.hasListener(evt), false, `listener for ${evt} detached after running`)
+    }
+    const sfxBefore = ctx.oscillators.length + ctx.bufferSources.length
+    equal(h.engine.playSfx({ type: 'tower.build', towerKind: 'bow' }), true)
+    ok(ctx.oscillators.length + ctx.bufferSources.length > sfxBefore, 'first build SFX emits audio nodes')
+  } finally {
+    h.engine.dispose()
+  }
+})
+
+test('unlocks cleanly on each valid first activating gesture and triggers queued BGM plus build SFX', () => {
+  const gestures: readonly { type: string; init?: Record<string, unknown> }[] = [
+    { type: 'touchend', init: { isTrusted: true } },
+    { type: 'pointerup', init: { pointerType: 'touch', isTrusted: true } },
+    { type: 'click', init: { isTrusted: true } },
+    { type: 'pointerdown', init: { pointerType: 'mouse', isTrusted: true } },
+    { type: 'mousedown', init: { isTrusted: true } },
+    { type: 'keydown', init: { key: ' ', isTrusted: true } },
+  ]
+
+  for (const gesture of gestures) {
+    const userActivation: FakeUserActivation = { isActive: false, hasBeenActive: false }
+    const h = createHarness(undefined, { userActivation })
+    try {
+      h.engine.playMusic('battle')
+      h.win.dispatch('pointerdown', { pointerType: 'touch', isTrusted: true })
+      h.win.dispatch('touchstart', { isTrusted: true })
+      equal(h.contexts.length, 0, `${gesture.type}: no early AudioContext on touch down`)
+
+      userActivation.isActive = true
+      userActivation.hasBeenActive = true
+      h.win.dispatch(gesture.type, gesture.init)
+
+      equal(h.contexts.length, 1, `${gesture.type}: creates one AudioContext`)
+      const ctx = h.contexts[0]!
+      equal(ctx.state, 'running', `${gesture.type}: unlocks to running`)
+      equal(h.engine.isUnlocked(), true, `${gesture.type}: marks unlocked`)
+      ok(ctx.oscillators.length > 0, `${gesture.type}: starts queued BGM`)
+      for (const evt of UNLOCK_EVENTS) {
+        equal(h.win.hasListener(evt), false, `${gesture.type}: detaches ${evt} listener`)
+      }
+
+      const nodesBefore = ctx.oscillators.length + ctx.bufferSources.length
+      equal(h.engine.playSfx({ type: 'tower.build', towerKind: 'bow' }), true, `${gesture.type}: plays build SFX`)
+      ok(ctx.oscillators.length + ctx.bufferSources.length > nodesBefore, `${gesture.type}: build SFX emits nodes`)
+    } finally {
+      h.engine.dispose()
+    }
+  }
+})
+
+test('retains unlock listeners when an activating gesture stays suspended and unlocks on subsequent activating gesture with silent buffer', () => {
   const h = createHarness((ctx) => {
-    ctx.staySuspendedForResumes = 2
+    ctx.staySuspendedForResumes = 1
   })
   try {
     h.engine.playMusic('battle')
 
-    // All required user-activation gestures are registered before unlock.
-    for (const evt of ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'click', 'keydown']) {
-      equal(h.win.hasListener(evt), true, `expected unlock listener for ${evt}`)
-    }
+    // Touch down does nothing (even without navigator.userActivation).
+    h.win.dispatch('pointerdown', { pointerType: 'touch' })
+    h.win.dispatch('touchstart')
+    equal(h.contexts.length, 0)
 
-    // 1st gesture (pointerdown): context stays suspended (mobile non-activating gesture).
-    h.win.dispatch('pointerdown')
+    // 1st activating gesture (pointerup): creates context, primes 1-frame silent buffer, stays suspended -> keeps listeners.
+    h.win.dispatch('pointerup', { pointerType: 'touch' })
     equal(h.contexts.length, 1)
     const ctx = h.contexts[0]!
     equal(ctx.state, 'suspended')
@@ -330,21 +443,13 @@ test('retains unlock listeners across suspended touchstart/pointerdown and unloc
     equal(firstSilent.startedAt, 0)
     equal(firstSilent.connections.includes(ctx.destination), true)
 
-    // 2nd gesture (touchstart): still suspended -> retries resume and silent prime, keeps listeners.
-    h.win.dispatch('touchstart')
-    equal(ctx.resumeCalls, 2)
-    equal(ctx.state, 'suspended')
-    equal(h.engine.isUnlocked(), false)
-    equal(ctx.oscillators.length, 0)
-    equal(h.win.hasListener('touchend'), true)
-
-    // 3rd gesture (touchend): browser activates audio -> state becomes running, listeners detach, BGM starts.
+    // 2nd activating gesture (touchend): browser activates audio -> state becomes running, listeners detach, BGM starts.
     h.win.dispatch('touchend')
-    equal(ctx.resumeCalls, 3)
+    equal(ctx.resumeCalls, 2)
     equal(ctx.state, 'running')
     equal(h.engine.isUnlocked(), true)
     ok(ctx.oscillators.length > 0, 'queued battle BGM starts once running')
-    for (const evt of ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'click', 'keydown']) {
+    for (const evt of UNLOCK_EVENTS) {
       equal(h.win.hasListener(evt), false, `unlock listener for ${evt} detached after running`)
     }
     equal(h.win.hasListener('pagehide'), true, 'lifecycle listeners stay active')
@@ -354,7 +459,85 @@ test('retains unlock listeners across suspended touchstart/pointerdown and unloc
     h.win.dispatch('pointerup')
     h.win.dispatch('click')
     h.win.dispatch('keydown')
-    equal(ctx.resumeCalls, 3)
+    equal(ctx.resumeCalls, 2)
+  } finally {
+    h.engine.dispose()
+  }
+})
+
+test('re-attaches unlock listeners on interrupted or unexpected suspended statechange and recovers on next valid gesture', () => {
+  const userActivation: FakeUserActivation = { isActive: true, hasBeenActive: true }
+  const h = createHarness(undefined, { userActivation })
+  try {
+    h.engine.playMusic('battle')
+    h.win.dispatch('click', { isTrusted: true })
+    const ctx = h.contexts[0]!
+    equal(ctx.state, 'running')
+    equal(h.engine.isUnlocked(), true)
+    for (const evt of UNLOCK_EVENTS) {
+      equal(h.win.hasListener(evt), false)
+    }
+
+    // 1) Simulate iOS interruption ('interrupted'): listeners re-attach and wait for a valid active gesture.
+    userActivation.isActive = false
+    ctx.state = 'interrupted'
+    ctx.emitStateChange()
+    equal(h.engine.isUnlocked(), false)
+    for (const evt of UNLOCK_EVENTS) {
+      equal(h.win.hasListener(evt), true, `expected ${evt} re-attached after interrupted`)
+    }
+
+    const resumesBeforeInterruptedTap = ctx.resumeCalls
+    h.win.dispatch('pointerdown', { pointerType: 'touch', isTrusted: true })
+    h.win.dispatch('pointerup', { pointerType: 'touch', isTrusted: true }) // still isActive: false
+    equal(ctx.resumeCalls, resumesBeforeInterruptedTap, 'must not resume while transient activation is inactive')
+
+    userActivation.isActive = true
+    h.win.dispatch('touchend', { isTrusted: true })
+    equal(ctx.state, 'running')
+    equal(h.engine.isUnlocked(), true)
+    equal(ctx.resumeCalls, resumesBeforeInterruptedTap + 1)
+    for (const evt of UNLOCK_EVENTS) {
+      equal(h.win.hasListener(evt), false, `expected ${evt} detached after recovery from interrupted`)
+    }
+
+    // 2) Simulate unexpected 'suspended' (neither document.hidden nor manualPaused): re-attaches unlock listeners.
+    userActivation.isActive = false
+    ctx.state = 'suspended'
+    ctx.emitStateChange()
+    equal(h.engine.isUnlocked(), false)
+    for (const evt of UNLOCK_EVENTS) {
+      equal(h.win.hasListener(evt), true, `expected ${evt} re-attached after unexpected suspended`)
+    }
+
+    const resumesBeforeUnexpectedRecovery = ctx.resumeCalls
+    userActivation.isActive = true
+    h.win.dispatch('pointerup', { pointerType: 'touch', isTrusted: true })
+    equal(ctx.state, 'running')
+    equal(h.engine.isUnlocked(), true)
+    equal(ctx.resumeCalls, resumesBeforeUnexpectedRecovery + 1)
+    for (const evt of UNLOCK_EVENTS) {
+      equal(h.win.hasListener(evt), false, `expected ${evt} detached after unexpected suspended recovery`)
+    }
+
+    // 3) Intentional suspend via document.hidden or manualPaused must NOT re-attach unlock listeners.
+    h.doc.hidden = true
+    h.doc.dispatch('visibilitychange')
+    equal(ctx.state, 'suspended')
+    equal(h.engine.isUnlocked(), true)
+    for (const evt of UNLOCK_EVENTS) {
+      equal(h.win.hasListener(evt), false, `intentional hidden suspend must not re-attach ${evt}`)
+    }
+    h.doc.hidden = false
+    h.doc.dispatch('visibilitychange')
+    equal(ctx.state, 'running')
+
+    h.engine.setPaused(true)
+    equal(ctx.state, 'suspended')
+    equal(h.engine.isUnlocked(), true)
+    for (const evt of UNLOCK_EVENTS) {
+      equal(h.win.hasListener(evt), false, `intentional manual pause must not re-attach ${evt}`)
+    }
   } finally {
     h.engine.dispose()
   }
