@@ -97,15 +97,20 @@ export function resolveTopmostModal(candidates: readonly (HTMLElement | null | u
 function hasHiddenAncestor(el: HTMLElement, stopAt: HTMLElement): boolean {
   let cur: HTMLElement | null = el
   while (cur && cur !== stopAt) {
-    if (cur.hidden) return true
+    if (cur.hidden || (cur as { inert?: boolean }).inert) return true
+    if (cur.tagName === 'DIALOG' && !(cur as HTMLDialogElement).open) return true
+    if (typeof getComputedStyle === 'function') {
+      const style = getComputedStyle(cur)
+      if (style.display === 'none' || style.visibility === 'hidden') return true
+    }
     cur = (cur.parentElement ?? (cur as unknown as { parent?: HTMLElement | null }).parent ?? null)
   }
   return false
 }
 
 /**
- * Collect visible focusable controls inside an open modal (<dialog>, #briefing, #audio-panel, #fullscreen-tip).
- * Skips controls whose own `hidden` flag or any ancestor container up to `modal` is hidden.
+ * Collect visible focusable controls inside a container (open modal or root <main>).
+ * Skips disabled, tabindex="-1", inert, closed <dialog>, and hidden/display:none/visibility:hidden subtrees.
  */
 export function getModalFocusables(modal: HTMLElement): HTMLElement[] {
   const candidates = modal.querySelectorAll<HTMLElement>(
@@ -113,11 +118,8 @@ export function getModalFocusables(modal: HTMLElement): HTMLElement[] {
   )
   const result: HTMLElement[] = []
   for (const el of candidates) {
+    if (el.getAttribute?.('tabindex') === '-1') continue
     if (hasHiddenAncestor(el, modal)) continue
-    if (typeof getComputedStyle === 'function') {
-      const style = getComputedStyle(el)
-      if (style.display === 'none' || style.visibility === 'hidden') continue
-    }
     result.push(el)
   }
   return result

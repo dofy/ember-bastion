@@ -77,6 +77,8 @@ export type {
   TowerSlot,
 } from './types.ts'
 
+const STANDALONE_MODIFIER_KEYS = new Set(['shift', 'control', 'alt', 'meta', 'altgraph'])
+
 function isButtonElement(target: EventTarget | null): boolean {
   return typeof HTMLButtonElement !== 'undefined' && target instanceof HTMLButtonElement
 }
@@ -331,11 +333,16 @@ export function bindInput(options: BindInputOptions): InputController {
   const onKeyDown = (rawEvent: Event) => {
     if (disposed) return
     const e = rawEvent as KeyboardEvent
+    const key = e.key.toLowerCase()
+    // Standalone modifier presses (e.g. Shift before Shift+Tab, Option before Option+F)
+    // must not switch input mode or trigger onModeChange focus stealing.
+    if (STANDALONE_MODIFIER_KEYS.has(key)) return
+    const getActiveEl = (): Element | null =>
+      (doc as { readonly activeElement?: Element | null } | undefined)?.activeElement ?? null
+    const prevActive = getActiveEl()
     setMode('keys')
     options.onPointerLeave?.()
     if (e.defaultPrevented || e.ctrlKey || e.metaKey) return
-
-    const key = e.key.toLowerCase()
 
     // Block auto-repeated Enter/Space across all scenes before modal branching so held keys
     // never trigger native <button> detail=0 click cascades (title -> map -> briefing).
@@ -348,11 +355,12 @@ export function bindInput(options: BindInputOptions): InputController {
       return
     }
 
-    // Alt+F fullscreen shortcut (always available unless repeated)
+    // Alt+F / macOS Option+F fullscreen shortcut (match physical code KeyF because macOS
+    // Option+F emits 'ƒ' and Shift+Option+F emits 'Ï' in event.key).
     if (e.altKey) {
-      if (!e.repeat && key === 'f') {
+      if (e.code === 'KeyF' || key === 'f') {
         e.preventDefault()
-        emitAction({ type: 'fullscreen.toggle' }, 'keys')
+        if (!e.repeat) emitAction({ type: 'fullscreen.toggle' }, 'keys')
       }
       return
     }
@@ -360,13 +368,21 @@ export function bindInput(options: BindInputOptions): InputController {
     const modal = options.getOpenModal()
     if (modal) {
       if (key === 'tab') {
+        if (isEditableTarget(e.target)) return
         const controls = getModalFocusables(modal)
         if (controls.length > 0) {
           e.preventDefault()
-          const activeEl = typeof document !== 'undefined' ? document.activeElement : null
-          const idx = activeEl ? controls.indexOf(activeEl as HTMLElement) : -1
+          const prevIdx = prevActive ? controls.indexOf(prevActive as HTMLElement) : -1
+          const activeEl = getActiveEl()
+          const curIdx = activeEl ? controls.indexOf(activeEl as HTMLElement) : -1
+          const idx = prevIdx >= 0 ? prevIdx : curIdx
           const delta = e.shiftKey ? -1 : 1
-          const nextIdx = idx < 0 ? (delta > 0 ? 0 : controls.length - 1) : (idx + delta + controls.length) % controls.length
+          const nextIdx =
+            idx < 0
+              ? delta > 0
+                ? 0
+                : controls.length - 1
+              : (idx + delta + controls.length) % controls.length
           controls[nextIdx]?.focus()
         }
         return
@@ -396,6 +412,34 @@ export function bindInput(options: BindInputOptions): InputController {
         emitAction({ type: 'confirm', source: 'keys' }, 'keys')
       }
       // Escape inside open modals is handled by modal's own listener / dialog cancel event.
+      return
+    }
+
+    // Programmatic Tab / Shift+Tab cycling outside modals so macOS Safari (where Tab skips
+    // <button> by default) navigates title, splash, intro, and battle controls consistently.
+    if (key === 'tab') {
+      if (isEditableTarget(e.target)) return
+      const controls = getModalFocusables(root)
+      if (controls.length > 0) {
+        e.preventDefault()
+        const activeEl = getActiveEl()
+        const prevIdx = prevActive ? controls.indexOf(prevActive as HTMLElement) : -1
+        const curIdx = activeEl ? controls.indexOf(activeEl as HTMLElement) : -1
+        const delta = e.shiftKey ? -1 : 1
+        // Preserve any valid previous focus inside controls and step directly from it
+        // (even if a host onModeChange moved focus). Only when starting with no valid
+        // previous focus keep a host-chosen landing target on forward Tab, or land on
+        // first (Tab) / last (Shift+Tab) control.
+        if (prevIdx >= 0) {
+          controls[(prevIdx + delta + controls.length) % controls.length]?.focus()
+          return
+        }
+        if (curIdx >= 0) {
+          if (delta < 0) controls[controls.length - 1]?.focus()
+          return
+        }
+        controls[delta > 0 ? 0 : controls.length - 1]?.focus()
+      }
       return
     }
 
