@@ -64,9 +64,7 @@ main:has(#cancel:not([hidden])) :is(#summon, #level) {
   display: none;
 }
 main:has(#cancel:not([hidden])) output {
-  left: var(--left);
-  transform: none;
-  max-width: calc(100% - 116px);
+  max-width: min(45%, 440px);
 }
 main:has(output:not(:empty)) #scout {
   display: none;
@@ -210,7 +208,8 @@ dialog button:hover {
 }
 #level {
   bottom: var(--bottom);
-  left: var(--left);
+  left: 50%;
+  transform: translateX(-50%);
   font-family: 'Songti SC', serif;
   letter-spacing: 0.16em;
   padding: 8px 14px;
@@ -474,13 +473,13 @@ dialog button {
 }
 @media (orientation: portrait) and (max-width: 850px) {
   #scout {
-    bottom: 6px;
+    bottom: 8px;
     padding-block: 4px;
     line-height: 1.15;
     text-align: center;
     text-wrap: balance;
   }
-  #incoming[aria-expanded='true'] ~ :is(#level, #summon) {
+  #incoming[aria-expanded='true'] ~ :is(#level, #summon, #powers) {
     display: none;
   }
 }
@@ -491,6 +490,214 @@ dialog button {
   @keyframes open {
     from {
       opacity: 0.25;
+    }
+  }
+}
+
+#ring::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  height: 3px;
+  width: var(--anchor);
+  transform-origin: left;
+  transform: rotate(var(--bearing));
+  background: #ffdc7a;
+  box-shadow: 0 0 0 1px #40200d;
+}
+#ring.compact button[data-action='sell'] {
+  left: -3% !important;
+  top: 67% !important;
+}
+#ring.compact button[data-action='rally'],
+#ring:has([data-action='a']) button[data-action='rally'] {
+  top: 67% !important;
+}
+#powers {
+  display: flex;
+  gap: 9px;
+  align-items: flex-end;
+  left: var(--left);
+  bottom: var(--bottom);
+}
+#powers button {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  background: radial-gradient(ellipse at top, #8a5635, #2e1716);
+}
+#powers button:is([data-power='aid'], [data-power='horn']) {
+  background: radial-gradient(ellipse at top, #557193, #141f35);
+}
+#powers svg {
+  width: 80%;
+  margin: auto;
+}
+#powers [data-power='move'] {
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #395b45 0 55%, transparent 56%),
+    radial-gradient(circle, transparent 66%, #2e1818 67%), conic-gradient(#7dea72 var(--health), #52372a 0);
+}
+#powers [data-power='move']::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  background: conic-gradient(#c081ff var(--xp), #412847 0);
+  mask: radial-gradient(circle, transparent 62%, #000 64%);
+  pointer-events: none;
+}
+#powers b:not(:empty) {
+  position: absolute;
+  bottom: -3px;
+  left: -3px;
+  background: #4a301e;
+  border: 2px solid #ffc954;
+  border-radius: 9px;
+  color: #fff0c2;
+  padding: 0 4px;
+  font-size: 12px;
+  z-index: 1;
+}
+#powers i {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  display: grid;
+  place-items: center;
+  font: 900 19px system-ui;
+  color: white;
+  background: conic-gradient(#15111bd9 var(--cool), transparent 0);
+  pointer-events: none;
+}
+#powers button[aria-pressed='true'] {
+  box-shadow:
+    0 0 0 3px #ffdf73,
+    0 0 15px 4px #ffb52c;
+  border-color: white;
+}
+#powers .dead svg {
+  filter: grayscale(1);
+}
+#powers kbd {
+  display: none;
+}
+main[data-input='keys'] #powers kbd {
+  position: absolute;
+  display: block;
+  inset: -5px auto auto -3px;
+  border: 1px solid #d4b369;
+  border-radius: 5px;
+  background: var(--ink);
+  color: #ffda78;
+  padding: 0 3px;
+  font-size: 12px;
+  z-index: 2;
+}
+main:has(#ring:not([hidden])) :is(#powers, #level, #summon),
+main:has(output:not(:empty)) #level,
+main:has(#ring[hidden]) #powers[data-active='rally'],
+main:has(#cancel:not([hidden])) #powers[data-active=''] {
+  display: none;
+}
+main:has(#cancel:not([hidden])) output {
+  left: calc(var(--left) + 327px);
+  transform: none;
+  max-width: calc(100% - 460px);
+}
+@media (max-width: 950px), (max-height: 480px) {
+  #level {
+    display: none;
+  }
+  #powers {
+    gap: 7px;
+  }
+  #powers button {
+    width: 48px;
+    height: 48px;
+  }
+  #powers button[data-power='move'] {
+    width: 52px;
+    height: 52px;
+  }
+  main:has(#cancel:not([hidden])) output {
+    left: calc(var(--left) + 281px);
+    max-width: calc(100% - 391px);
+  }
+}
+@media (max-width: 640px) {
+  #powers:not([data-active='move'], [data-active='slash'], [data-active='horn'])
+    :is([data-power='slash'], [data-power='horn']),
+  #powers:is([data-active='move'], [data-active='slash'], [data-active='horn'])
+    :is([data-power='rain'], [data-power='aid']) {
+    display: none;
+  }
+  main:has(#cancel:not([hidden])) output {
+    left: 176px;
+    max-width: calc(100% - 280px);
+    padding-block: 4px;
+  }
+}
+@media (orientation: portrait) and (max-width: 640px) {
+  main:has(#cancel:not([hidden])) output {
+    bottom: 72px;
+    left: var(--left);
+    max-width: 43%;
+    line-height: 1.25;
+  }
+  main:has(#cancel:not([hidden])) output strong {
+    display: block;
+    margin: 0 0 2px;
+  }
+}
+@media (max-width: 365px), (max-height: 340px), (orientation: portrait) and (max-height: 705px) {
+  #powers {
+    gap: 4px;
+    left: 7px;
+    bottom: 4px;
+  }
+  #powers button,
+  #powers button[data-power='move'] {
+    width: 44px;
+    height: 44px;
+  }
+  #powers b:not(:empty) {
+    font-size: 10px;
+    bottom: -1px;
+  }
+  main:has(#cancel:not([hidden])) output {
+    bottom: 58px;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 340px) {
+  main:has(#cancel:not([hidden])) output {
+    bottom: 5px;
+    left: 160px;
+    max-width: calc(100% - 265px);
+  }
+  #summon {
+    left: 52%;
+    right: auto;
+    transform: translateX(-50%);
+    font-size: 13px;
+    bottom: 5px;
+    padding-inline: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #powers button.ready {
+    animation: ready 0.42s ease-out;
+  }
+  @keyframes ready {
+    from {
+      box-shadow:
+        0 0 0 4px #ffe786,
+        0 0 18px 8px #ffba3d;
     }
   }
 }

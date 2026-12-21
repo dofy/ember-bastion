@@ -15,7 +15,7 @@ import { broadleaf, crag, pine, rock } from './woods.ts'
 import { flame, fort, pad, pennant } from './bastion.ts'
 import { butterfly, falls, fence, marker, mill, sails } from './accents.ts'
 
-const millFoot = (view: View) => (view.portrait ? point(102, 952) : point(332, 187))
+const millFoot = (view: View) => (view.portrait ? point(102, 952) : point(332, 166))
 
 function grove(b: Brush, view: View) {
   const r = random(19053)
@@ -55,7 +55,7 @@ function grove(b: Brush, view: View) {
     [438, 80, 0.86],
     [604, 40, 1.29],
     [719, 39, 1.03],
-    [826, 88, 1.38],
+    [840, 88, 1.38],
     [890, 139, 1.55],
     [973, 100, 1.38],
     [1099, 96, 1.81],
@@ -71,9 +71,9 @@ function grove(b: Brush, view: View) {
     [478, 770, 0.83],
     [70, 733, 1.08],
     [-23, 707, 0.95],
-    [344, 525, 0.44],
+    [340, 525, 0.44],
     [319, 568, 0.63],
-    [755, 411, 0.49],
+    [765, 411, 0.49],
   ] as const) {
     const p = view.project(point(x, y))
     if (!view.portrait || clear(p, size * 44, size * 86, size * 68)) add(p, size, () => crag(b, x))
@@ -149,7 +149,7 @@ export function landscape(c: Context, view: View) {
   grove(b, view)
   if (!view.portrait) {
     b.at(54, 370, 0.9, () => marker(b))
-    b.at(362, 210, 0.72, () => fence(b, 2), -0.1)
+    b.at(378, 190, 0.72, () => fence(b, 2), -0.1)
     b.at(562, 622, 0.73, () => fence(b, 3), 0.26)
   }
   for (const site of sites) {

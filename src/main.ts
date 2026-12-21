@@ -7,6 +7,8 @@ import { landscape, motion } from './art/scene.ts'
 import { combat } from './art/battle.ts'
 import { Battle } from './battle/game.ts'
 import { foes, towers, waves, towerKinds } from './battle/roster.ts'
+import { mountOrders, type BattleOrder } from './orders.ts'
+import { powersOrder } from './battle/hero.ts'
 import { Menu } from './menu.ts'
 
 const canvas = document.querySelector('canvas')!
@@ -25,7 +27,7 @@ let suppressTap = false
 main.addEventListener('pointerdown', (e) => {
   const touch = e.pointerType === 'touch'
   main.dataset.input = touch ? 'touch' : 'mouse'
-  suppressTap = touch && !e.isPrimary
+  suppressTap = audioControl.isOpen() || (touch && !e.isPrimary)
   touchStart = touch ? point(e.clientX, e.clientY) : null
   if (touch) highlight(-1)
 })
@@ -43,7 +45,7 @@ main.addEventListener('pointercancel', () => {
 main.addEventListener(
   'click',
   (e) => {
-    if (suppressTap && e.detail > 0) {
+    if (suppressTap && e.detail > 0 && !audioControl.root.contains(e.target as Node)) {
       e.preventDefault()
       e.stopPropagation()
     }
@@ -79,6 +81,33 @@ let view: View
 let hover = -1
 let frameId = 0
 let shownWave = -1
+const updateOrders = mountOrders(sendOrder)
+const reads = waves.map((w) => [...new Set(w.units)].map((k) => foes[k].name).join('、'))
+let lastTime = -1
+
+function sendOrder(order: BattleOrder) {
+  if (dialog.open || audioControl.isOpen() || game.ended) return
+  incoming.setAttribute('aria-expanded', 'false')
+  if (order.type === 'target.confirm') {
+    if (!menu.aimAt(game, order.point)) audio.playSfx({ type: 'ui.deny' })
+  } else if (order.type === 'tower.upgrade') {
+    if (!ring.hidden) ring.querySelector<HTMLButtonElement>('[data-action="' + order.choice + '"]')?.click()
+  } else {
+    const index = powersOrder.findIndex((k) => k === menu.aim)
+    const power =
+      order.type === 'hero.select'
+        ? 'move'
+        : order.type === 'skill.select'
+          ? order.skill
+          : powersOrder[
+              ((index < 0 ? 0 : index) + order.direction + powersOrder.length) % powersOrder.length
+            ]!
+    audio.playSfx({ type: menu.arm(game, power) })
+    if (main.dataset.input === 'keys' && document.activeElement instanceof HTMLButtonElement)
+      document.activeElement.blur()
+  }
+  render()
+}
 
 function updateText(node: HTMLElement, value: string) {
   if (node.textContent !== value) node.textContent = value
@@ -88,22 +117,29 @@ function hud() {
   updateText(byId('lives'), String(game.lives))
   updateText(byId('gold'), String(game.gold))
   updateText(byId('wave'), game.wave + ' / ' + waves.length)
-  summon.hidden = incoming.hidden = !game.canLaunch
+  const hidden = !game.canLaunch
+  if (summon.hidden !== hidden) summon.hidden = incoming.hidden = hidden
   if (game.wave !== shownWave) {
     shownWave = game.wave
+    const list = reads[game.wave]
+    if (list) {
+      updateText(byId('scout'), '第 ' + (game.wave + 1) + ' 波 · ' + list)
+      incoming.setAttribute('aria-label', '查看敌军 · ' + list)
+    }
     incoming.setAttribute('aria-expanded', 'false')
   }
   if (game.canLaunch) {
-    const upcoming = waves[game.wave]!
-    const list = [...new Set(upcoming.units)].map((k) => foes[k].name).join('、')
     const prompt =
       game.wave === 0 ? '迎战首波' : '提前召唤 +' + game.bonus + ' · ' + Math.ceil(game.untilWave) + '秒'
     updateText(summon, prompt)
-    updateText(byId('scout'), '第 ' + (game.wave + 1) + ' 波 · ' + list)
-    incoming.setAttribute('aria-label', '查看敌军 · ' + list)
-    incoming.style.setProperty('--time', (game.wave === 0 ? 100 : (game.untilWave * 100) / 12) + '%')
+    const percent = game.wave === 0 ? 100 : Math.ceil((game.untilWave * 100) / 12)
+    if (lastTime !== percent) {
+      lastTime = percent
+      incoming.style.setProperty('--time', percent + '%')
+    }
   }
   menu.refresh(game)
+  updateOrders(game, menu)
 }
 
 function transform(c: CanvasRenderingContext2D) {
@@ -118,7 +154,7 @@ function render(alpha = 0) {
   transform(ctx)
   const t = reduced.matches ? 0 : game.time + alpha * step
   motion(ctx, view, t)
-  combat(ctx, view, game, t, menu.active, hover, menu.preview, reduced.matches)
+  combat(ctx, view, game, t, menu.active, hover, menu.preview, reduced.matches, menu.aim, menu.cursor)
   hud()
 }
 
@@ -204,6 +240,7 @@ dialog.addEventListener('cancel', (event) => {
 byId('cancel').onclick = () => {
   audio.playSfx({ type: 'ui.cancel' })
   menu.close()
+  render()
 }
 byId('pause').onclick = () => {
   audio.playSfx({ type: 'ui.click' })
@@ -253,21 +290,28 @@ function hitSite(p: ReturnType<typeof point>) {
   })
 }
 canvas.addEventListener('pointermove', (e) => {
-  if (e.pointerType !== 'touch') highlight(hitSite(position(e)))
+  if (menu.aim && e.pointerType !== 'touch') menu.cursor = view.world(position(e))
+  else if (e.pointerType !== 'touch') highlight(hitSite(position(e)))
 })
 canvas.addEventListener('pointerleave', () => highlight(-1))
 canvas.addEventListener('click', (e) => {
   incoming.setAttribute('aria-expanded', 'false')
   const p = position(e)
-  const current = sites[menu.active]
-  if (menu.rally && current) {
-    if (!game.moveRally(current.id, view.world(p))) {
-      audio.playSfx({ type: 'ui.deny' })
-    }
-    menu.close()
+  if (menu.aim) {
+    sendOrder({ type: 'target.confirm', point: view.world(p) })
     return
   }
   const next = hitSite(p)
+  if (
+    next < 0 &&
+    Math.max(
+      Math.abs(p.x - view.screen(game.hero.pos).x),
+      Math.abs(p.y - view.screen(game.hero.pos).y + 14 * view.scale),
+    ) <= 22
+  ) {
+    sendOrder({ type: 'hero.select' })
+    return
+  }
   const target = next === menu.active ? -1 : next
   if (target >= 0) audio.playSfx({ type: 'ui.click' })
   else if (menu.active >= 0) audio.playSfx({ type: 'ui.cancel' })
@@ -276,16 +320,38 @@ canvas.addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => {
   main.dataset.input = 'keys'
   highlight(-1)
-  if (dialog.open || audioControl.isOpen() || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return
-  if (menu.rally && e.key.toLowerCase() === 's') return
+  if (dialog.open || audioControl.isOpen() || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return
   const i = menu.active
-  if (e.key === 'Enter' && i >= 0 && !(e.target instanceof HTMLButtonElement)) {
+  const key = e.key.toLowerCase()
+  if (menu.aim && menu.cursor && key.startsWith('arrow')) {
+    if (e.target instanceof HTMLButtonElement) e.target.blur()
+    const cursor = view.screen(menu.cursor)
+    cursor.x += key === 'arrowleft' ? -16 : key === 'arrowright' ? 16 : 0
+    cursor.y += key === 'arrowup' ? -16 : key === 'arrowdown' ? 16 : 0
+    menu.cursor = view.world(
+      point(Math.max(0, Math.min(view.width, cursor.x)), Math.max(0, Math.min(view.height, cursor.y))),
+    )
+    render()
+    e.preventDefault()
+    return
+  }
+  if (e.repeat) return
+  if (key === 'enter' && menu.aim && menu.cursor && !(e.target instanceof HTMLButtonElement)) {
+    sendOrder({ type: 'target.confirm', point: menu.cursor })
+  } else if (key === 'f') {
+    sendOrder({ type: 'skill.cycle', direction: e.shiftKey ? -1 : 1 })
+  } else if (i < 0 && ['1', '2', '3', 'q', 'e'].includes(key)) {
+    sendOrder({ type: 'skill.select', skill: powersOrder[['1', '2', '3', 'q', 'e'].indexOf(key)]! })
+  } else if (i >= 0 && !menu.aim && (key === 'u' || key === 'a' || key === 'b')) {
+    sendOrder({ type: 'tower.upgrade', choice: key === 'u' ? 'upgrade' : key })
+  } else if (menu.aim && key !== 'escape') return
+  else if (e.key === 'Enter' && i >= 0 && !(e.target instanceof HTMLButtonElement)) {
     document.querySelector<HTMLButtonElement>('#ring .confirm')?.click()
   } else if (e.key === 'Escape') {
     if (incoming.getAttribute('aria-expanded') === 'true') {
       incoming.setAttribute('aria-expanded', 'false')
       audio.playSfx({ type: 'ui.cancel' })
-    } else if (i >= 0) {
+    } else if (i >= 0 || menu.inspecting) {
       menu.close()
       audio.playSfx({ type: 'ui.cancel' })
     } else {

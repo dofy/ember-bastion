@@ -126,8 +126,8 @@ export function waveMarker(view: View) {
   const p = view.screen(point(spawn.x - 35, spawn.y))
   const offset = Math.min(35 * view.scale + 38, 142 * view.scale)
   return view.portrait
-    ? point(p.x - offset, Math.min(p.y, view.height - 70))
-    : point(Math.max(27, p.x), p.y + offset)
+    ? point(p.x - offset, Math.min(p.y, view.height - (view.width <= 365 || view.height < 705 ? 72 : 86)))
+    : point(Math.max(27, p.x), Math.min(p.y + offset, view.height - 90))
 }
 
 export function siteAt(view: View, p: Point) {
