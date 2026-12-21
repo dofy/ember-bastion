@@ -1,7 +1,7 @@
 import { distance, point, type Point } from '../world.ts'
 import { foes } from './roster.ts'
 import { restricted } from '../campaign/rules.ts'
-import { nearestRoad, onRoad, routeLength } from './path.ts'
+import { nearestRoad } from './path.ts'
 import { powers, type Power } from './hero.ts'
 import type { Battle, Enemy, Guard } from './game.ts'
 
@@ -28,10 +28,10 @@ export function canAim(game: Battle, power: Power) {
   return power === 'rain' || power === 'aid' || h.hp > 0
 }
 
-export function aimPoint(power: Power, p: Point): Point | null {
+export function aimPoint(power: Power, p: Point, closest = nearestRoad): Point | null {
   if (!(p.x >= 0 && p.y >= 0 && p.x <= 1280 && p.y <= 720)) return null
   if (power === 'move' || power === 'aid') {
-    const q = nearestRoad(p)
+    const q = closest(p)
     return distance(p, q) <= 54 ? q : null
   }
   return p
@@ -39,7 +39,7 @@ export function aimPoint(power: Power, p: Point): Point | null {
 
 export function applyPower(game: Battle, power: Power, p: Point) {
   const h = game.hero
-  const goal = aimPoint(power, p)
+  const goal = aimPoint(power, p, game.field.nearestRoad)
   if (!goal || !canAim(game, power)) return false
   const { cd, radius } = powers[power]
   h.cooldown[power] = cd
@@ -104,7 +104,7 @@ export function updatePowers(game: Battle, dt: number, blocked: Set<Enemy>) {
     if (clearance(h.pos) < 100) {
       let gap = -1
       for (const fraction of [0.88, 0.95, 0.78, 0.68, 0.58]) {
-        const p = onRoad(routeLength * fraction)
+        const p = game.field.onRoad(game.field.routeLength * fraction)
         const free = clearance(p)
         if (free > gap) {
           gap = free

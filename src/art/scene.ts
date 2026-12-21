@@ -1,23 +1,16 @@
-import {
-  bridgeCenter,
-  gate,
-  point,
-  route,
-  sites,
-  stream,
-  waveMarker,
-  type View,
-  type Point,
-} from '../world.ts'
+import { point, waveMarker, type View, type Point } from '../world.ts'
+import type { Field } from '../campaign/fields.ts'
+import { landmarks, millFoot } from '../campaign/discoveries.ts'
+import { stoneSpan, grainField, tor } from './greenvale.ts'
 import { Brush, random, type Context } from './brush.ts'
 import { bridge, creek, flowerPatch, meadow, trail } from './ground.ts'
 import { broadleaf, crag, pine, rock } from './woods.ts'
 import { flame, fort, pad, pennant } from './bastion.ts'
-import { butterfly, falls, fence, marker, mill, sails } from './accents.ts'
+import { butterfly, fence, marker, mill } from './accents.ts'
 
-const millFoot = (view: View) => (view.portrait ? point(102, 952) : point(332, 166))
-
-function grove(b: Brush, view: View) {
+function grove(b: Brush, view: View, field: Field) {
+  const { route, sites, gate, stream, theme } = field
+  const spots = landmarks(view, theme)
   const r = random(19053)
   const objects: { feet: Point; size: number; draw: () => void }[] = []
   const add = (feet: Point, size: number, draw: () => void) => objects.push({ feet, size, draw })
@@ -27,20 +20,21 @@ function grove(b: Brush, view: View) {
   const water = stream.map(view.project)
   const foundations = sites.map(view.project)
   const approach = view.project(view.world(waveMarker(view)))
-  const crossing = view.project(bridgeCenter)
+  const crossing = field.bridge && view.project(field.bridge)
   const door = view.project(gate)
   const barn = millFoot(view)
-  add(barn, 0.86, () => mill(b))
+  if (theme === 'windmill') add(barn, 0.86, () => mill(b))
   add(door, 0.89, () => fort(b))
   const clear = (p: Point, radius: number, height: number, crown: number) => {
     const dx = Math.abs(door.x - p.x)
     if (dx < 153 + radius && p.y > door.y - 171 && p.y < door.y + height + 25) return false
     const d = (q: Point) => Math.hypot(p.x - q.x, Math.max(p.y - height - q.y, q.y - p.y, 0))
     return (
-      d(barn) > radius + 67 &&
-      d(point(barn.x, barn.y - 90)) > radius + 54 &&
+      (theme !== 'windmill' || (d(barn) > radius + 67 && d(point(barn.x, barn.y - 90)) > radius + 54)) &&
+      (theme !== 'wheat' || d(view.project(point(638, 339))) > crown + 46) &&
+      spots.every((spot) => d(spot.feet) > crown + 30) &&
       d(approach) > crown + 26 / view.scale &&
-      d(crossing) > crown + 122 &&
+      (!crossing || d(crossing) > crown + 122) &&
       !foundations.some((q) => d(q) < crown + 46 || d(point(q.x, q.y - 46)) < crown + 41) &&
       !road.some((q) => d(q) < radius + 34) &&
       !water.some((q) => d(q) < radius + 51)
@@ -62,9 +56,9 @@ function grove(b: Brush, view: View) {
     [1179, 127, 1.42],
     [1243, 185, 1.33],
     [1288, 289, 1.33],
-    [1218, 503, 1.29],
-    [1156, 574, 1.29],
-    [1242, 644, 1.72],
+    [1272, 510, 1.19],
+    [1192, 628, 1.07],
+    [1290, 664, 1.52],
     [1133, 728, 1.33],
     [1104, 658, 0.99],
     [835, 755, 0.95],
@@ -76,10 +70,16 @@ function grove(b: Brush, view: View) {
     [765, 411, 0.49],
   ] as const) {
     const p = view.project(point(x, y))
-    if (!view.portrait || clear(p, size * 44, size * 86, size * 68)) add(p, size, () => crag(b, x))
+    if ((!view.portrait && theme === 'windmill') || clear(p, size * 44, size * 86, size * 68))
+      add(p, size, () => crag(b, x))
   }
 
-  if (!view.portrait) {
+  if (theme === 'jade')
+    for (const p of [point(449, 600), point(550, 160), point(780, 135), point(385, 660), point(935, 140)]) {
+      const q = view.project(p)
+      if (clear(q, 27, 59, 35)) add(q, 0.73, () => tor(b))
+    }
+  if (!view.portrait && theme === 'windmill') {
     add(point(34, 312), 1.05, () => broadleaf(b, 70, 1))
     add(point(91, 303), 0.71, () => pine(b, 712))
     add(point(299, 594), 0.67, () => pine(b, 917))
@@ -133,7 +133,8 @@ function grove(b: Brush, view: View) {
   }
 }
 
-export function landscape(c: Context, view: View) {
+export function landscape(c: Context, view: View, field: Field) {
+  const { sites, theme, bridge: crossing } = field
   const b = new Brush(c)
   c.save()
   if (view.portrait) {
@@ -142,14 +143,40 @@ export function landscape(c: Context, view: View) {
   }
   const reach = Math.max(view.width, view.height) / view.scale
   meadow(b, reach, reach)
-  trail(b)
-  creek(b)
-  b.at(bridgeCenter.x, bridgeCenter.y, 1, () => bridge(b))
+  if (theme !== 'windmill') {
+    c.fillStyle = theme === 'jade' ? '#22877938' : '#eca82850'
+    c.fillRect(-reach, -reach, reach * 3, reach * 3)
+  }
+  if (theme === 'wheat') {
+    const fieldAt = (x: number, y: number, w: number, h: number) => {
+      b.at(
+        x,
+        y,
+        1,
+        () => grainField(b, 0, 0, view.portrait ? h : w, view.portrait ? w : h),
+        view.portrait ? Math.PI / 2 : 0,
+      )
+    }
+
+    fieldAt(213, 553, 121, 53)
+    fieldAt(350, 618, 93, 47)
+    fieldAt(123, 168, 90, 44)
+    fieldAt(579, 96, 145, 58)
+    fieldAt(1013, 615, 183, 75)
+    fieldAt(637, 664, 168, 60)
+    fieldAt(1183, 494, 87, 96)
+    fieldAt(638, 339, 50, 43)
+  }
+  trail(b, field.route)
+  if (crossing) {
+    creek(b, field.stream)
+    b.at(crossing.x, crossing.y, 1, () => (theme === 'jade' ? stoneSpan(b) : bridge(b)))
+  }
   c.restore()
-  grove(b, view)
-  if (!view.portrait) {
+  grove(b, view, field)
+  if (!view.portrait && theme === 'windmill') {
     b.at(54, 370, 0.9, () => marker(b))
-    b.at(378, 190, 0.72, () => fence(b, 2), -0.1)
+    if (millFoot(view).y < 180) b.at(378, 190, 0.72, () => fence(b, 2), -0.1)
     b.at(562, 622, 0.73, () => fence(b, 3), 0.26)
   }
   for (const site of sites) {
@@ -169,37 +196,36 @@ export function landscape(c: Context, view: View) {
   c.restore()
 }
 
-export function motion(c: Context, view: View, t: number) {
+export function motion(c: Context, view: View, t: number, field: Field) {
+  const { gate, stream, bridge: bridgeCenter } = field
   const b = new Brush(c)
   const door = view.project(gate)
   for (const side of [-1, 1]) {
     b.at(door.x + side * 59, door.y - 31, 0.89, () => flame(b, t + side + 1))
     b.at(door.x + side * 89, door.y - 176, 0.89, () => pennant(b, t + side + 1))
   }
-  const barn = millFoot(view)
-  b.at(barn.x, barn.y - 69, 0.86, () => sails(b, t))
-  if (!view.portrait) falls(b, t)
   for (let i = 0; i < 4; i++) {
     const p = view.project(point(452 + 125 * i, 367 + Math.sin(i * 4) * 141))
     b.at(p.x + Math.sin(t * 0.7 + i) * 31, p.y + Math.cos(t * 1.5 + i) * 15, 1, () => butterfly(b, t + i))
   }
   const r = random(942)
-  for (let i = 0; i < 105; i++) {
-    const j = (r(0, stream.length) + t * 10) % stream.length
-    const p = stream[Math.floor(j)]!
-    const q = stream[Math.ceil(j)] ?? p
-    const x = p.x + (q.x - p.x) * (j % 1) + r(-27, 27)
-    const y = p.y + (q.y - p.y) * (j % 1) + r(-24, 24)
-    const pos = view.project(point(x, y))
-    const w = r(2, 8) * (1 + Math.sin(i * 1.7 + t * 3))
-    // In portrait the long axis of each glint points along the current.
-    if (Math.abs(y - bridgeCenter.y) > 78 + (view.portrait ? w : 1.35))
-      b.oval(pos.x, pos.y, w, 1.35, '#d1fff2d9')
-  }
+  if (bridgeCenter)
+    for (let i = 0; i < 105; i++) {
+      const j = (r(0, stream.length) + t * 10) % stream.length
+      const p = stream[Math.floor(j)]!
+      const q = stream[Math.ceil(j)] ?? p
+      const x = p.x + (q.x - p.x) * (j % 1) + r(-27, 27)
+      const y = p.y + (q.y - p.y) * (j % 1) + r(-24, 24)
+      const pos = view.project(point(x, y))
+      const w = r(2, 8) * (1 + Math.sin(i * 1.7 + t * 3))
+      // In portrait the long axis of each glint points along the current.
+      if (Math.abs(y - bridgeCenter.y) > 78 + (view.portrait ? w : 1.35))
+        b.oval(pos.x, pos.y, w, 1.35, '#d1fff2d9')
+    }
   for (let i = 0; i < 54; i++) {
     const x = r(0, 1280) + Math.sin(t * 0.55 + i) * 24
     const y = r(0, 720) + Math.sin(t * 0.7 + i * 2) * 10
-    if (Math.abs(x - bridgeCenter.x) < 116 && Math.abs(y - bridgeCenter.y) < 89) continue
+    if (bridgeCenter && Math.abs(x - bridgeCenter.x) < 116 && Math.abs(y - bridgeCenter.y) < 89) continue
     const pos = view.project(point(x, y))
     const glow = 1 + Math.sin(i * 1.5 + t * 1.7)
     b.glow(pos.x, pos.y, glow * 6 + 1, '#ffee6166')

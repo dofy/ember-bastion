@@ -1,4 +1,4 @@
-import { sites, type Point, type View } from './world.ts'
+import { type Point, type View } from './world.ts'
 import { Battle, refund } from './battle/game.ts'
 import { forms, nextForm, type Upgrade, type Form } from './battle/growth.ts'
 import { powers, type Power, type Targeting } from './battle/hero.ts'
@@ -86,7 +86,7 @@ export class Menu {
   }
   aimAt(game: Battle, p: Point) {
     if (!this.aim) return false
-    const site = sites[this.active]
+    const site = game.field.sites[this.active]
     if (this.aim === 'rally') {
       if (!site || !game.moveRally(site.id, p)) {
         explain('集结点无效', '重新点选蓝圈内道路')
@@ -99,8 +99,8 @@ export class Menu {
     this.close()
     return true
   }
-  position(view: View) {
-    const site = sites[this.active]
+  position(view: View, game: Battle) {
+    const site = game.field.sites[this.active]
     if (!site) return
     const center = view.screen(site)
     const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n))
@@ -125,9 +125,9 @@ export class Menu {
     ring.hidden = index < 0
     ring.replaceChildren()
     info.replaceChildren()
-    const site = sites[index]
+    const site = game.field.sites[index]
     if (!site) return
-    this.position(view)
+    this.position(view, game)
     ring.setAttribute('aria-label', site.name + '塔位')
     const tower = game.built.get(site.id)
     if (tower) {
@@ -192,7 +192,7 @@ export class Menu {
   }
 
   choose(game: Battle, action: Action) {
-    const site = sites[this.active]
+    const site = game.field.sites[this.active]
     if (!site) return
     const tower = game.built.get(site.id)
     if (action === 'rally') {
@@ -237,7 +237,7 @@ export class Menu {
   }
 
   private offer(game: Battle, action: Action) {
-    const tower = game.built.get(sites[this.active]!.id)
+    const tower = game.built.get(game.field.sites[this.active]!.id)
     if (action === 'sell' || action === 'rally') return
     if (action === 'a' || action === 'b' || action === 'upgrade') return tower && nextForm(tower.form, action)
     if (!tower && game.mission.towers.includes(action)) return forms[action][0]
@@ -246,7 +246,7 @@ export class Menu {
   refresh(game: Battle) {
     if (this.active < 0 || this.previousGold === game.gold) return
     this.previousGold = game.gold
-    const site = sites[this.active]!
+    const site = game.field.sites[this.active]!
     const tower = game.built.get(site.id)
     if (this.preview && !this.pending && !this.aim) {
       const spec = this.preview

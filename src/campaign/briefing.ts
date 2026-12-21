@@ -41,7 +41,10 @@ export function mountBriefing(
       button.setAttribute('aria-pressed', String(id === mode))
       button.setAttribute('aria-disabled', String(id !== 'campaign' && stars < 3))
       button.classList.toggle('cleared', won)
-      button.setAttribute('aria-label', modes[id] + (won ? '，已通关' : ''))
+      button.setAttribute(
+        'aria-label',
+        modes[id] + (won ? '，已通关' : id !== 'campaign' && stars < 3 ? '，未解锁' : ''),
+      )
     }
     for (const button of settings) {
       const key = button.dataset.difficulty as Difficulty
@@ -57,7 +60,7 @@ export function mountBriefing(
         ' 波 · 敌军生命 ' +
         Math.round(difficultyHp[difficulty] * 100) +
         '%'
-      detail = '剩余生命达 18 点得三星，达 10 点得两星。'
+      detail = '剩余生命 ≥18 得三星，≥10 得两星。'
     } else {
       const encounter = spec[mode]
       heading = encounter.towers.map((k) => towers[k].role).join('、') + ' · ' + encounter.gold + ' 金'
@@ -67,8 +70,20 @@ export function mountBriefing(
           : encounter.waves.length + ' 波攻势，城门仅 1 点生命，禁用天火与民兵法术。'
     }
     byId('conditions').textContent = heading
-    byId('objective').textContent = detail
-    byId('warden-cap').textContent = '凯兰 · 本关最高 ' + spec.levelCap + ' 级'
+    const goal = byId('objective')
+    goal.replaceChildren(
+      ...detail.split(/(?<=，)/).map((part) => {
+        const span = document.createElement('span')
+        span.textContent = part
+        if (mode === 'campaign') span.style.whiteSpace = 'nowrap'
+        return span
+      }),
+    )
+    byId('warden-cap').textContent =
+      '凯兰上限 ' +
+      spec.levelCap +
+      ' 级' +
+      (stage === 'stage-03' && mode === 'campaign' ? '　◆　末波迎战格鲁克' : '')
   }
   for (const button of modeButtons)
     button.onclick = () => {

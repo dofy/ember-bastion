@@ -1,4 +1,5 @@
 import { towerKinds, waves, type FoeKind, type TowerKind } from '../battle/roster.ts'
+import { millField, jadeField, wheatField, type Field } from './fields.ts'
 import type { Power } from '../battle/hero.ts'
 
 // Display order is independent of the persisted identifiers.
@@ -33,14 +34,21 @@ type Encounter = {
   towers: readonly TowerKind[]
 }
 export type Stage = {
+  field: Field
+  gold: number
   name: string
   levelCap: number
   campaign: readonly Wave[]
   heroic: Encounter
   iron: Encounter
 }
+function band(gap: number, count: number, ...line: FoeKind[]): Wave {
+  return { gap, units: Array.from({ length: count }, () => line).flat() }
+}
 export const stages: Partial<Record<StageId, Stage>> = {
   'stage-01': {
+    gold: 250,
+    field: millField,
     name: '风车哨所',
     levelCap: 3,
     campaign: waves,
@@ -104,6 +112,90 @@ export const stages: Partial<Record<StageId, Stage>> = {
       ],
     },
   },
+  'stage-02': {
+    name: '碧石古桥',
+    levelCap: 5,
+    gold: 285,
+    field: jadeField,
+    campaign: [
+      band(0.72, 4, 'imp', 'imp', 'wolf'),
+      band(0.72, 4, 'brute', 'wolf', 'imp', 'imp'),
+      band(0.67, 4, 'brute', 'shaman', 'wolf', 'brute'),
+      band(0.66, 4, 'knight', 'wolf', 'wolf', 'brute'),
+      band(0.58, 5, 'brute', 'knight', 'imp', 'imp', 'shaman'),
+      band(0.54, 5, 'wolf', 'wolf', 'shaman', 'brute', 'brute'),
+      band(0.57, 6, 'knight', 'shaman', 'wolf', 'brute', 'knight'),
+    ],
+    heroic: {
+      gold: 560,
+      hpScale: 1.46,
+      towers: ['bow', 'magic', 'mortar'],
+      waves: [band(0.65, 5, 'knight', 'brute', 'wolf', 'shaman', 'knight')],
+    },
+    iron: {
+      gold: 470,
+      hpScale: 1.12,
+      towers: ['camp', 'magic'],
+      waves: [
+        band(0.82, 4, 'imp', 'wolf', 'brute'),
+        band(0.68, 4, 'brute', 'knight', 'shaman'),
+        band(0.82, 5, 'knight', 'wolf', 'brute', 'knight'),
+      ],
+    },
+  },
+  'stage-03': {
+    name: '金穗堡垒',
+    levelCap: 6,
+    gold: 305,
+    field: wheatField,
+    campaign: [
+      band(0.65, 5, 'wolf', 'imp', 'imp'),
+      band(0.69, 4, 'brute', 'imp', 'shaman', 'brute'),
+      band(0.63, 5, 'wolf', 'wolf', 'wolf', 'brute'),
+      band(0.56, 5, 'knight', 'brute', 'shaman', 'imp'),
+      band(0.5, 5, 'brute', 'knight', 'wolf', 'wolf', 'shaman'),
+      band(0.57, 7, 'knight', 'brute', 'shaman', 'knight'),
+      band(0.49, 7, 'shaman', 'knight', 'wolf', 'brute', 'wolf'),
+      band(
+        0.68,
+        1,
+        'brute',
+        'knight',
+        'shaman',
+        'boss_grulk',
+        'brute',
+        'brute',
+        'knight',
+        'shaman',
+        'knight',
+        'brute',
+        'knight',
+        'wolf',
+        'wolf',
+        'shaman',
+        'wolf',
+        'wolf',
+        'wolf',
+      ),
+    ],
+    heroic: {
+      gold: 600,
+      hpScale: 1.76,
+      towers: ['bow', 'camp', 'magic'],
+      waves: [band(0.52, 6, 'knight', 'wolf', 'wolf', 'brute', 'shaman')],
+    },
+    iron: {
+      gold: 505,
+      hpScale: 1.35,
+      towers: ['bow', 'mortar'],
+      waves: [
+        band(0.67, 5, 'wolf', 'brute', 'imp'),
+        band(0.58, 5, 'brute', 'shaman', 'wolf', 'wolf'),
+        band(0.62, 5, 'knight', 'brute', 'wolf', 'shaman'),
+        band(0.53, 5, 'brute', 'wolf', 'knight', 'brute', 'wolf'),
+      ],
+    },
+  },
 }
 export const difficultyHp = { casual: 0.8, normal: 1, veteran: 1.22 }
 
@@ -129,7 +221,12 @@ export function prepare(order: Orders, progress: Progress) {
   const stage = stages[order.stage]!
   const encounter: Encounter =
     order.mode === 'campaign'
-      ? { gold: 250, hpScale: difficultyHp[order.difficulty], waves: stage.campaign, towers: towerKinds }
+      ? {
+          gold: stage.gold,
+          hpScale: difficultyHp[order.difficulty],
+          waves: stage.campaign,
+          towers: towerKinds,
+        }
       : stage[order.mode]
   return {
     stage: order.stage,
@@ -137,6 +234,7 @@ export function prepare(order: Orders, progress: Progress) {
     difficulty: order.difficulty,
     ...encounter,
     name: stage.name,
+    field: stage.field,
     lives: order.mode === 'campaign' ? 20 : 1,
     levelCap: stage.levelCap,
     heroXp: progress.heroXp,

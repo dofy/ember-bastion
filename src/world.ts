@@ -14,7 +14,7 @@ export const sites = [
   { id: 'meadow', x: 959, y: 579, name: '暮草甸', detail: '顺着最后一道弯望向城门。' },
   { id: 'gate', x: 1001, y: 442, name: '烽门前哨', detail: '抵达城门前的最后一道岗。' },
 ] as const
-export type Site = (typeof sites)[number]
+export type Site = Point & { id: string; name: string; detail: string }
 
 export const spawn = point(85, 413)
 export const bridgeCenter = point(197, spawn.y)
@@ -130,11 +130,11 @@ export function waveMarker(view: View) {
     : point(Math.max(27, p.x), Math.min(p.y + offset, view.height - 90))
 }
 
-export function siteAt(view: View, p: Point) {
+export function siteAt(view: View, p: Point, pads: readonly Site[] = sites) {
   // Square hit areas keep all four corners reachable after scaling.
   let nearest = Math.max(39 * view.scale, 23)
   let index = -1
-  sites.forEach((site, i) => {
+  pads.forEach((site, i) => {
     const center = view.screen(site)
     const d = Math.max(Math.abs(p.x - center.x), Math.abs(p.y - center.y))
     if (d <= nearest) {

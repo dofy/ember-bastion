@@ -1,0 +1,210 @@
+#battle-dialog:has(#atlas:not([hidden])) {
+  width: min(1160px, 96vw);
+  height: min(850px, 94dvh);
+  padding: 0;
+  overflow: hidden;
+  border: 4px solid #cb9e5c;
+  background: #dfc792;
+}
+#battle-dialog:has(#atlas:not([hidden])) > :not(#atlas) {
+  display: none;
+}
+#atlas {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+#chart {
+  background-size: 100% 100%;
+  position: absolute;
+  inset: 0;
+  cursor: grab;
+}
+#chart:active {
+  cursor: grabbing;
+}
+#battle-dialog #map-open {
+  color: #ffeda9;
+  background: linear-gradient(#387864, #193e36);
+  border-color: #e5c06d;
+}
+#atlas [data-stage]:focus-visible {
+  outline-color: #7e2813;
+  outline-offset: 5px;
+}
+#atlas [data-stage]:disabled {
+  cursor: default;
+}
+#atlas::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border: 3px solid #683818;
+  outline: 1px solid #713916;
+  outline-offset: -7px;
+  box-shadow: inset 0 0 30px 4px #76361091;
+}
+#atlas h2,
+#tally,
+#atlas #map-back {
+  position: absolute;
+  margin: 0;
+}
+#atlas h2,
+#tally {
+  background: linear-gradient(#77452a, #421f13);
+  color: #ffedb6;
+  border: 2px solid #d6a052;
+  box-shadow:
+    0 0 0 2px #361c12,
+    0 4px 4px #572a1440;
+}
+#atlas h2 {
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 7px 24px;
+  font:
+    900 clamp(19px, 3vw, 32px) / 1.2 'Songti SC',
+    serif;
+  letter-spacing: 0.18em;
+  white-space: nowrap;
+  border-radius: 6px 6px 25px 25px;
+}
+#atlas #map-back {
+  right: 16px;
+  bottom: 16px;
+  min-width: 68px;
+  min-height: 44px;
+}
+#atlas #tally {
+  left: 15px;
+  top: 15px;
+  border-radius: 8px;
+  padding: 5px 9px;
+  color: #ffda66;
+}
+#battle-dialog #atlas [data-stage] {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: grid;
+  justify-items: center;
+  padding: 0;
+  margin: 0;
+  background: none;
+  box-shadow: none;
+  border: 0;
+  font-size: clamp(14px, 1.7vw, 19px);
+  color: #c43529;
+  white-space: nowrap;
+  letter-spacing: 0;
+}
+#atlas [data-stage] > svg:first-child {
+  width: clamp(54px, 9vmin, 90px);
+  margin-bottom: -10px;
+  filter: drop-shadow(1px 3px 1px #69331577);
+}
+#atlas [data-stage].cleared > svg:first-child {
+  color: #2563a3;
+}
+#atlas [data-stage] :is(.iron, .heroic) {
+  position: absolute;
+  top: 15%;
+  width: 31%;
+  z-index: 2;
+  filter: drop-shadow(0 2px 1px #573616);
+}
+#atlas [data-stage] .iron {
+  right: -3%;
+}
+#atlas [data-stage] .heroic {
+  left: -3%;
+}
+#atlas [data-stage='stage-03'] .flame,
+#atlas [data-stage]:not([data-stage='stage-03']) .chief {
+  display: none;
+}
+#atlas [data-stage] strong,
+#atlas [data-stage] span {
+  z-index: 1;
+  padding: 4px 12px;
+  background: linear-gradient(#66412d, #372419);
+  color: #fff2bf;
+  box-shadow: 0 0 0 2px #381f10;
+  border: 2px solid #d3a45a;
+  border-radius: 9px;
+}
+#atlas [data-stage] span {
+  position: absolute;
+  top: 100%;
+  font-size: 1.21em;
+  letter-spacing: 2px;
+  line-height: 1.05;
+  color: #ffda49;
+  padding: 2px 4px;
+  border-top: none;
+  border-radius: 0 0 12px 12px;
+}
+#atlas [data-stage]:disabled {
+  cursor: default;
+  filter: grayscale(0.85);
+}
+#atlas [data-stage]:disabled i {
+  background: linear-gradient(110deg, #dad7be, #928978 60%, #5c5244 60%);
+  border: 3px solid #443d33;
+  border-bottom: none;
+  width: 36px;
+  height: 41px;
+  border-radius: 15px 15px 0 0;
+}
+#atlas [data-stage]:disabled i:after {
+  content: '◆';
+  color: #615643;
+  text-shadow: 0 1px #fff3b4;
+  line-height: 36px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #atlas [data-stage]:not(:disabled, .cleared) > svg {
+    animation: signal 1.8s ease-in-out infinite;
+  }
+  @keyframes signal {
+    50% {
+      transform: translateY(-5px);
+    }
+  }
+}
+@media (max-width: 850px), (max-height: 500px) {
+  #chart {
+    inset: -4%;
+  }
+}
+@media (max-width: 430px) {
+  #atlas h2 {
+    padding: 6px 10px;
+    letter-spacing: 0.08em;
+  }
+  #atlas #tally {
+    font-size: 12px;
+    left: 10px;
+    padding: 4px;
+  }
+}
+@media (max-height: 420px) {
+  #atlas h2 {
+    padding: 3px 20px;
+    font-size: 18px;
+  }
+  #atlas #map-back {
+    bottom: 10px;
+    right: 10px;
+  }
+  #battle-dialog #atlas [data-stage] {
+    font-size: 13px;
+  }
+  #atlas [data-stage] > svg:first-child {
+    width: 44px;
+  }
+}

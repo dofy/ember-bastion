@@ -26,7 +26,11 @@ export class Warden {
   hp: number
   xp: number
   readonly levelCap: number
-  constructor(xp = 0, levelCap = 10) {
+  constructor(xp = 0, levelCap = 10, start?: Point) {
+    if (start) {
+      this.pos = this.destination = start
+      this.look = point(start.x - 30, start.y)
+    }
     this.levelCap = Math.max(1, Math.min(10, levelCap))
     this.xp = Math.max(0, Math.min(this.maxXp, xp))
     this.hp = this.maxHp

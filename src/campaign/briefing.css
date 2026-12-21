@@ -279,3 +279,37 @@
     margin-bottom: 4px;
   }
 }
+
+#briefing [data-mode][aria-disabled='true']::after,
+#briefing [data-mode][aria-disabled='true']::before {
+  content: '';
+  position: absolute;
+  right: -3px;
+  top: -5px;
+  width: 14px;
+  height: 11px;
+  background: #c5aa7c;
+  box-shadow: 0 0 0 2px #211713;
+  border-radius: 2px;
+}
+#briefing [data-mode][aria-disabled='true']::before {
+  inset: -12px -2px auto auto;
+  width: 8px;
+  height: 9px;
+  border: 2px solid #c5aa7c;
+  border-radius: 6px;
+  background: #362517;
+}
+#whisper {
+  pointer-events: none;
+  background: #f7ecd4;
+  color: #583314;
+  border: 2px solid #1e1714;
+  font-size: 12px;
+  font-weight: 800;
+  padding: 6px 10px;
+  max-width: min(182px, 90%);
+  border-radius: 13px;
+  box-shadow: 0 3px 0 #1e171444;
+  text-align: center;
+}

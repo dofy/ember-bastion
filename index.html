@@ -62,6 +62,7 @@
       <div id="ring" role="group" aria-label="塔位操作" hidden></div>
       <button class="panel" id="cancel" hidden>✕ 取消</button>
       <output class="panel" aria-live="polite"></output>
+      <div id="whisper" role="status" hidden></div>
       <dialog class="panel" id="battle-dialog">
         <small id="battle-caption"></small>
         <div id="reward" hidden></div>
@@ -71,6 +72,13 @@
         <button id="retry">重新挑战</button>
         <button id="pause-speed">速度 1×</button>
         <button id="brief-open">出战简报</button>
+        <button id="map-open">世界地图</button>
+        <section id="atlas" aria-label="世界地图" hidden>
+          <div id="chart"></div>
+          <h2>翠谷古道</h2>
+          <span id="tally"></span>
+          <button id="map-back">返回</button>
+        </section>
         <div id="save-status" role="status"></div>
         <section id="briefing" aria-label="出战简报" hidden>
           <div class="banner">

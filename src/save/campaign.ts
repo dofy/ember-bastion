@@ -1,7 +1,7 @@
 import type { Battle } from '../battle/game.ts'
 import { heroId } from '../battle/hero.ts'
 import { starsFor } from '../campaign/rules.ts'
-import { fresh, decode, type Save } from './schema.ts'
+import { fresh, decode, secretUnlocks, type Save } from './schema.ts'
 
 export const saveKey = 'ember-bastion:campaign:v2'
 const previousKey = 'ember-bastion:campaign:v1'
@@ -72,6 +72,22 @@ export class CampaignStore {
   }
   finish(game: Battle) {
     if (game.phase !== 'won') return
+    this.refresh()
+    recordResult(this.data, game)
+    this.persist()
+  }
+  discover(id: string) {
+    this.refresh()
+    include(this.data.easterEggsFound, id)
+    this.data.secretStages.unlocked = secretUnlocks(this.data.easterEggsFound)
+    this.persist()
+  }
+  defeat(id: string) {
+    this.refresh()
+    include(this.data.sets.bossesDefeated, id)
+    this.persist()
+  }
+  private refresh() {
     // Another tab may have finished a different mode or upgraded the save.
     // Replay this result onto the latest data. Never replace an unreadable version.
     if (this.target) {
@@ -87,8 +103,6 @@ export class CampaignStore {
         this.target = undefined
       }
     }
-    recordResult(this.data, game)
-    this.persist()
   }
   private persist() {
     if (!this.target) return

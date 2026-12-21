@@ -1,4 +1,4 @@
-import { sites, point, type Point } from '../world.ts'
+import { point, type Point } from '../world.ts'
 import {
   createFocusOverlay,
   findRingNeighbor,
@@ -134,6 +134,7 @@ export function bindInput(options: BindInputOptions): InputController {
       if (active >= 0 && keyboardOrPad) siteIndex = active
     }
 
+    const sites = options.getGame().field.sites
     const showSiteFocus = keyboardOrPad && context === 'battlefield' && siteIndex >= 0 && siteIndex < sites.length && !!view
     const site = showSiteFocus ? sites[siteIndex] : undefined
     focusOverlay.update({
@@ -204,7 +205,7 @@ export function bindInput(options: BindInputOptions): InputController {
     }
     const view = options.getView()
     if (!view) return false
-    const pts = sites.map((s) => view.screen(s))
+    const pts = options.getGame().field.sites.map((s) => view.screen(s))
     const next = findSpatialNeighbor(pts, siteIndex, dx, dy)
     if (next < 0) return false
     siteIndex = next

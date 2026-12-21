@@ -1,8 +1,5 @@
-import { point, spawn, route as path, stream, type Point } from '../world.ts'
+import { point, spawn, type Point } from '../world.ts'
 import { Brush, ink, random, shade, tau } from './brush.ts'
-
-// Continue offstage beyond the spawn without extending the playable route.
-const route = [...Array.from({ length: 185 }, (_, i) => point(spawn.x - (185 - i) * 4, spawn.y)), ...path]
 
 export function meadow(b: Brush, width: number, height: number) {
   const c = b.c
@@ -78,7 +75,8 @@ function ribbon(nodes: Point[], radius: number, noise: number, seed: number) {
   return edge
 }
 
-export function trail(b: Brush) {
+export function trail(b: Brush, path: Point[]) {
+  const route = [...Array.from({ length: 185 }, (_, i) => point(spawn.x - (185 - i) * 4, spawn.y)), ...path]
   const r = random(551)
   // Transition lip, packed earth, lighter crown, then broken edge marks.
   b.path(ribbon(route, 34, 5, 55), 'rgba(134, 142, 71, 0.65)')
@@ -127,7 +125,7 @@ export function trail(b: Brush) {
   }
 }
 
-export function creek(b: Brush) {
+export function creek(b: Brush, stream: (Point & { widthScale: number })[]) {
   const r = random(54)
   b.path(ribbon(stream, 71, 9, 42), '#30563e99')
   b.path(ribbon(stream, 66, 6, 7), '#715338')

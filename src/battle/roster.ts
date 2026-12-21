@@ -40,6 +40,16 @@ export type TowerKind = keyof typeof towers
 export const towerKinds: TowerKind[] = ['bow', 'camp', 'magic', 'mortar']
 
 export const foes = {
+  boss_grulk: {
+    name: '断牙酋长·格鲁克',
+    hp: 3400,
+    speed: 48,
+    armor: 0.34,
+    resist: 0.21,
+    damage: 78,
+    gold: 115,
+    loss: 20,
+  },
   imp: { name: '灰皮地精', hp: 39, speed: 91, armor: 0, resist: 0, damage: 7, gold: 7, loss: 1 },
   brute: { name: '焦牙兽兵', hp: 108, speed: 71, armor: 0.12, resist: 0, damage: 16, gold: 10, loss: 2 },
   knight: { name: '黑铁重盾兵', hp: 150, speed: 58, armor: 0.72, resist: 0, damage: 20, gold: 15, loss: 3 },
