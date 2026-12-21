@@ -1,3 +1,4 @@
+import { marchTicks } from './entry-steps.ts'
 import { deepEqual, equal, ok } from 'node:assert/strict'
 import { test } from 'node:test'
 import {
@@ -12,7 +13,7 @@ import {
 } from '../src/audio/index.ts'
 import type { BattleEvent, DamageSource, TowerKind } from '../src/battle/events.ts'
 import { Battle } from '../src/battle/game.ts'
-import { approachSeconds, nearestRoad, routeLength } from '../src/battle/path.ts'
+import { nearestRoad, routeLength } from '../src/battle/path.ts'
 import { foes } from '../src/battle/roster.ts'
 import { step } from '../src/clock.ts'
 import { gate } from '../src/world.ts'
@@ -813,7 +814,7 @@ test('Battle emits exact combat events without render coupling and guards stale 
   const camp = active.built.get('ford')!
   equal(active.moveRally('ford', nearestRoad(camp.site)), true)
   equal(active.launch(), true)
-  for (let i = 0; i < approachSeconds / step; i++) active.update(step)
+  for (let i = 0; i < marchTicks('imp'); i++) active.update(step)
   equal(active.time, 0)
   ok(!events.some((e) => e.type === 'tower.fire' || e.type === 'enemy.hit'))
 

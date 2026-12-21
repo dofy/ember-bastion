@@ -1,20 +1,31 @@
-import { distance, point, route, spawn, type Point } from '../world.ts'
+import { distance, point, route, spawn, viewport, type Point, type View } from '../world.ts'
+import type { FoeKind } from './roster.ts'
 
-// Start combat 11 world units before the first waypoint. Only the projected
-// distance from the canvas edge to that waypoint varies by viewport.
 export const entryX = 74
 export const entryProgress = entryX - spawn.x
-export const approachSeconds = 0.7
-// Even at 3x after a 100 ms frame, the slowest boss must still be at x < -80.
-export const approachLength = 450
 
-// Match the unit's normal marching speed at the join (remaining = 0).
-export function approachProgress(remaining: number, speed: number) {
-  const fraction = remaining / approachSeconds
-  return entryProgress - speed * remaining - (approachLength - speed * approachSeconds) * fraction ** 2
+// Forward reach of the upright artwork (right, top), including weapons,
+// shadow and glow. Portrait rotates the road, never the sprites.
+const reach: Record<FoeKind, [number, number]> = {
+  imp: [17, 28],
+  brute: [21, 38],
+  knight: [20, 42],
+  wolf: [27, 37],
+  shaman: [31, 46],
+  boss_grulk: [69, 88],
+  boss_skarg: [68, 96],
 }
 
-// Measure in world units once. Canvas size and orientation never enter combat.
+export const unitScale = (view: View) => Math.max(1, Math.min(1.44, 0.73 / view.scale))
+
+export function entrance(view = viewport(1280, 720, 1)) {
+  const edge = view.world(point(0, view.height)).x
+  return (kind: FoeKind) => {
+    const extent = reach[kind][view.portrait ? 1 : 0]
+    return edge - spawn.x - extent * unitScale(view) - 1 / view.scale
+  }
+}
+
 export function measureRoad(route: Point[]) {
   const lengths = [0]
   for (let i = 1; i < route.length; i++) {

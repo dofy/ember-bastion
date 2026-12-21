@@ -5,7 +5,8 @@ import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
 import { preview } from 'vite'
 import { distance, sites, spawn, stream, viewport } from '../src/world.ts'
-import { approachSeconds, nearestRoad, onRoad } from '../src/battle/path.ts'
+import { marchTicks } from '../test/entry-steps.ts'
+import { nearestRoad, onRoad } from '../src/battle/path.ts'
 import { powers } from '../src/battle/hero.ts'
 import { chapter } from './greenvale.mjs'
 import { watchMapTaps } from './map-taps.mjs'
@@ -143,6 +144,7 @@ async function run(width, height, dpr, insets) {
   assert.equal(field.width, width - field.x - (insets?.right ?? 0))
   assert.equal(field.height, height - field.y - (insets?.bottom ?? 0))
   const view = viewport(field.width, field.height, dpr)
+  const openingFrames = marchTicks('imp', view) / 6
   const choose = async (index, dx = 0, dy = 0) => {
     const p = view.screen(sites[index])
     await page.touchscreen.tap(field.x + p.x + dx, field.y + p.y + dy)
@@ -452,7 +454,7 @@ async function run(width, height, dpr, insets) {
     await touch('#cancel')
   }
   // Keep the original spell timing relative to the first targetable unit.
-  await frames(approachSeconds * 10 - 3)
+  await frames(openingFrames - 3)
   assert.equal(await gold(), 250)
   await frames(15)
   await select('rain')
@@ -535,7 +537,7 @@ async function run(width, height, dpr, insets) {
   await frames(64)
   assert(await page.locator('#summon').isHidden())
   assert.equal(await gold(), 82)
-  await frames(approachSeconds * 10)
+  await frames(openingFrames)
   const reward = Number((await text('#summon')).match(/\+(\d+)/)[1])
   assert(reward > 0)
   await checkButtons()
@@ -603,7 +605,7 @@ async function run(width, height, dpr, insets) {
     }
     await frames(6.5)
     await roundTrip('approach', 'approach-rotated')
-    await frames(approachSeconds * 10 + 47 - 6.5)
+    await frames(openingFrames + 47 - 6.5)
     const hud = await roundTrip('first-wave', 'rotated')
     await touch('#pause')
     await frames(50)
@@ -822,7 +824,7 @@ async function run(width, height, dpr, insets) {
     await page.keyboard.press('Enter')
     assert((await text('output')).includes('暂不可释放'))
     assert.equal(await text(power('slash') + ' i'), '')
-    await frames(approachSeconds * 10 + 1)
+    await frames(openingFrames + 1)
     assert.equal(await text(power('slash') + ' i'), '')
     await page.keyboard.press('Enter')
     assert.equal(await text(power('slash') + ' i'), '12')

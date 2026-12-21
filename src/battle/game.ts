@@ -1,12 +1,11 @@
-import { distance, point, type Point, type Site } from '../world.ts'
+import { distance, point, type Point, type Site, type View } from '../world.ts'
 import { afflict, fire, impact, upgradeGuards } from './arsenal.ts'
 import { forms, nextForm, saleValue, type Upgrade, type Form } from './growth.ts'
 import { Warden, approach, heroId, type Power } from './hero.ts'
 import { applyPower, guards, updatePowers, type Lava, type Meteor, type Reinforcements } from './abilities.ts'
 import type { BattleEvent, BattleEventListener, DamageSource } from './events.ts'
 import { foes, isBoss, towers, type FoeKind, type TowerKind } from './roster.ts'
-import { step } from '../clock.ts'
-import { approachProgress, approachSeconds, entryProgress } from './path.ts'
+import { entrance, entryProgress } from './path.ts'
 
 import { first, prepare, type Mission, type Orders, type Progress } from '../campaign/rules.ts'
 
@@ -119,9 +118,10 @@ export class Battle {
   ice: { from: Point; target: Tower; remaining: number } | null = null
   readonly built = new Map<Site['id'], Tower>()
   // Only enemies past the line participate in combat, even in area queries.
-  private lead = 0
-  private marchIn = 0
-  readonly approaching: { enemy: Enemy; remaining: number }[] = []
+  private start = entrance()
+  entryElapsed = 0
+  awaitingFirstEnemy = false
+  approaching: Enemy[] = []
   enemies: Enemy[] = []
   shots: Shot[] = []
   effects: Effect[] = []
@@ -162,10 +162,9 @@ export class Battle {
   get bonus() {
     return Math.ceil(this.untilWave * 1.5)
   }
-  private get nextApproach() {
-    // Automatic launch crosses on the countdown's last tick. A manual
-    // release must never make a wave already in motion arrive later.
-    return Math.min(approachSeconds, Math.max(0, this.untilWave - step))
+
+  setView(view: View) {
+    this.start = entrance(view)
   }
 
   build(id: Site['id'], kind: TowerKind) {
@@ -250,16 +249,16 @@ export class Battle {
 
   launch(early = true) {
     if (!this.canLaunch || this.wave >= this.mission.waves.length) return false
-    this.marchIn = early ? this.nextApproach : 0
     if (early) this.gold += this.bonus
     this.untilWave = 0
     this.phase = 'running'
     this.wave++
-    this.spawned = 0
-    this.untilSpawn = 0
-    if (this.wave === 1) this.lead = approachSeconds
-    this.stageApproach()
-    const boss = this.mission.waves[this.wave - 1]!.units.some(isBoss)
+    const wave = this.mission.waves[this.wave - 1]!
+    this.awaitingFirstEnemy = this.wave === 1
+    this.spawned = 1
+    this.untilSpawn = wave.gap
+    this.approaching.push(this.prepareEnemy(wave.units[0]!))
+    const boss = wave.units.some(isBoss)
     this.emit({ type: 'wave.start', wave: this.wave, ...(boss ? { isBoss: true } : {}) })
     return true
   }
@@ -271,13 +270,14 @@ export class Battle {
   private prepareEnemy(kind: FoeKind): Enemy {
     const id = ++this.sequence
     const lane = [0, 10, -10, 5, -5][id % 5]!
+    const progress = this.start(kind)
     const maxHp = Math.round(foes[kind].hp * this.mission.hpScale)
     return {
       kind,
       id,
       lane,
-      pos: this.field.onRoad(0, lane),
-      progress: 0,
+      pos: this.field.onRoad(progress, lane),
+      progress,
       hp: maxHp,
       maxHp,
       attack: 0,
@@ -286,31 +286,16 @@ export class Battle {
     }
   }
 
-  get entryElapsed() {
-    return this.wave ? approachSeconds - this.lead : 0
-  }
-
-  get awaitingFirstEnemy() {
-    return this.wave === 1 && !this.spawned && !this.enemies.some((e) => e.hp > 0)
-  }
-
-  // Work backwards from the scheduled crossing. On an early call keep any
-  // approach already in motion and release the next wave from offscreen.
-  private stageApproach() {
-    const waiting = this.untilWave > 0
-    const wave = this.mission.waves[waiting ? this.wave : this.wave - 1]!
-    const start = waiting ? 0 : this.spawned
-    let offset = waiting ? this.nextApproach : this.lead + this.marchIn + this.untilSpawn
-    for (let i = start; i < wave.units.length && offset <= approachSeconds; i++, offset += wave.gap) {
-      const remaining = Math.max(step, offset)
-      const arrival = (this.approaching[i - start] ??= {
-        enemy: this.prepareEnemy(wave.units[i]!),
-        remaining,
-      })
-      arrival.remaining = remaining
-      const { enemy } = arrival
-      enemy.progress = approachProgress(remaining, foes[enemy.kind].speed)
+  private marchIn(dt: number) {
+    const wave = this.mission.waves[this.wave - 1]
+    if (!wave) return
+    for (const enemy of this.approaching) {
+      enemy.progress += dt * foes[enemy.kind].speed
       enemy.pos = this.field.onRoad(enemy.progress, enemy.lane)
+    }
+    if (this.spawned < wave.units.length && (this.untilSpawn -= dt) <= 0) {
+      this.approaching.push(this.prepareEnemy(wave.units[this.spawned++]!))
+      this.untilSpawn += wave.gap
     }
   }
 
@@ -485,11 +470,19 @@ export class Battle {
 
   update(dt: number) {
     if (this.ended) return
+    // Enter combat at the beginning of the tick after reaching the line.
+    // Retain any fraction of a stride beyond it, then march exactly once.
+    this.approaching = this.approaching.filter((enemy) => {
+      if (enemy.progress < entryProgress) return true
+      this.enemies.push(enemy)
+      this.awaitingFirstEnemy = false
+      return false
+    })
     // The first march is presentation time only. Never advance cooldowns,
     // wave rewards, allied movement or the combat clock during this lead.
-    if (this.lead > 0) {
-      this.lead = this.lead <= dt + 1e-9 ? 0 : this.lead - dt
-      this.stageApproach()
+    if (this.awaitingFirstEnemy) {
+      this.entryElapsed += dt
+      this.marchIn(dt)
       return
     }
     this.time += dt
@@ -500,17 +493,9 @@ export class Battle {
       } else this.untilWave -= dt
     }
     const wave = this.mission.waves[this.wave - 1]
-    if (this.marchIn > 0) {
-      this.marchIn = this.marchIn <= dt + 1e-9 ? 0 : this.marchIn - dt
-    } else if (wave && this.spawned < wave.units.length && (this.untilSpawn -= dt) <= 0) {
-      const { enemy } = this.approaching.shift()!
-      this.spawned++
-      enemy.progress = entryProgress
-      enemy.pos = this.field.onRoad(entryProgress, enemy.lane)
-      this.enemies.push(enemy)
-      this.untilSpawn += wave.gap
-      if (this.spawned === wave.units.length && this.wave < this.mission.waves.length) this.untilWave = 12
-    }
+    if (wave && !this.untilWave && this.spawned === wave.units.length &&
+        !this.approaching.length && this.wave < this.mission.waves.length)
+      this.untilWave = 12
     for (const e of this.enemies) afflict(this, e, dt)
     this.projectiles(dt)
     if (this.ice && (this.ice.remaining -= dt) <= 0) {
@@ -534,7 +519,7 @@ export class Battle {
     }
     updatePowers(this, dt, blocked)
     this.march(dt, blocked)
-    if (wave) this.stageApproach()
+    this.marchIn(dt)
     if (this.lives === 0) {
       this.phase = 'lost'
       this.emit({ type: 'battle.lose', wave: this.wave })

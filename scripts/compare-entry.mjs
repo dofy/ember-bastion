@@ -7,7 +7,6 @@ import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Battle } from '../src/battle/game.ts'
-import { approachSeconds } from '../src/battle/path.ts'
 import { step } from '../src/clock.ts'
 import { stages, starsFor } from '../src/campaign/rules.ts'
 import { foes } from '../src/battle/roster.ts'
@@ -39,7 +38,7 @@ function purchases({ stage, mode }) {
   return price(plan)
 }
 
-function run(Engine, order, defend, policy, replay, decisionStart = 0) {
+function run(Engine, order, defend, policy, replay, decisionStart = 0, delay = 0) {
   const { stage, mode, difficulty } = order
   const heroXp = stage >= 'stage-04' ? 50 : stage === 'stage-01' && mode === 'campaign' ? 0 : 20
   const plan = defend ? purchases(order) : []
@@ -73,7 +72,7 @@ function run(Engine, order, defend, policy, replay, decisionStart = 0) {
   // Keep the original wall-time polling intervals, including the opening.
   // Independently replay successful orders at their original combat ticks.
   for (; tick < 300 / step && !game.ended; tick++) {
-    while (replay?.length && tick === replay[0].tick + approachSeconds / step) {
+    while (replay?.length && tick === replay[0].tick + delay) {
       const { method, args } = replay.shift()
       const accepted = execute(method, ...args)
       if (!accepted && report) actions.push({ tick, method, args, denied: true, gold: game.gold, wave: game.wave })
@@ -134,10 +133,11 @@ for (const stage of Object.keys(stages)) {
         for (const policy of policies) {
           const before = run(Before, order, defend, policy)
           const after = run(Battle, order, defend, policy)
-          const aligned = run(Battle, order, defend, policy, [...before.actions])
+          const delay = after.ticks - Math.round(after.time / step)
+          const aligned = run(Battle, order, defend, policy, [...before.actions], 0, delay)
           // Separately measure the original policy starting at first contact.
           // Unlike the command replay, this still checks funds at each poll.
-          const control = report ? run(Battle, order, defend, policy, undefined, approachSeconds / step) : undefined
+          const control = report ? run(Battle, order, defend, policy, undefined, delay) : undefined
           rows.push({ ...order, defend, policy, before, after, aligned, control })
         }
       }
@@ -145,9 +145,9 @@ for (const stage of Object.keys(stages)) {
   }
 }
 console.log(JSON.stringify(rows, null, 2))
-const delay = approachSeconds / step
-const later = (tick) => tick === undefined ? undefined : tick + delay
 for (const { before, after, defend, policy, aligned } of rows) {
+  const delay = after.ticks - Math.round(after.time / step)
+  const later = (tick) => tick === undefined ? undefined : tick + delay
   if (policy === 'fixed' || !defend) assert.equal(before.phase, defend ? 'won' : 'lost')
   assert(['won', 'lost'].includes(before.phase))
   if (report) {
