@@ -755,6 +755,111 @@ test('multi-chapter top-bar [data-chapter-turn="-1"/"1"] navigates strictly prev
   }
 })
 
+test('gamepad LB/RB chapter turns step cleanly across 3 unlocked chapters and stop at Ch1/Ch3 boundaries', () => {
+  const prevDoc = globalThis.document
+  const { fakeDoc } = createFakeDom()
+  Object.defineProperty(globalThis, 'document', { value: fakeDoc, configurable: true })
+
+  try {
+    const atlas = new FakeElement('section')
+    atlas.id = 'atlas'
+    const header = new FakeElement('div')
+    header.id = 'atlas-header'
+    const nav = new FakeElement('div')
+    nav.id = 'chapter-nav'
+    const prevBtn = new FakeElement('button')
+    prevBtn.id = 'chapter-prev'
+    prevBtn.setAttribute('data-chapter-turn', '-1')
+    const nextBtn = new FakeElement('button')
+    nextBtn.id = 'chapter-next'
+    nextBtn.setAttribute('data-chapter-turn', '1')
+    nav.append(prevBtn, nextBtn)
+    header.append(nav)
+
+    const chart = new FakeElement('div')
+    chart.id = 'chart'
+    const stageBtns = [0, 1, 2].map(() => {
+      const btn = new FakeElement('button')
+      btn.focus = () => {
+        btn.focused = true
+        fakeDoc.activeElement = btn
+      }
+      chart.append(btn)
+      return btn
+    })
+    atlas.append(chart, header)
+
+    const chapterStages = [
+      ['stage-01', 'stage-02', 'stage-03'],
+      ['stage-04', 'stage-05', 'stage-06'],
+      ['stage-07', 'stage-08', 'stage-09'],
+    ] as const
+    let page = 0
+    const sync = () => {
+      prevBtn.hidden = page <= 0
+      nextBtn.hidden = page >= 2
+      stageBtns.forEach((btn, i) => btn.setAttribute('data-stage', chapterStages[page]![i]!))
+      stageBtns[0]!.focus()
+    }
+    prevBtn.addEventListener('click', () => {
+      if (page > 0) page--
+      sync()
+    })
+    nextBtn.addEventListener('click', () => {
+      if (page < 2) page++
+      sync()
+    })
+    sync()
+
+    const router = createSceneActionRouter({
+      resolveScene: () => 'screen:map',
+      handlers: {
+        'screen:map': (action, mode) => {
+          if (action.type === 'chapter.turn') {
+            return turnAtlasChapter(atlas as unknown as HTMLElement, action.delta)
+          }
+          if (mode === 'gamepad' && action.type === 'speed.toggle') {
+            return turnAtlasChapter(atlas as unknown as HTMLElement, -1)
+          }
+          if (mode === 'gamepad' && action.type === 'skill.cycle') {
+            return turnAtlasChapter(atlas as unknown as HTMLElement, action.delta > 0 ? 1 : -1)
+          }
+          return false
+        },
+      },
+    })
+
+    // Ch1 LB boundary no-op
+    equal(fakeDoc.activeElement?.getAttribute('data-stage'), 'stage-01')
+    equal(router.dispatch({ type: 'speed.toggle' }, 'gamepad'), false)
+    equal(page, 0)
+    equal(fakeDoc.activeElement?.getAttribute('data-stage'), 'stage-01')
+
+    // Ch1 -> Ch2 -> Ch3 via RB (skill.cycle delta=+1)
+    equal(router.dispatch({ type: 'skill.cycle', delta: 1 }, 'gamepad'), true)
+    equal(page, 1)
+    equal(fakeDoc.activeElement?.getAttribute('data-stage'), 'stage-04')
+    equal(router.dispatch({ type: 'skill.cycle', delta: 1 }, 'gamepad'), true)
+    equal(page, 2)
+    equal(fakeDoc.activeElement?.getAttribute('data-stage'), 'stage-07')
+
+    // Ch3 RB boundary no-op
+    equal(router.dispatch({ type: 'skill.cycle', delta: 1 }, 'gamepad'), false)
+    equal(page, 2)
+    equal(fakeDoc.activeElement?.getAttribute('data-stage'), 'stage-07')
+
+    // Ch3 -> Ch2 -> Ch1 via LB (speed.toggle)
+    equal(router.dispatch({ type: 'speed.toggle' }, 'gamepad'), true)
+    equal(page, 1)
+    equal(fakeDoc.activeElement?.getAttribute('data-stage'), 'stage-04')
+    equal(router.dispatch({ type: 'speed.toggle' }, 'gamepad'), true)
+    equal(page, 0)
+    equal(fakeDoc.activeElement?.getAttribute('data-stage'), 'stage-01')
+  } finally {
+    Object.defineProperty(globalThis, 'document', { value: prevDoc, configurable: true })
+  }
+})
+
 test('topmost modal resolution and hidden ancestor isolation support nested overlays (e.g. briefing inside dialog)', () => {
   const dialog = Object.assign(new FakeElement('dialog'), { open: true })
   const resumeBtn = new FakeElement('button')

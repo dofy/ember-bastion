@@ -44,7 +44,12 @@ export async function crossPass({
   const tap = ({ x, y }) => page.touchscreen.tap(x + field.x, y + field.y)
   const open = async (stage, mode, review = false) => {
     await touch('#map-open')
-    if (await visible(flag('stage-01'))) await touch('#atlas .chapter-turn:not([hidden])')
+    // The chapter victory lands in Gloomwood; turn back to replay its predecessor.
+    if (stage === 'stage-06' && mode === 'heroic') {
+      assert.equal(await text('#chapter-title'), '幽影林海')
+      assert(await visible(flag('stage-07') + ':enabled:focus'))
+      await touch('#chapter-prev')
+    } else if (await visible(flag('stage-01'))) await touch('#chapter-next')
     assert.equal(await text('#chapter-title'), '霜脊隘口')
     await checkButtons()
     if (!review && mode === 'campaign') {
@@ -365,7 +370,7 @@ export async function crossPass({
   for (const mode of ['heroic', 'iron']) assert.equal(after.challengeBadges[mode].length, 6)
   await touch('#pause')
   await touch('#map-open')
-  await touch('#atlas .chapter-turn:not([hidden])')
+  await touch('#chapter-next')
   await checkButtons()
   assert.equal(await text('#tally'), '★ 9 / 9')
   for (const badge of ['.iron', '.heroic']) assert.equal(await page.locator('#chart ' + badge).count(), 3)

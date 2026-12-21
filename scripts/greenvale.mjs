@@ -37,7 +37,7 @@ export async function chapter({
     if (stage === 'stage-03' && mode === 'heroic') {
       assert.equal(await text('#chapter-title'), '霜脊隘口')
       assert(await visible(flag('stage-04') + ':enabled:focus'))
-      await touch('#atlas .chapter-turn:not([hidden])')
+      await touch('#chapter-prev')
     }
     if (mode === 'iron') assert(await visible(flag(stage) + ':enabled:focus'))
     await checkButtons()
@@ -355,6 +355,10 @@ async function controller({ page, touch, frames, capture, text, gold, label, vie
   await press(RB)
   assert.equal(await active(), 'stage-04')
   await press(RB)
+  assert.equal(await active(), 'stage-07')
+  await press(RB)
+  assert.equal(await active(), 'stage-07')
+  await press(LB)
   assert.equal(await active(), 'stage-04')
   await press(LB)
   assert.equal(await active(), 'stage-01')

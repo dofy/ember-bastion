@@ -318,8 +318,9 @@ async function run(browser, url, width, height, insets) {
       assert.equal(await focus(), 'map-open')
       if (stage === 'stage-03' || stage === 'stage-06') {
         await capture(`${stage}-won`)
-        const target = stage === 'stage-03' ? 'stage-04' : 'stage-06'
-        for (const mode of ['touch', 'keys', 'gamepad']) await victoryMap(mode, '霜脊隘口', target)
+        const target = stage === 'stage-03' ? 'stage-04' : 'stage-07'
+        const chapter = stage === 'stage-03' ? '霜脊隘口' : '幽影林海'
+        for (const mode of ['touch', 'keys', 'gamepad']) await victoryMap(mode, chapter, target)
       }
     }
   }

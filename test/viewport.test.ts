@@ -621,7 +621,7 @@ function rectsOverlap(a: Rect, b: Rect): boolean {
   return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
 }
 
-test('waveMarkerLayout maintains 0 overlap with all 4 classes across all 6 stages (43 sites) and dense viewport/safe-area matrix', () => {
+test('waveMarkerLayout maintains 0 overlap with all 4 classes across all 9 stages (65 sites) and dense viewport/safe-area matrix', () => {
   const cases: readonly { name: string; w: number; h: number; dpr: number; insets?: SafeInsets }[] = [
     { name: '320x568-0', w: 320, h: 568, dpr: 2 },
     { name: '320x568-safe', w: 320, h: 568, dpr: 2, insets: { top: 20, bottom: 16 } },
@@ -674,14 +674,36 @@ test('waveMarkerLayout maintains 0 overlap with all 4 classes across all 6 stage
     { name: '1280x720-0', w: 1280, h: 720, dpr: 1 },
   ]
 
-  const stageEntries = (['stage-01', 'stage-02', 'stage-03', 'stage-04', 'stage-05', 'stage-06'] as const).map(
-    (id) => [id, stages[id]!.field] as const,
-  )
+  const stageEntries = (
+    [
+      'stage-01',
+      'stage-02',
+      'stage-03',
+      'stage-04',
+      'stage-05',
+      'stage-06',
+      'stage-07',
+      'stage-08',
+      'stage-09',
+    ] as const
+  ).map((id) => [id, stages[id]!.field] as const)
   equal(
     stageEntries.reduce((sum, [, f]) => sum + f.sites.length, 0),
-    43,
-    'expected 43 total tower sites across all 6 stages',
+    65,
+    'expected 65 total tower sites across all 9 stages',
   )
+  // stage-08 Rotmire Causeway dry-bank abutments and road clearance > 74
+  const s8 = stages['stage-08']!.field
+  ok(s8.bridge, 'stage-08 must define Rotmire Causeway bridge')
+  for (const x of [-96, 96])
+    for (const y of [-36, 36]) {
+      const footing = point(s8.bridge!.x + x, s8.bridge!.y + y)
+      ok(s8.stream.every((p) => distance(p, footing) > 72 * p.widthScale + 22), `s8 footing ${x},${y} wet`)
+    }
+  for (const [id, f] of stageEntries) {
+    if (id < 'stage-04') continue
+    for (const site of f.sites) ok(distance(site, f.nearestRoad(site)) > 74, `${id}/${site.id} road distance`)
+  }
   let checked = 0
 
   for (const [stageId, field] of stageEntries) {

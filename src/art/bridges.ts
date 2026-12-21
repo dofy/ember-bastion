@@ -133,3 +133,115 @@ export function frostCrossing(b: Brush) {
     })
   }
 }
+
+function rotmirePost(b: Brush) {
+  b.oval(5, 5, 16, 7, shade)
+  // Mossy stone footing + dark weathered timber post
+  b.path('M-13 10V-14H13V11H-13Z', '#475049', ink, 3)
+  b.path('M-11 -10H9V8H-11Z', '#697864')
+  b.path('M-10 -8Q-13 -22 -4 -26L8 -25Q14 -16 10 -6Z', '#4a3829', ink, 2.8)
+  b.path('M-8 -10Q-9 -20 -3 -24H2L-2 -9Z', '#785a3f')
+  // Glowing teal moss cap & lantern rune
+  b.path('M-12 -13Q-6 -27 4 -26Q13 -24 12 -14Q2 -11 -12 -13Z', '#3b6d4a', ink, 2)
+  b.glow(0, -18, 16, '#54e6b899')
+  b.oval(0, -19, 4.5, 3.2, '#7efae0', ink, 1.4)
+  b.oval(-5, -2, 3.4, 2.2, '#54e6b8')
+}
+
+/** Landscape upright 2.5D Rotmire Causeway (east-west road over north-south marsh stream). */
+export function rotmireSpan(b: Brush) {
+  // 135° bottom-right swamp water shadow
+  b.at(13, 14, 1, () => {
+    const wash = b.c.createRadialGradient(0, 0, 28, 0, 0, 122)
+    wash.addColorStop(0, '#0c1f1db8')
+    wash.addColorStop(0.7, '#0c1f1d6e')
+    wash.addColorStop(1, '#0c1f1d00')
+    b.oval(0, 0, 122, 52, wash)
+  })
+  // Mossy stone abutments firmly anchored on both dry banks (|x| >= 82)
+  for (const side of [-1, 1]) {
+    b.at(side * 96, 0, 1, () => {
+      b.path('M-22 -44H22V44H-22Z', '#485247', ink, 3.4)
+      b.path('M-19 -41H19V-26H-19Z M-19 26H19V41H-19Z', '#6f7e68')
+      b.path('M-18 -38Q0 -47 18 -37L14 -30Q-2 -34 -18 -30Z', '#3d6d47', ink, 1.8)
+    })
+  }
+  // Dark weathered plank deck backing
+  b.path('M-102 -36H102V36H-102Z', '#3d2f23', ink, 3.5)
+  for (let i = -7; i <= 7; i++) {
+    b.at(13 * i, 0, 1, () => {
+      b.path('M-7 -33H7V32L-5 34Z', i % 2 ? '#614a35' : '#745940', '#2e2219', 1.8)
+      b.path('M-3 -27L-5 12M2 -14V-24M1 10V26', null, '#3e2d2099', 1.7)
+      if (i % 3 === 0) b.oval(0, -18, 3.5, 2.2, '#49784e')
+      if (i % 4 === 1) b.oval(2, 16, 2.8, 1.8, '#54e6b899')
+    })
+  }
+  // Subtle wheel ruts matching Gloomwood dirt road
+  b.path('M-94 -18H94M-94 18H94', null, '#8f77605c', 6)
+  // Upper & lower rails + upright teal-moss posts
+  for (const s of [-1, 1]) {
+    b.at(0, 36 * s, 1, () => {
+      b.path('M-94 -7H94V7H-94Z', '#4d3a2a', ink, 3)
+      b.path('M-92 -6H92V-2H-92Z', '#7d6248')
+      for (const x of [-96, -34, 34, 96]) {
+        b.at(x, 0, 1, () => {
+          if (Math.abs(x) === 96) {
+            rotmirePost(b)
+          } else {
+            b.path('M-7 8V-13H7V9Z', '#4a3829', ink, 2.6)
+            b.path('M-6 -12H6V-7H-6Z', '#3b6d4a', ink, 1.6)
+            b.oval(0, -13, 3.2, 2.2, '#54e6b8', ink, 1.2)
+          }
+        })
+      }
+    })
+  }
+}
+
+/** Portrait upright 2.5D Rotmire Causeway (north-south road over east-west marsh stream). */
+export function rotmireCrossing(b: Brush) {
+  // 135° bottom-right swamp water shadow
+  b.at(13, 14, 1, () => {
+    b.c.scale(1, 1.48)
+    const wash = b.c.createRadialGradient(0, 0, 34, 0, 0, 74)
+    wash.addColorStop(0, '#0c1f1db8')
+    wash.addColorStop(0.68, '#0c1f1d72')
+    wash.addColorStop(1, '#0c1f1d00')
+    b.oval(0, 0, 74, 74, wash)
+  })
+  // Mossy stone abutments firmly anchored on both dry banks (|y| >= 82)
+  for (const y of [-96, 96]) {
+    b.at(0, y, 1, () => {
+      b.path('M-46 -18H46V18H-46Z', '#485247', ink, 3.4)
+      b.path('M-42 -14H42V-4H-42Z', '#6f7e68')
+      b.path('M-38 -13Q0 -20 38 -13L30 -6Q0 -10 -30 -6Z', '#3d6d47', ink, 1.8)
+    })
+  }
+  b.path('M-42 -96H42L46 96H-46Z', '#3d2f23', ink, 3.4)
+  courses(b, 14, (i) => {
+    b.path('M-43 -7H43V7H-43Z', i % 2 ? '#614a35' : '#745940', '#2e2219', 2.2)
+    b.path('M-36 -4H26L-4 -2H-34Z', '#8a6d4e')
+    if (i % 3 === 0) b.oval(-18, 1, 4, 2.2, '#49784e')
+    if (i % 4 === 1) b.oval(20, -2, 3, 1.9, '#54e6b899')
+    for (const x of [-33, 33]) b.oval(x, 0, 2, 1.8, '#2b1e15')
+  })
+  for (const side of [-1, 1]) {
+    b.at(side * 43, 0, 1, () => {
+      b.c.transform(1, 0, side * 0.03, 1, 0, 0)
+      b.path('M0 -84H14V96L0 90Z', '#0e201d63')
+      b.path('M-5 -96H5V82H-5Z', '#4d3a2a', ink, 3)
+      b.path('M-4 -94H2V79H-4Z', '#7d6248')
+    })
+    for (const y of [-96, -32, 32, 96]) {
+      b.at(side * (43 + y * 0.03), y, 1, () => {
+        if (Math.abs(y) === 96) {
+          rotmirePost(b)
+        } else {
+          b.path('M-7 8V-13H7V9Z', '#4a3829', ink, 2.6)
+          b.path('M-6 -12H6V-7H-6Z', '#3b6d4a', ink, 1.6)
+          b.oval(0, -13, 3.2, 2.2, '#54e6b8', ink, 1.2)
+        }
+      })
+    }
+  }
+}

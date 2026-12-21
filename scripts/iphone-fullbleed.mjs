@@ -2550,7 +2550,7 @@ async function verifyAtlasOpenThenSafariBarCycle() {
     await frames(2)
 
     // Switch to Chapter 2 under vv.height=664 and verify all markers stay <= 630 & clear of controls
-    await tap('#atlas .chapter-turn:not([hidden])')
+    await tap('#chapter-next')
     await frames(2)
     const ch2 = await readAtlasState()
     for (const s of ch2.stages) {
@@ -2562,7 +2562,7 @@ async function verifyAtlasOpenThenSafariBarCycle() {
         assert.equal(rectsOverlap(s, box), false, `atlas-cycle 664 ch2: ${s.stage} overlaps atlas chrome`)
       }
     }
-    await tap('#atlas .chapter-turn:not([hidden])')
+    await tap('#chapter-prev')
     await frames(2)
 
     // 3. Restore vv.height 664 -> 844 and verify pins & pannable state restore cleanly

@@ -3,6 +3,8 @@ import type { Field } from './fields.ts'
 import type { Battle } from '../battle/game.ts'
 
 const signal = ['egg.s04.seven_beacons', 3, '白狼盖印，山路放行！'] as const
+const chime = ['egg.s07.glow_chime', 4, '森林听见了你的旋律。'] as const
+const marsh = ['egg.s08.marsh_lights', 3, '别盯着水里看，下面只有打呼噜的鱼。'] as const
 const clues = {
   mill: ['egg.s01.windmill_meal', 5, '当心，今天的面包跑得比风快！'],
   waterfall: ['egg.s01.waterfall_vault', 6, '洗亮一颗，抵十条鱼！'],
@@ -19,11 +21,30 @@ const clues = {
   tally: ['egg.s06.tally_board', 1, '本场胜者，松果仓库！'],
   mug: ['egg.s06.frozen_mug', 5, '矮人麦酒，冰镇过头了！'],
   straw: ['egg.s03.hay_scarecrow', 5, '别吵，今天麦田归我守！'],
+  m1: chime,
+  m2: chime,
+  m3: chime,
+  m4: chime,
+  cloak: ['egg.s07.cloak_rock', 5, '别催，石头也要晾干呀！'],
+  wisp1: marsh,
+  wisp2: marsh,
+  wisp3: marsh,
+  spider: ['egg.s08.tiny_spider', 4, '今天这份外卖太硬核了！'],
+  mirror: ['egg.s09.mirror_basin', 5, '镜中所见，未必尽是既定命运。'],
+  basket: ['egg.s09.elven_bread', 5, '三块入库，一块收租！'],
 } as const
 const fires = ['west', 'middle', 'east'] as const
+const chimes = ['m1', 'm2', 'm3', 'm4'] as const
+const wisps = ['wisp1', 'wisp2', 'wisp3'] as const
 export type Key = keyof typeof clues
 export function beacon(key: Key) {
   return fires.some((k) => k === key)
+}
+export function mushroom(key: Key) {
+  return chimes.some((k) => k === key)
+}
+export function marshLight(key: Key) {
+  return wisps.some((k) => k === key)
 }
 export type Landmark = { key: Key; feet: Point; screen: Point }
 export const millFoot = (v: View) =>
@@ -51,6 +72,40 @@ export function landmarks(view: View, theme: Field['theme']) {
       : [at('moon', 98, 288), at('ball', 774, 111)]
   if (theme === 'citadel')
     return [at('tally', 574, 322), view.portrait ? at('mug', 1106, 597) : at('mug', 1146, 444)]
+  if (theme === 'ruins')
+    return view.portrait
+      ? [
+          at('m1', 216, 622),
+          at('m2', 298, 634),
+          at('m3', 382, 628),
+          at('m4', 466, 616),
+          at('cloak', 1106, 566),
+        ]
+      : [
+          at('m1', 186, 574),
+          at('m2', 268, 622),
+          at('m3', 356, 636),
+          at('m4', 446, 628),
+          at('cloak', 1106, 566),
+        ]
+  if (theme === 'causeway')
+    return view.portrait
+      ? [
+          at('wisp1', 640, 182),
+          at('wisp2', 640, 496),
+          at('wisp3', 626, 618),
+          at('spider', 1192, 540),
+        ]
+      : [
+          at('wisp1', 640, 178),
+          at('wisp2', 640, 488),
+          at('wisp3', 622, 608),
+          at('spider', 1192, 540),
+        ]
+  if (theme === 'grove')
+    return view.portrait
+      ? [at('mirror', 250, 146), at('basket', 1114, 592)]
+      : [at('mirror', 210, 148), at('basket', 1128, 560)]
   const barn = millFoot(view)
   if (theme === 'windmill')
     return [
@@ -85,6 +140,7 @@ export class Discoveries {
   private last = -Infinity
   private chain: Key | undefined
   private count = 0
+  private extinguished = new Set<Key>()
   private readonly played = new Map<Key, number>()
   active: Key | null = null
   get age() {
@@ -92,19 +148,39 @@ export class Discoveries {
   }
   progress(key: Key, now: number) {
     if (beacon(key)) return this.chain === 'west' && fires.slice(0, this.count).some((k) => k === key) ? 1 : 0
+    if (mushroom(key)) return this.chain === 'm1' && chimes.slice(0, this.count).some((k) => k === key) ? 1 : 0
+    if (marshLight(key)) return this.extinguished.has(key) ? 1 : 0
     return this.chain === key && now - this.last <= 2500 ? this.count / clues[key][1] : 0
   }
   tap(game: Battle, key: Key, now: number) {
     const [id, threshold, line] = clues[key]
-    const token = beacon(key) ? 'west' : key
+    const isBeacon = beacon(key)
+    const isChime = mushroom(key)
+    const isMarsh = marshLight(key)
+    const token: Key = isBeacon ? 'west' : isChime ? 'm1' : isMarsh ? 'wisp1' : key
     const previous = this.played.get(token)
     if (game.ended || (previous !== undefined && this.elapsed - previous < 8)) return
     if (key === 'tally') {
       const kinds = new Set([...game.built.values()].map((tower) => tower.kind))
       if (!kinds.has('bow') || !kinds.has('camp') || game.patrolKills < 20) return
     }
-    if (this.chain !== token || (!beacon(key) && now - this.last > 2500)) this.count = 0
-    if (beacon(key) && key !== fires[this.count]) {
+    if (isMarsh) {
+      if (this.chain !== token) {
+        this.extinguished.clear()
+        this.chain = token
+      }
+      this.extinguished.add(key)
+      this.last = now
+      if (this.extinguished.size < threshold) return
+      this.extinguished.clear()
+      this.chain = undefined
+      this.active = token
+      this.played.set(token, this.elapsed)
+      return { id, line }
+    }
+    const ordered = isBeacon ? fires : isChime ? chimes : null
+    if (this.chain !== token || (!ordered && now - this.last > 2500)) this.count = 0
+    if (ordered && key !== ordered[this.count]) {
       this.count = 0
       this.chain = undefined
       return
