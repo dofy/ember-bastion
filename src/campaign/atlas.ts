@@ -1,5 +1,6 @@
 import { drawChart } from '../art/chart.ts'
-import { point } from '../world.ts'
+import { DRAG_THRESHOLD_PX } from '../input/pointer.ts'
+import { point, type Point } from '../world.ts'
 import { available, first, stages, type StageId } from './rules.ts'
 import type { CampaignStore } from '../save/campaign.ts'
 import './atlas.css'
@@ -21,10 +22,15 @@ const symbols = `<svg viewBox="0 0 70 78" aria-hidden="true">
  <path class="flame" d="M38 18Q38 26 28 33L27 27Q15 44 35 48Q53 44 38 18Z" fill="#ffefae"/>
 </svg>`
 export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) {
+  let pan = point(0, 0)
+  let drag: { id: number; start: Point; origin: Point } | undefined
+  let moved = false
   const flags = chapter.map((stage) => {
     const button = document.createElement('button')
     button.dataset.stage = stage
-    button.onclick = () => {
+    button.onclick = (event) => {
+      // Keyboard and controller activation has no pointer gesture.
+      if (event.detail && moved) return
       if (available({ ...first, stage }, store.data)) select(stage)
     }
     chart.append(button)
@@ -40,6 +46,9 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     const { clientWidth: w, clientHeight: h } = chart
     const key = [w, h, devicePixelRatio].join('/')
     if (painted !== key) {
+      drag = undefined
+      pan = point(0, 0)
+      chart.style.transform = ''
       chart.style.backgroundImage = 'url(' + drawChart(w, h, pins) + ')'
       painted = key
     }
@@ -48,37 +57,32 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
       flag.style.left = p.x * 100 + '%'
       flag.style.top = p.y * 100 + '%'
     })
-    chart.style.transform = ''
   }
   new ResizeObserver(layout).observe(panel)
-  // Drag within the illustrated margins. A moved pointer cannot activate a flag.
-  let drag: { id: number; x: number; y: number } | undefined
+  // Use the translation at pointerdown, independent of the chart's negative CSS inset.
   chart.onpointerdown = (e) => {
-    if (!e.isPrimary) {
-      drag = undefined
-      return
-    }
-    const a = chart.getBoundingClientRect(),
-      b = panel.getBoundingClientRect()
-    drag = {
-      id: e.pointerId,
-      x: e.clientX - a.left + b.left - (b.width - a.width) / 2,
-      y: e.clientY - a.top + b.top - (b.height - a.height) / 2,
-    }
+    moved = !e.isPrimary
+    drag = e.isPrimary ? { id: e.pointerId, start: point(e.clientX, e.clientY), origin: pan } : undefined
   }
   chart.onpointermove = (e) => {
     if (!drag || e.pointerId !== drag.id) return
+    const dx = e.clientX - drag.start.x
+    const dy = e.clientY - drag.start.y
+    if (!moved && Math.hypot(dx, dy) <= DRAG_THRESHOLD_PX) return
+    moved = true
     const clamp = (value: number, limit: number) => Math.max(-limit, Math.min(limit, value))
-    const x = clamp(e.clientX - drag.x, (chart.clientWidth - panel.clientWidth) / 2)
-    const y = clamp(e.clientY - drag.y, (chart.clientHeight - panel.clientHeight) / 2)
-    chart.style.transform = 'translate(' + x + 'px,' + y + 'px)'
+    pan = point(
+      clamp(drag.origin.x + dx, (chart.clientWidth - panel.clientWidth) / 2),
+      clamp(drag.origin.y + dy, (chart.clientHeight - panel.clientHeight) / 2),
+    )
+    chart.style.transform = 'translate(' + pan.x + 'px,' + pan.y + 'px)'
   }
-  chart.onpointerup =
-    chart.onpointercancel =
-    chart.onpointerleave =
-      () => {
-        drag = undefined
-      }
+  function endDrag(e: PointerEvent) {
+    if (e.pointerId !== drag?.id) return
+    if (e.type === 'pointercancel') moved = true
+    drag = undefined
+  }
+  chart.onpointerup = chart.onpointercancel = chart.onpointerleave = endDrag
   return {
     show(current: StageId) {
       const data = store.data
@@ -117,6 +121,7 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
       flags.find((b) => b.dataset.stage === current)?.focus({ preventScroll: true })
     },
     hide() {
+      drag = undefined
       panel.hidden = true
     },
   }

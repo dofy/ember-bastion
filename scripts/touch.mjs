@@ -60,8 +60,8 @@ async function run(width, height, dpr, insets) {
     requests.push(r.url())
     if (!r.ok()) errors.push(r.status())
   })
-  if (insets) {
-    const cdp = await context.newCDPSession(page)
+  const cdp = insets ? await context.newCDPSession(page) : null
+  if (cdp) {
     await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets })
   }
   await page.addInitScript(frameClock)
@@ -250,31 +250,85 @@ async function run(width, height, dpr, insets) {
   await checkButtons()
   await capture('map')
   assert(await page.locator('[data-stage=stage-02]').isDisabled())
-  if (insets && width <= 390) {
-    const flag = await box('[data-stage=stage-01]')
-    const x = Math.round(flag.x + flag.width / 2)
-    const y = Math.round(flag.y + flag.height / 2)
-    const cdp = await context.newCDPSession(page)
-    for (const [type, delta] of [
-      ['touchStart', 0],
-      ['touchMove', 28],
-      ['touchMove', 62],
-      ['touchEnd', 0],
-    ]) {
-      await cdp.send('Input.dispatchTouchEvent', {
-        type,
-        touchPoints: type === 'touchEnd' ? [] : [{ x: x + delta, y }],
-      })
+  const pin = '[data-stage=stage-01]'
+  const expectBriefing = async (captureName) => {
+    if (!(await page.locator('#brief-back').isVisible())) {
+      const trace = await page.evaluate(() => window.mapTrace)
+      assert.fail(label + ' missing #brief-back after first tap ' + JSON.stringify(trace))
     }
-    await cdp.detach()
-    assert(await page.locator('#atlas').isVisible(), label + ' drag triggered deployment')
-    const moved = (await box('[data-stage=stage-01]')).x - flag.x
-    assert(moved > 0 && moved <= width * 0.04 + 1, label + ' unbounded map drag')
+    assert.equal(await text('#stage-name'), '风车哨所')
+    await checkButtons()
+    if (captureName) await capture(captureName)
+    await touch('#brief-back')
+    assert(await page.locator('#atlas').isVisible())
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.stage), 'stage-01')
   }
-  await touch('[data-stage=stage-01]')
-  await checkButtons()
-  await touch('#brief-back')
-  assert.equal(await page.evaluate(() => document.activeElement.dataset.stage), 'stage-01')
+  if (cdp && width <= 390) {
+    await page.evaluate(() => {
+      const chart = document.getElementById('chart')
+      const events = (window.mapTrace = [])
+      for (const type of ['pointerdown', 'pointermove', 'pointercancel', 'pointerup', 'click']) {
+        chart.addEventListener(
+          type,
+          (e) => {
+            events.push([type, e.pointerId, e.target.closest('button')?.dataset.stage, e.clientX, e.clientY])
+          },
+          { capture: true, passive: true },
+        )
+      }
+    })
+    const gesture = async (moves, end = 'touchEnd', offset = 0) => {
+      const b = await box(pin)
+      const x = Math.round(b.x + b.width / 2 + offset)
+      const y = Math.round(b.y + b.height / 2)
+      const send = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints })
+      await send('touchStart', [{ x, y }])
+      for (const [dx, dy] of moves) await send('touchMove', [{ x: x + dx, y: y + dy }])
+      await send(end, [])
+    }
+    const expectMap = async () => {
+      assert(await page.locator('#atlas').isVisible(), label + ' drag selected a stage')
+      assert(await page.locator('#briefing').isHidden())
+      await checkButtons()
+    }
+    const before = await box(pin)
+    await gesture([
+      [28, 0],
+      [62, 0],
+    ])
+    await expectMap()
+    const after = await box(pin)
+    const moved = after.x - before.x
+    assert(moved > 0 && moved <= width * 0.04 + 1, label + ' unbounded map drag')
+    assert.equal(after.y, before.y, label + ' horizontal pan moved the flag vertically')
+    await touch(pin)
+    await expectBriefing('first-tap')
+
+    // Start again at the lower pan limit. A 1px wobble within this single tap
+    // must not move the flag out from underneath the browser's click.
+    await gesture([
+      [28, 45],
+      [62, 99],
+    ])
+    await expectMap()
+    await gesture([[1, 0]])
+    await expectBriefing()
+    await gesture([[-32, -20]], 'touchCancel')
+    await expectMap()
+    await gesture([[1, 0]], 'touchEnd', 20)
+    await expectBriefing()
+    const events = await page.evaluate(() => window.mapTrace)
+    assert.equal(events.filter(([type]) => type === 'pointercancel').length, 1)
+    assert.deepEqual(
+      events.filter(([type]) => type === 'click').map(([, , stage]) => stage),
+      ['stage-01', 'stage-01', 'stage-01'],
+      label + ' expected one stage click per tap',
+    )
+    console.log(label, 'map drag, one-tap selection, jitter, cancellation and focus passed')
+  } else {
+    await touch(pin)
+    await expectBriefing()
+  }
   await touch('#map-back')
   await touch('#brief-open')
   await capture('briefing')
