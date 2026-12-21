@@ -1,6 +1,8 @@
 import './style.css'
 import './audio/audio.css'
+import './pwa/pwa.css'
 import { createAudioEngine, mountAudioControl } from './audio/index.ts'
+import { mountPwaControls } from './pwa/index.ts'
 import { Clock, step } from './clock.ts'
 import { point, siteAt, sites, viewport, waveMarker, type View } from './world.ts'
 import { landscape, motion } from './art/scene.ts'
@@ -27,7 +29,7 @@ let suppressTap = false
 main.addEventListener('pointerdown', (e) => {
   const touch = e.pointerType === 'touch'
   main.dataset.input = touch ? 'touch' : 'mouse'
-  suppressTap = audioControl.isOpen() || (touch && !e.isPrimary)
+  suppressTap = audioControl.isOpen() || pwa.isTipOpen() || (touch && !e.isPrimary)
   touchStart = touch ? point(e.clientX, e.clientY) : null
   if (touch) highlight(-1)
 })
@@ -45,7 +47,12 @@ main.addEventListener('pointercancel', () => {
 main.addEventListener(
   'click',
   (e) => {
-    if (suppressTap && e.detail > 0 && !audioControl.root.contains(e.target as Node)) {
+    if (
+      suppressTap &&
+      e.detail > 0 &&
+      !audioControl.root.contains(e.target as Node) &&
+      !pwa.tipDialog.contains(e.target as Node)
+    ) {
       e.preventDefault()
       e.stopPropagation()
     }
@@ -59,6 +66,35 @@ const incoming = byId('incoming')
 const ring = byId('ring')
 const audio = createAudioEngine()
 const audioControl = mountAudioControl(audio, { container: main })
+let restorePauseAfterTip = false
+const pwa = mountPwaControls({
+  container: main,
+  pauseDialog: dialog,
+  onResize: resize,
+  isBattleActive: () => game.wave > 0 && !game.ended,
+  onPlayUiSound: (sfx) => audio.play(sfx),
+  onBeforeTipOpen: () => {
+    menu.close()
+    audioControl.close()
+    restorePauseAfterTip = dialog.open && !game.ended
+    if (dialog.open) {
+      dialog.close()
+    }
+    audio.setPaused(!game.ended)
+    syncClock()
+    if (view) render()
+  },
+  onTipClose: () => {
+    const shouldRestorePause = restorePauseAfterTip
+    restorePauseAfterTip = false
+    if (game.ended || shouldRestorePause) {
+      showDialog()
+    } else {
+      audio.setPaused(false)
+      syncClock()
+    }
+  },
+})
 
 function createBattle(): Battle {
   const instance = new Battle((event) => {
@@ -86,7 +122,7 @@ const reads = waves.map((w) => [...new Set(w.units)].map((k) => foes[k].name).jo
 let lastTime = -1
 
 function sendOrder(order: BattleOrder) {
-  if (dialog.open || audioControl.isOpen() || game.ended) return
+  if (dialog.open || audioControl.isOpen() || pwa.isTipOpen() || game.ended) return
   incoming.setAttribute('aria-expanded', 'false')
   if (order.type === 'target.confirm') {
     if (!menu.aimAt(game, order.point)) audio.playSfx({ type: 'ui.deny' })
@@ -193,7 +229,7 @@ function frame(now: number) {
 function syncClock() {
   cancelAnimationFrame(frameId)
   clock.reset()
-  if (!document.hidden && !dialog.open) frameId = requestAnimationFrame(frame)
+  if (!document.hidden && !dialog.open && !pwa.isTipOpen()) frameId = requestAnimationFrame(frame)
 }
 
 // Commit price and inventory feedback in the same event, even between frames.
@@ -215,6 +251,7 @@ function showDialog() {
   if (dialog.open) return
   menu.close()
   audioControl.close()
+  pwa.closeTip()
   const message = game.phase === 'lost' ? '城门失守' : game.phase === 'won' ? '守卫成功' : '暂歇片刻'
   updateText(dialog.querySelector('h1')!, message)
   updateText(
@@ -224,6 +261,7 @@ function showDialog() {
   byId('resume').hidden = game.ended
   audio.setPaused(!game.ended)
   dialog.showModal()
+  if (game.ended) pwa.notifyBattleStateChange()
   syncClock()
 }
 function resume() {
@@ -256,11 +294,15 @@ byId('retry').onclick = () => {
   audio.setPaused(false)
   audio.setMusicScene('battle')
   audio.playSfx({ type: 'ui.click' })
+  pwa.notifyBattleStateChange()
   resume()
   render()
 }
 function launch() {
-  if (game.launch()) menu.close()
+  if (game.launch()) {
+    menu.close()
+    pwa.notifyBattleStateChange()
+  }
   hud()
 }
 summon.onclick = launch
@@ -290,11 +332,13 @@ function hitSite(p: ReturnType<typeof point>) {
   })
 }
 canvas.addEventListener('pointermove', (e) => {
+  if (pwa.isTipOpen()) return
   if (menu.aim && e.pointerType !== 'touch') menu.cursor = view.world(position(e))
   else if (e.pointerType !== 'touch') highlight(hitSite(position(e)))
 })
 canvas.addEventListener('pointerleave', () => highlight(-1))
 canvas.addEventListener('click', (e) => {
+  if (pwa.isTipOpen()) return
   incoming.setAttribute('aria-expanded', 'false')
   const p = position(e)
   if (menu.aim) {
@@ -320,9 +364,18 @@ canvas.addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => {
   main.dataset.input = 'keys'
   highlight(-1)
-  if (dialog.open || audioControl.isOpen() || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return
-  const i = menu.active
+  if (dialog.open || audioControl.isOpen() || pwa.isTipOpen() || e.defaultPrevented || e.ctrlKey || e.metaKey)
+    return
   const key = e.key.toLowerCase()
+  if (e.altKey) {
+    if (!e.repeat && key === 'f') {
+      audio.play('ui.click')
+      void pwa.toggleFullscreen()
+      e.preventDefault()
+    }
+    return
+  }
+  const i = menu.active
   if (menu.aim && menu.cursor && key.startsWith('arrow')) {
     if (e.target instanceof HTMLButtonElement) e.target.blur()
     const cursor = view.screen(menu.cursor)
