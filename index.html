@@ -90,7 +90,35 @@
           <h2 id="chapter-title">翠谷古道</h2>
           <button id="chapter-turn" hidden></button>
           <span id="tally"></span>
+          <button id="talents-open" aria-label="天赋星盘">
+            <svg viewBox="0 0 40 40" aria-hidden="true">
+              <circle cx="20" cy="20" r="17" fill="#195377" stroke="#ce9d52"/>
+              <path d="M20 1 24 14 38 14 27 23 31 37 20 29 9 37 13 23 2 14 16 14Z" fill="#ffdb69"/>
+              <path d="M20 9 23 19 32 17 22 22 20 29 18 21 10 17 18 19Z" fill="#fff8c4" stroke="none"/>
+            </svg>
+            <span>星盘</span>
+          </button>
           <button id="map-back">返回</button>
+        </section>
+        <section id="talents" aria-labelledby="talent-title" hidden>
+          <div id="constellation" role="group" aria-label="选择天赋"></div>
+          <div id="talent-detail">
+            <h2 id="talent-title">天赋星盘</h2>
+            <div id="talent-stars"></div>
+            <div id="talent-preview" aria-live="polite">
+              <strong id="talent-name"></strong>
+              <div id="talent-bonus"></div>
+              <div id="talent-values"></div>
+              <div id="talent-behavior"></div>
+              <div id="talent-notice"></div>
+            </div>
+            <div class="talent-actions">
+              <button id="talent-buy"></button>
+              <button id="talent-reset">洗点</button>
+              <button id="talent-back">返回</button>
+            </div>
+            <div id="talent-rule">出战或重开时生效，挑战禁用项除外</div>
+          </div>
         </section>
         <section id="briefing" aria-label="出战简报" hidden>
           <div class="banner">

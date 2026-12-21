@@ -2,6 +2,7 @@ import { towerKinds, waves, type FoeKind, type TowerKind } from '../battle/roste
 import { millField, jadeField, wheatField, type Field } from './fields.ts'
 import { frostStages } from './frost.ts'
 import type { Power } from '../battle/hero.ts'
+import type { Talents } from './talents.ts'
 
 // Display order is independent of the persisted identifiers.
 export const storyIds = [
@@ -208,7 +209,7 @@ export function chapterOf(stage: StageId) {
 }
 export const difficultyHp = { casual: 0.8, normal: 1, veteran: 1.22 }
 
-export type Progress = { campaignStars: Partial<Record<StageId, number>>; heroXp: number }
+export type Progress = { campaignStars: Partial<Record<StageId, number>>; heroXp: number; talents?: Talents }
 
 export function available(order: Orders, progress: Progress) {
   const i = storyIds.indexOf(order.stage)

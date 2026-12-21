@@ -1,14 +1,36 @@
 import { distance, type Point } from '../world.ts'
 import type { Battle, Tower, Enemy, Shot } from './game.ts'
-import { isBoss } from './roster.ts'
+import { forms, type Form } from './growth.ts'
+import { foes, isBoss } from './roster.ts'
 import { entryProgress } from './path.ts'
-import type { Form } from './growth.ts'
 
 export function fire(game: Battle, tower: Tower, dt: number) {
   const spec = tower.form
   tower.cool = Math.max(0, tower.cool - dt)
-  const target = (tower.target = game.nearestGate(tower.site, spec.range))
+  const trained = spec.kind === 'bow' && game.talents.bow
+  const core = trained
+    ? forms.bow.find((f) => f.level === spec.level && f.branch === spec.branch)!.range
+    : spec.range
+  const close = game.nearestGate(tower.site, core)
+  const target = (tower.target = close ?? (trained ? game.nearestGate(tower.site, spec.range) : null))
   if (!target || tower.cool > 0) return false
+  if (trained && !close) {
+    // Hold only while the same enemy is approaching, for at most one firing interval.
+    const speed = foes[target.kind].speed * (target.haste ? 1.45 : 1) * (target.poison ? 0.65 : 1)
+    const next = target.progress + speed * spec.interval
+    const enters = distance(tower.site, game.field.onRoad(next, target.lane)) <= core
+    const last = tower.hold
+    const same = last && last.id === target.id
+    const advancing = !same || target.progress > last.progress
+    const until = same ? last.until : game.time + spec.interval
+    const closing = distance(tower.site, game.field.onRoad(target.progress + speed * dt, target.lane)) <
+      distance(tower.site, target.pos)
+    if (enters && next < game.field.routeLength && closing && advancing && game.time < until) {
+      tower.hold = { id: target.id, progress: target.progress, until }
+      return false
+    }
+  }
+  if (trained) tower.hold = undefined
   tower.cool = spec.interval
   tower.volleys++
   const boost = tower.buff > 0 ? 1.45 : 1

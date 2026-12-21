@@ -1,6 +1,7 @@
 import type { Battle } from '../battle/game.ts'
 import { heroId } from '../battle/hero.ts'
 import { starsFor } from '../campaign/rules.ts'
+import { balance, prices, talentAchievement, talentIds, type Talent } from '../campaign/talents.ts'
 import { fresh, decode, secretUnlocks, type Save } from './schema.ts'
 
 export const saveKey = 'ember-bastion:campaign:v2'
@@ -87,14 +88,44 @@ export class CampaignStore {
     include(this.data.sets.bossesDefeated, id)
     this.persist()
   }
-  private refresh() {
+  // Bind each confirmation to the allocation the player actually reviewed.
+  async changeTalents(action: Talent | 'reset', revision: number) {
+    const change = () => {
+      this.refresh()
+      const save = this.data
+      if (revision !== save.talentRevision) return 'stale'
+      const { spent, free } = balance(save)
+      if (action === 'reset') {
+        if (!spent) return 'empty'
+        save.talents = {}
+      } else {
+        if (!talentIds.includes(action)) return 'invalid'
+        const level = save.talents[action] ?? 0
+        const cost = prices[level]
+        if (!cost) return 'max'
+        if (cost > free) return 'poor'
+        save.talents[action] = level + 1
+        const peak = Math.max(save.progress[talentAchievement] ?? 0, spent + cost)
+        save.progress[talentAchievement] = peak
+        if (peak >= 25) save.unlocked[talentAchievement] ??= Date.now()
+      }
+      save.talentRevision++
+      this.persist()
+      return 'ok'
+    }
+    // Serialize concurrent tab confirmations, including a reset racing a purchase.
+    if (this.target && typeof navigator !== 'undefined' && navigator.locks)
+      return navigator.locks.request(saveKey, change)
+    return change()
+  }
+  refresh() {
     // Another tab may have finished a different mode or upgraded the save.
     // Replay this result onto the latest data. Never replace an unreadable version.
     if (this.target) {
       try {
         const current = this.target.getItem(saveKey)
-        if (current !== this.loaded && current !== null) {
-          this.data = decode(JSON.parse(current))
+        if (current !== this.loaded) {
+          this.data = current === null ? fresh() : decode(JSON.parse(current))
           this.previous = JSON.stringify(this.data)
           this.loaded = current
         }

@@ -246,8 +246,11 @@ export class Menu {
   private offer(game: Battle, action: Action) {
     const tower = game.built.get(game.field.sites[this.active]!.id)
     if (action === 'sell' || action === 'rally') return
-    if (action === 'a' || action === 'b' || action === 'upgrade') return tower && nextForm(tower.form, action)
-    if (!tower && game.mission.towers.includes(action)) return forms[action][0]
+    if (action === 'a' || action === 'b' || action === 'upgrade') {
+      const next = tower && nextForm(tower.form, action)
+      return next && game.towerForm(next)
+    }
+    if (!tower && game.mission.towers.includes(action)) return game.towerForm(forms[action][0]!)
   }
 
   refresh(game: Battle) {

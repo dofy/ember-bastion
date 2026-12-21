@@ -1,6 +1,7 @@
 import { distance, point, type Point } from '../world.ts'
 import { foes } from './roster.ts'
 import { restricted } from '../campaign/rules.ts'
+import { bonus, powerBase } from '../campaign/talents.ts'
 import { nearestRoad } from './path.ts'
 import { powers, type Power } from './hero.ts'
 import type { Battle, Enemy, Guard } from './game.ts'
@@ -89,7 +90,7 @@ export function applyPower(game: Battle, power: Power, p: Point) {
       break
     }
     case 'aid':
-      game.aid.push({ guards: guards(goal, 90, 2), rally: goal, time: 12 })
+      game.aid.push({ guards: guards(goal, powerBase.aid + bonus(game.talents, 'aid', powerBase.aid), 2), rally: goal, time: 12 })
       game.effect(goal, 'move')
       break
   }
@@ -125,7 +126,8 @@ export function updatePowers(game: Battle, dt: number, blocked: Set<Enemy>) {
     game.meteors = game.meteors.filter((m) => {
       if (m.target && m.target.hp > 0) m.pos = m.target.pos
       if ((m.remaining -= dt) > 0) return true
-      for (const e of game.enemies) if (distance(e.pos, m.pos) <= 62) game.hurt(e, 'spell', 70)
+      const damage = powerBase.rain + bonus(game.talents, 'rain', powerBase.rain)
+      for (const e of game.enemies) if (distance(e.pos, m.pos) <= 62) game.hurt(e, 'spell', damage)
       game.effect(m.pos, 'burst')
       return false
     })

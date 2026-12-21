@@ -7,7 +7,8 @@ import type { BattleEvent, BattleEventListener, DamageSource } from './events.ts
 import { foes, isBoss, towers, type FoeKind, type TowerKind } from './roster.ts'
 import { entrance, entryProgress } from './path.ts'
 
-import { first, prepare, type Mission, type Orders, type Progress } from '../campaign/rules.ts'
+import { first, prepare, restricted, type Mission, type Orders, type Progress } from '../campaign/rules.ts'
+import { bonus, readTalents, type Talents } from '../campaign/talents.ts'
 
 export type Enemy = {
   maxHp?: number
@@ -43,6 +44,7 @@ export type Tower = {
   form: Form
   spent: number
   frozen: number
+  hold?: { id: number; progress: number; until: number } | undefined
   volleys: number
   buff: number
   ward: number
@@ -104,6 +106,7 @@ export function attackDamage(kind: TowerKind, foe: FoeKind) {
 export class Battle {
   readonly hero: Warden
   readonly mission: Mission
+  readonly talents: Readonly<Talents>
   aid: Reinforcements[] = []
   meteors: Meteor[] = []
   lava: Lava[] = []
@@ -137,6 +140,13 @@ export class Battle {
   ) {
     this.onEvent = onEvent
     this.mission = prepare(order, progress)
+    const levels = readTalents(progress.talents, progress.campaignStars)
+    for (const kind of Object.keys(levels) as (keyof Talents)[]) {
+      if (kind === 'rain' || kind === 'aid') {
+        if (restricted(order.mode, kind)) delete levels[kind]
+      } else if (!this.mission.towers.includes(kind)) delete levels[kind]
+    }
+    this.talents = Object.freeze(levels)
     this.lives = this.mission.lives
     this.gold = this.mission.gold
     this.hero = new Warden(
@@ -167,9 +177,22 @@ export class Battle {
     this.start = entrance(view)
   }
 
+  // Always start from an unmodified tier, including previews and both Lv4 branches.
+  towerForm(base: Form): Form {
+    const stat = base.kind === 'bow' ? base.range : base.kind === 'camp' ? base.hp : base.damage
+    const amount = bonus(this.talents, base.kind, stat)
+    if (!amount) return base
+    if (base.kind === 'bow') return { ...base, range: base.range + amount }
+    if (base.kind === 'camp') {
+      const hp = base.hp + amount
+      return { ...base, hp, detail: base.detail.replace('生命 ' + base.hp, '生命 ' + hp) }
+    }
+    return { ...base, damage: base.damage + amount }
+  }
+
   build(id: Site['id'], kind: TowerKind) {
     if (!this.mission.towers.includes(kind)) return false
-    const spec = forms[kind][0]!
+    const spec = this.towerForm(forms[kind][0]!)
     const site = this.field.sites.find((s) => s.id === id)
     if (!site || this.ended || this.built.has(id) || this.gold < spec.cost) return false
     const rally = this.field.nearestRoad(site)
@@ -197,8 +220,9 @@ export class Battle {
   upgrade(id: Site['id'], action: Upgrade = 'upgrade') {
     const tower = this.built.get(id)
     if (!tower || this.ended || !this.mission.towers.includes(tower.kind)) return false
-    const form = nextForm(tower.form, action)
-    if (!form || form.cost > this.gold) return false
+    const next = nextForm(tower.form, action)
+    if (!next || next.cost > this.gold) return false
+    const form = this.towerForm(next)
     this.gold -= form.cost
     tower.spent += form.cost
     tower.form = form

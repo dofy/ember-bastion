@@ -28,6 +28,11 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
   let drag: { id: number; start: Point; origin: Point } | undefined
   let moved = false
   const turn = byId('chapter-turn')
+  const talentsOpen = byId('talents-open')
+  const root = panel.closest('main')
+  let watchedHints: HTMLElement | null = null
+  const hintsResize = new ResizeObserver(syncHintsClearance)
+  const hintsMutation = new MutationObserver(syncHintsClearance)
   let page = 0
   function clearDrag(markMoved = false) {
     if (drag && markMoved) moved = true
@@ -54,6 +59,82 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
   })
   let painted = ''
   let lastInsetsKey = ''
+  let holdClearance = false
+  let releaseTimer = 0
+  const releaseClearance = () => {
+    if (releaseTimer) {
+      clearTimeout(releaseTimer)
+      releaseTimer = 0
+    }
+    if (!holdClearance) return
+    holdClearance = false
+    syncHintsClearance()
+  }
+  root?.addEventListener(
+    'pointerdown',
+    (e) => {
+      if ((e.target as Element | null)?.closest?.('#talents-open')) {
+        if (releaseTimer) {
+          clearTimeout(releaseTimer)
+          releaseTimer = 0
+        }
+        holdClearance = true
+      } else {
+        releaseClearance()
+      }
+    },
+    true,
+  )
+  const scheduleRelease = (e: PointerEvent) => {
+    if (!holdClearance) return
+    if (releaseTimer) clearTimeout(releaseTimer)
+    if (e.type === 'pointercancel') {
+      releaseTimer = 0
+      requestAnimationFrame(releaseClearance)
+      return
+    }
+    // Keep #talents-open in place past pointerup until synthetic click completes.
+    releaseTimer = window.setTimeout(releaseClearance, 150)
+  }
+  window.addEventListener('pointerup', scheduleRelease, true)
+  window.addEventListener('pointercancel', scheduleRelease, true)
+  window.addEventListener('click', () => setTimeout(releaseClearance, 0), true)
+  function ensureHintsWatch() {
+    const hints = document.getElementById('input-hints')
+    if (!hints || hints === watchedHints) return hints
+    watchedHints = hints
+    hintsResize.observe(hints)
+    hintsMutation.observe(hints, {
+      attributes: true,
+      attributeFilter: ['hidden', 'data-context', 'data-audio-locked'],
+      childList: true,
+    })
+    return hints
+  }
+  function syncHintsClearance() {
+    const hints = ensureHintsWatch()
+    if (panel.hidden || !panel.clientWidth) return
+    const input = root?.getAttribute('data-input')
+    const active = (input === 'keys' || input === 'gamepad') && !!hints && !hints.hidden
+    const hintsRect = active ? hints.getBoundingClientRect() : null
+    const prev = talentsOpen.style.getPropertyValue('--talents-open-clear')
+    if (!hintsRect || hintsRect.height <= 0 || hintsRect.width <= 0) {
+      if (!holdClearance && prev) {
+        talentsOpen.style.removeProperty('--talents-open-clear')
+        reclamp(false)
+      }
+      return
+    }
+    const frame = panel.getBoundingClientRect()
+    const safeBottom = readInsets().bottom
+    // Leave 6px focus outline plus at least 6px clear gap above the actual hint bar.
+    const needed = Math.ceil(frame.bottom - safeBottom - hintsRect.top + 13)
+    const next = needed > 0 ? needed + 'px' : ''
+    if (next === prev) return
+    if (next) talentsOpen.style.setProperty('--talents-open-clear', next)
+    else talentsOpen.style.removeProperty('--talents-open-clear')
+    reclamp(false)
+  }
   function readInsets() {
     const tl = document.getElementById('safe-probe-tl')
     const br = document.getElementById('safe-probe-br')
@@ -116,6 +197,15 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
       const box = visibleBox(el)
       if (box) avoidBoxes.push(box)
     }
+    const openBox = visibleBox(talentsOpen)
+    if (openBox) {
+      avoidBoxes.push({
+        left: openBox.left - 4,
+        top: openBox.top - 4,
+        right: openBox.right + 4,
+        bottom: openBox.bottom + 4,
+      })
+    }
     return { safeRect, markers: flags.map(flagBounds), avoidBoxes }
   }
   function clampPan(next: Point): Point {
@@ -137,13 +227,14 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
       chart.style.transform = pan.x || pan.y ? 'translate(' + pan.x + 'px,' + pan.y + 'px)' : ''
     }
   }
-  function reclamp() {
+  function reclamp(sync = true) {
     if (panel.hidden || !panel.clientWidth) return
     const insetsKey = formatInsetsKey(readInsets())
     if (insetsKey !== lastInsetsKey) {
       layout()
       return
     }
+    if (sync) syncHintsClearance()
     applyReclamp()
   }
   function layout() {
@@ -153,23 +244,22 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     const insets = readInsets()
     lastInsetsKey = formatInsetsKey(insets)
     const visibleHeight = Math.max(1, panel.clientHeight - insets.top - insets.bottom)
-    // Leave room for the stars, chapter control, safe bottom and input hints at full pan.
+    syncHintsClearance()
+    // The star dial remains on the bottom row even before chapter two unlocks.
     const panelRect = panel.getBoundingClientRect()
     const turnBox = visibleBox(turn)
     const bottomReserve =
       turnBox && turnBox.top > panelRect.top + insets.top + visibleHeight * 0.5
         ? Math.ceil(panelRect.bottom - turnBox.top) + 86
         : 173 + insets.bottom
-    const low = turn.hidden
-      ? Math.max(0.48, Math.min(0.74, (panel.clientHeight - insets.bottom - 130) / h))
-      : Math.max(0.48, Math.min(0.74, (panel.clientHeight - bottomReserve) / h))
+    const low = Math.max(0.48, Math.min(0.74, (panel.clientHeight - bottomReserve) / h))
+    const leftY = Math.min(0.58, Math.max(0.34, (panel.clientHeight - insets.bottom - 182) / h))
+    const rightY = visibleHeight <= 360 ? 0.5 : h < 320 ? 0.5 : 0.59
     const pins =
       panel.clientHeight > panel.clientWidth
         ? [point(0.32, low), point(0.69, (low + 0.28) / 2), point(0.32, 0.28)]
-        : visibleHeight <= 360
-          ? [point(0.2, 0.54), point(0.5, 0.4), point(0.8, 0.52)]
-          : [point(0.2, 0.58), point(0.5, 0.42), point(0.8, h < 320 ? 0.5 : 0.59)]
-    const key = [w, h, devicePixelRatio, page, low, limits.x, limits.y].join('/')
+        : [point(0.2, leftY), point(0.5, visibleHeight <= 360 ? 0.4 : 0.42), point(0.8, rightY)]
+    const key = [w, h, devicePixelRatio, page, low, leftY, rightY, limits.x, limits.y].join('/')
     if (painted !== key) {
       clearDrag(true)
       pan = point(0, 0)
@@ -187,6 +277,13 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
   const resize = new ResizeObserver(layout)
   resize.observe(panel)
   resize.observe(chart)
+  if (root) {
+    new MutationObserver(syncHintsClearance).observe(root, {
+      attributes: true,
+      attributeFilter: ['data-input'],
+      childList: true,
+    })
+  }
   // Use the translation at pointerdown, independent of the chart's negative CSS inset.
   chart.onpointerdown = (e) => {
     moved = !e.isPrimary
@@ -221,6 +318,7 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
   }
   chart.onpointerup = chart.onpointercancel = chart.onpointerleave = chart.onlostpointercapture = endDrag
   function show(current: StageId) {
+    store.refresh()
     page = chapterOf(current)
     const { title, stages: chapter } = chapters[page]!
     const adjacent = chapters[page === 0 ? 1 : 0]!
@@ -271,7 +369,16 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
   }
   return {
     show,
+    resume() {
+      show(chapters[page]!.stages[0]!)
+      byId('talents-open').focus({ preventScroll: true })
+    },
     hide() {
+      if (releaseTimer) {
+        clearTimeout(releaseTimer)
+        releaseTimer = 0
+      }
+      holdClearance = false
       clearDrag()
       panel.hidden = true
     },
