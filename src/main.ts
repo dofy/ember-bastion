@@ -1,6 +1,6 @@
 import './style.css'
 import { Clock, step } from './clock.ts'
-import { point, siteAt, sites, spawn, viewport, type View } from './world.ts'
+import { point, siteAt, sites, viewport, waveMarker, type View } from './world.ts'
 import { landscape, motion } from './art/scene.ts'
 import { combat } from './art/battle.ts'
 import { Battle } from './battle/game.ts'
@@ -119,14 +119,7 @@ function resize() {
   canvas.height = cache.height = view.pixelsY
   transform(terrain)
   landscape(terrain, view)
-  const mark = view.screen(spawn)
-  if (view.portrait) {
-    mark.x -= Math.max(54, view.scale * 69)
-    mark.y -= 28 * view.scale
-  } else {
-    mark.x += 28 * view.scale
-    mark.y += Math.max(42, view.scale * 66)
-  }
+  const mark = waveMarker(view)
   incoming.style.left = mark.x + 'px'
   incoming.style.top = mark.y + 'px'
   menu.position(view)

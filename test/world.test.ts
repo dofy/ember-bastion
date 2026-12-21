@@ -1,7 +1,18 @@
 import { deepEqual, equal, ok } from 'node:assert/strict'
 import { test } from 'node:test'
 import { Clock, step } from '../src/clock.ts'
-import { distance, gate, spawn, point, route, siteAt, sites, viewport } from '../src/world.ts'
+import {
+  bridgeCenter,
+  distance,
+  gate,
+  spawn,
+  point,
+  route,
+  siteAt,
+  sites,
+  stream,
+  viewport,
+} from '../src/world.ts'
 
 test('fixed-step time is independent of presentation frequency', () => {
   for (const hz of [24, 30, 60, 90, 120, 144]) {
@@ -38,6 +49,20 @@ test('sites clear the road and every route segment leads continuously to the gat
     ok(Math.min(...route.map((p) => distance(site, p))) > 72, site.name)
   }
   route.slice(1).forEach((p, i) => ok(distance(p, route[i]!) < 9))
+})
+
+test('the creek and its foam clear all four bridge corners, including the downstream bend', () => {
+  deepEqual(bridgeCenter, point(197, spawn.y))
+  ok(stream.some((p) => distance(p, bridgeCenter) === 0))
+  for (const p of stream) {
+    // Fold the four stone landing areas into one box in bridge-local coordinates.
+    const x = Math.abs(p.x - bridgeCenter.x)
+    const y = Math.abs(p.y - bridgeCenter.y)
+    const gap = Math.hypot(Math.max(62 - x, x - 102, 0), Math.max(45 - y, y - 77, 0))
+    const bank = (66 + 6 * 0.9) * p.widthScale
+    const foam = 65 * p.widthScale + 7
+    ok(gap > Math.max(bank, foam) + 3, 'wet footing near y=' + p.y)
+  }
 })
 
 test('resize, orientation and DPR preserve touch positions and visibility', () => {

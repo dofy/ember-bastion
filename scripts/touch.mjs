@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
 import { preview } from 'vite'
-import { sites, viewport } from '../src/world.ts'
+import { distance, sites, spawn, stream, viewport } from '../src/world.ts'
 import { nearestRoad } from '../src/battle/path.ts'
 import { towers } from '../src/battle/roster.ts'
 
@@ -136,9 +136,24 @@ async function run(width, height, dpr, insets) {
   assert.equal(requests.length, localFile ? 1 : 3)
   await checkButtons()
   await capture('start')
+  const badge = await box('#incoming')
+  const center = { x: badge.x + badge.width / 2 - field.x, y: badge.y + badge.height / 2 - field.y }
+  assert(view.world(center).x < spawn.x, label + ' wave marker beyond the approach')
+  for (const p of stream) {
+    const bank = 72 * p.widthScale * view.scale
+    assert(distance(center, view.screen(p)) > badge.width / 2 + bank, label + ' wave marker over creek')
+  }
   await touch('#incoming')
   assert((await text('#scout')).includes('灰皮地精'))
   assert(await page.locator('#scout').isVisible())
+  const scout = await box('#scout')
+  assert(
+    scout.x + scout.width <= badge.x ||
+      badge.x + badge.width <= scout.x ||
+      scout.y + scout.height <= badge.y ||
+      badge.y + badge.height <= scout.y,
+    label + ' wave preview covers marker',
+  )
   await checkButtons()
   await touch('#incoming')
   for (let i = 0; i < sites.length; i++) {

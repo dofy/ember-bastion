@@ -17,6 +17,7 @@ export const sites = [
 export type Site = (typeof sites)[number]
 
 export const spawn = point(85, 413)
+export const bridgeCenter = point(197, spawn.y)
 const road = [
   spawn,
   point(211, 413),
@@ -42,12 +43,16 @@ const river = [
   point(111, -436),
   point(104, -72),
   point(104, 62),
-  point(135, 140),
-  point(215, 231),
-  point(203, 335),
-  point(197, 417),
-  point(146, 529),
-  point(204, 642),
+  point(135, 125),
+  point(208, 213),
+  point(198, 315),
+  point(197, 356),
+  bridgeCenter,
+  point(197, 489),
+  point(189, 539),
+  point(194, 590),
+  point(223, 636),
+  point(282, 673),
   point(366, 706),
   point(469, 845),
   point(483, 1235),
@@ -74,7 +79,11 @@ export function sampleCurve(nodes: Point[]): Point[] {
 }
 
 export const route = sampleCurve(road)
-export const stream = sampleCurve(river)
+// The creek narrows between the stone footings, then fans out around the bend.
+export const stream = sampleCurve(river).map((p) => {
+  const t = Math.min(1, Math.max(0, (Math.abs(p.y - bridgeCenter.y) - 85) / 90))
+  return { ...p, widthScale: 0.76 + 0.24 * t * t * (3 - 2 * t) }
+})
 
 export function viewport(width: number, height: number, dpr: number) {
   const portrait = height > width
@@ -111,6 +120,15 @@ export function viewport(width: number, height: number, dpr: number) {
 }
 
 export type View = ReturnType<typeof viewport>
+
+// Keep the wave button beside the dry approach, clear of the road and the HUD.
+export function waveMarker(view: View) {
+  const p = view.screen(point(spawn.x - 35, spawn.y))
+  const offset = Math.min(35 * view.scale + 38, 142 * view.scale)
+  return view.portrait
+    ? point(p.x - offset, Math.min(p.y, view.height - 70))
+    : point(Math.max(27, p.x), p.y + offset)
+}
 
 export function siteAt(view: View, p: Point) {
   // Square hit areas keep all four corners reachable after scaling.

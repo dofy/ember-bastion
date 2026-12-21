@@ -445,6 +445,18 @@ dialog button {
   }
 }
 @media (max-width: 430px) {
+  #summon {
+    font-size: 13px;
+    letter-spacing: normal;
+    padding-inline: 8px;
+  }
+  #summon::after {
+    margin-left: 4px;
+  }
+  main[data-input='keys'] #summon::before {
+    display: block;
+    font-size: 11px;
+  }
   main[data-input='keys']:has(#summon:not([hidden])) #level {
     display: none;
   }
@@ -460,9 +472,11 @@ dialog button {
     letter-spacing: 0.08em;
   }
 }
-@media (orientation: portrait) and (max-height: 680px) {
+@media (orientation: portrait) and (max-width: 850px) {
   #scout {
-    bottom: var(--bottom);
+    bottom: 6px;
+    padding-block: 4px;
+    line-height: 1.15;
     text-align: center;
     text-wrap: balance;
   }
