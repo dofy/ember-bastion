@@ -5,11 +5,12 @@ import { iceSpan } from './frost.ts'
 import { stoneSpan } from './greenvale.ts'
 import { point, type Point } from '../world.ts'
 
-export type ChartTheme = 'greenvale' | 'frostspine' | 'gloomwood'
+export type ChartTheme = 'greenvale' | 'frostspine' | 'gloomwood' | 'obsidian'
 
 export function resolveChartTheme(theme: ChartTheme | boolean | number = 'greenvale'): ChartTheme {
   if (theme === true || theme === 1 || theme === 'frostspine') return 'frostspine'
   if (theme === 2 || theme === 'gloomwood') return 'gloomwood'
+  if (theme === 3 || theme === 'obsidian') return 'obsidian'
   return 'greenvale'
 }
 
@@ -43,6 +44,13 @@ export const chartPalette: Record<
     route: '#355f58',
     coast: ['#93b29e', '#588278', '#2f5856'],
     landmarks: ['星树残柱', '腐沼栈桥', '暮影古树要塞'],
+  },
+  obsidian: {
+    paper: ['#f2d2a4', '#ce9b77', '#754848'],
+    river: '#f25a18',
+    route: '#713238',
+    coast: ['#ffb345', '#de5226', '#732f36'],
+    landmarks: ['焦岩前哨', '熔炉关隘', '余烬王座'],
   },
 }
 
@@ -182,6 +190,110 @@ function duskshadeKeep(b: Brush) {
   }
 }
 
+function caldera(b: Brush) {
+  b.oval(1, 3, 40, 7, '#7042424d')
+  b.path('M-7 -37Q-18 -49 -11 -57Q-14 -68 -2 -65Q-3 -77 9 -72Q15 -84 24 -74Q44 -80 45 -64Q36 -69 26 -59Q5 -60 7 -51Q14 -43 2 -36Z', '#62434b77')
+  b.path('M-5 -44Q-11 -55 2 -57M1 -62Q6 -71 19 -66', null, '#70404299', 1.6)
+  b.path('M-42 3L-24 -14L-12 -38L9 -38L21 -17L39 3L15 0L2 5L-16 1Z', '#815858', '#603836', 1.8)
+  b.path('M-39 2L-22 -13L-11 -36L0 -33L-6 -20L-3 -16L-16 -2Z', '#c18465')
+  b.path('M-11 -35L-5 -24L-12 -19L-9 -14L-20 -4M6 -35L13 -21L9 -18L16 -9', null, '#ff8026', 2.4)
+  b.oval(-2, -37, 11, 4, '#ffdd66', '#86362b', 1.6)
+  b.glow(-2, -37, 24, '#ff762696')
+  b.path('M-10 -8L-5 -13M-6 -6L-2 -10M16 -16L27 -5', null, '#623836', 1.2)
+}
+
+function basalt(b: Brush) {
+  b.path('M-10 0L-7 -25L0 -32L6 -28L11 -3L3 1Z', '#54434b', '#412938', 1.6)
+  b.path('M-8 -1L-6 -24L0 -30L-1 -7Z', '#977267')
+  b.path('M-6 -25L0 -31L5 -28L0 -23Z', '#d5a378')
+  b.path('M2 -4L1 -12L5 -15', null, '#f25a18', 1.4)
+}
+
+function ashRanges(b: Brush, w: number, h: number, unit: number, stops: Point[], river: Path2D) {
+  const r = random(8173)
+  const c = b.c
+  c.save()
+  c.setLineDash([14 * unit, 7 * unit, 4 * unit, 21 * unit])
+  b.path(river, null, '#ffb326b0', unit * 9)
+  c.setLineDash([])
+  b.path(river, null, '#ffdd66', unit * 2.5)
+  // Leave the molten channel and future flag anchors unobstructed.
+  const density = c.canvas.width / w
+  c.lineWidth = 56 * unit
+  const clear = (x: number, y: number) =>
+    !c.isPointInStroke(river, x * density, y * density) &&
+    stops.every((p) => Math.hypot((x - p.x) * 0.65, y - p.y) > unit * 88)
+  for (const [u, v] of [[0.15, 0.19], [0.83, 0.21], [0.1, 0.69], [0.86, 0.72]] as const) {
+    const x = w * u, y = h * v
+    for (let i = -5; i <= 5; i++) {
+      const sx = x + unit * i * 17, sy = y + unit * (12 * Math.sin(i) + r(-7, 7))
+      if (clear(sx, sy)) b.at(sx, sy, unit * r(0.65, 1.18), () => basalt(b))
+    }
+    if (clear(x, y)) b.at(x, y + unit * 8, unit * r(1.1, 1.55), () => caldera(b))
+  }
+  for (let i = 0; i < 30; i++) {
+    const x = r(0.04, 0.96) * w, y = r(0.14, 0.8) * h
+    if (!clear(x, y)) continue
+    b.at(x, y, unit * r(0.6, 1.1), () => {
+      b.path('M-28 5L-7 1L8 5L25 2M-16 9L-3 7', null, '#81463b99', 1.4)
+      if (i % 2) {
+        b.at(-6, 1, 0.85, () => basalt(b))
+        b.at(7, 4, 0.6, () => basalt(b))
+      }
+    })
+  }
+  c.restore()
+}
+
+function cinderOutpost(b: Brush) {
+  b.oval(0, 8, 86, 18, shade)
+  for (const x of [-56, 49, 61]) b.at(x, 4, 1.7, () => basalt(b))
+  b.path('M-43 4L-32 -85H32L44 4Z', '#443c40', ink, 4)
+  b.path('M-39 2L-29 -82H0L-7 3Z', '#84706d')
+  b.path('M-48 -89H48L36 -65H-36Z', '#9c6450', ink, 4)
+  b.path('M-38 -84H34M-36 -32H39', null, '#f8ba63', 5)
+  b.path('M-10 4V-12L0 -24L10 -12V4Z', ink)
+  b.path('M-18 -40V-53M14 -40V-53', null, '#ffdd66', 7)
+  b.path('M-36 -88V-160', null, ink, 6)
+  b.path('M-35 -157L-83 -147L-68 -139L-88 -124L-35 -130Z', '#a53e2e', ink, 4)
+  b.path('M-14 -91Q-30 -107 -11 -124L-7 -113L8 -150Q36 -112 19 -91Z', '#f25a18', ink, 4)
+  b.path('M-7 -92L7 -125L12 -92Z', '#ffdd66')
+}
+
+function forgeGate(b: Brush) {
+  b.oval(1, 9, 117, 29, shade)
+  b.path('M-102 -26H102V20H-102Z', '#69474a', ink, 4)
+  for (let x = -90; x <= 90; x += 18) b.path(`M${x} -24V17`, null, '#c3845c', 3)
+  b.path('M-60 21V-44Q0 -120 60 -44V21H36V-33Q0 -80 -36 -33V21Z', '#6b5d5b', ink, 4)
+  b.path('M-42 18V-35Q0 -91 42 -35V18', null, '#ff9d3e', 5)
+  for (const x of [-65, 65])
+    b.at(x, 15, 1, () => {
+      b.path('M-23 5L-14 -102H14L24 5Z', '#443c40', ink, 4)
+      b.path('M-19 1L-11 -97H-3L-6 0Z', '#978179')
+      b.path('M-18 -79H19M-21 -30H21', null, '#d0924b', 5)
+      b.oval(0, -100, 16, 5, '#ffdd66', ink, 3)
+      b.glow(0, -101, 30, '#ff7226bf')
+      b.path('M0 -65V-43', null, '#ff762a', 6)
+    })
+}
+
+function emberThrone(b: Brush) {
+  b.oval(0, 8, 115, 24, shade)
+  for (const x of [-73, 73, -40, 40, 0])
+    b.at(x, 0, 1, () => {
+      const h = 192 - Math.abs(x)
+      b.path(`M-30 0L-19 ${36 - h}L0 ${-h}L20 ${36 - h}L30 0Z`, '#443c40', ink, 4)
+      b.path(`M-26 -6L-16 ${38 - h}L0 ${6 - h}L-6 -5Z`, '#83625d')
+      b.path(`M0 ${33 - h}v34`, null, '#ff9239', 6)
+    })
+  b.glow(0, -82, 68, '#ff591aae')
+  b.path('M-40 -43L-53 -111L-21 -82L0 -133L21 -82L53 -111L40 -43Z', '#d58c37', ink, 5)
+  b.path('M-29 -46L-36 -86L-16 -70L0 -108L16 -70L36 -86L29 -46Z', '#852d28')
+  b.path('M0 -94L12 -71L0 -54L-12 -71Z', '#ffdd66', ink, 3)
+  for (let i = 0; i < 3; i++)
+    b.at(0, -32 + 16 * i, 1 + i * 0.2, () => b.path('M-47 -12H47L56 3H-56Z', '#82665e', ink, 3.6))
+}
+
 export function drawChart(
   w: number,
   h: number,
@@ -191,6 +303,7 @@ export function drawChart(
   const theme = resolveChartTheme(themeOrWinter)
   const winter = theme === 'frostspine'
   const gloom = theme === 'gloomwood'
+  const ash = theme === 'obsidian'
   const palette = chartPalette[theme]
   const canvas = document.createElement('canvas')
   const density = Math.min(devicePixelRatio, Math.sqrt(6000000 / (w * h)))
@@ -199,7 +312,7 @@ export function drawChart(
   const c = canvas.getContext('2d')!
   c.scale(canvas.width / w, canvas.height / h)
   const b = new Brush(c),
-    r = random(gloom ? 17573 : winter ? 17497 : 17421)
+    r = random(ash ? 17649 : gloom ? 17573 : winter ? 17497 : 17421)
   const unit = Math.min(w, h) / 560
   const pos = (x: number, y: number) => point(x * w, y * h)
   const stops = pins.map((p) => pos(p.x, p.y))
@@ -221,13 +334,9 @@ export function drawChart(
       r(0, w),
       r(0, h),
       r(32, 78) * unit,
-      gloom
-        ? r() > 0.45
-          ? '#4b6e5c36'
-          : '#7d6b4730'
-        : r() > 0.43
-          ? '#bf924b32'
-          : '#75904c3a',
+      ash ? '#712d3628'
+        : gloom ? (r() > 0.45 ? '#4b6e5c36' : '#7d6b4730')
+          : r() > 0.43 ? '#bf924b32' : '#75904c3a',
     )
   for (let i = 0; i < 5; i++) {
     const x = (w * i) / 5
@@ -238,7 +347,7 @@ export function drawChart(
   c.clip(coastal)
   for (let i = 0; i < 80; i++)
     b.at(r(0, w), r(0.81 * h, h), unit * r(0.5, 1), () =>
-      b.path('M-16 0Q-8 6 0 0Q8 6 16 0', null, '#315c5577', 1.4),
+      b.path('M-16 0Q-8 6 0 0Q8 6 16 0', null, ash ? '#ffdd6699' : '#315c5577', 1.4),
     )
   c.restore()
   const river = new Path2D()
@@ -246,40 +355,44 @@ export function drawChart(
   river.moveTo(mid.x - w * 0.13, -1)
   river.bezierCurveTo(mid.x + w * 0.21, h * 0.21, mid.x - w * 0.26, mid.y - h * 0.09, mid.x, mid.y)
   river.bezierCurveTo(mid.x + w * 0.21, mid.y + h * 0.11, w * 0.3, h * 0.67, w * 0.47, h * 1.03)
-  b.path(river, null, gloom ? '#69624c' : '#a6844a', unit * 23)
+  b.path(river, null, ash ? '#453938' : gloom ? '#69624c' : '#a6844a', unit * 23)
   b.path(river, null, palette.river, unit * 19)
-  b.path(river, null, gloom ? '#9be8d0' : '#c9e1bd', unit * 3)
-  for (const [x, y] of [
-    [0.1, 0.19],
-    [0.25, 0.28],
-    [0.82, 0.22],
-    [0.78, 0.32],
-    [0.05, 0.54],
-    [0.6, 0.79],
-    [0.94, 0.76],
-  ] as const) {
-    for (let i = 0; i < 7; i++)
-      b.at(x * w + (i - 3) * unit * 24, y * h + Math.cos(i) * unit * 13, unit * r(0.62, 1.14), () => peak(b))
+  if (ash) {
+    ashRanges(b, w, h, unit, stops, river)
+  } else {
+    b.path(river, null, gloom ? '#9be8d0' : '#c9e1bd', unit * 3)
+    for (const [x, y] of [
+      [0.1, 0.19],
+      [0.25, 0.28],
+      [0.82, 0.22],
+      [0.78, 0.32],
+      [0.05, 0.54],
+      [0.6, 0.79],
+      [0.94, 0.76],
+    ] as const) {
+      for (let i = 0; i < 7; i++)
+        b.at(x * w + (i - 3) * unit * 24, y * h + Math.cos(i) * unit * 13, unit * r(0.62, 1.14), () => peak(b))
+    }
+    for (const [x, y] of [
+      [0.25, 0.45],
+      [0.67, 0.28],
+      [0.6, 0.67],
+      [0.95, 0.49],
+      [0.11, 0.78],
+      [0.35, 0.71],
+      [0.07, 0.3],
+    ] as const) {
+      const count = 19
+      for (let i = 0; i < count; i++)
+        b.at(x * w + r(-64, 64) * unit, y * h + (i - 9) * unit * 3.2, unit * r(0.5, 1.05), () => fir(b, gloom))
+    }
   }
-  for (const [x, y] of [
-    [0.25, 0.45],
-    [0.67, 0.28],
-    [0.6, 0.67],
-    [0.95, 0.49],
-    [0.11, 0.78],
-    [0.35, 0.71],
-    [0.07, 0.3],
-  ] as const) {
-    const count = 19
-    for (let i = 0; i < count; i++)
-      b.at(x * w + r(-64, 64) * unit, y * h + (i - 9) * unit * 3.2, unit * r(0.5, 1.05), () => fir(b, gloom))
-  }
-  if (gloom) {
+  if (gloom || ash) {
     for (let i = 0; i < 36; i++) {
       const gx = r(w * 0.08, w * 0.92)
       const gy = r(h * 0.14, h * 0.82)
-      b.glow(gx, gy, r(5, 11) * unit, '#54e6b855')
-      b.oval(gx, gy, 1.6 * unit, 1.6 * unit, '#9afbe0')
+      b.glow(gx, gy, r(5, 11) * unit, ash ? '#ff591aaa' : '#54e6b855')
+      b.oval(gx, gy, 1.6 * unit, 1.6 * unit, ash ? '#ffdd66' : '#9afbe0')
     }
   }
   const way = new Path2D()
@@ -304,12 +417,13 @@ export function drawChart(
         x,
         y,
         0.37 * scale,
-        () => (gloom ? rotmireCauseway(b) : winter ? iceSpan(b) : stoneSpan(b)),
+        () => (ash ? forgeGate(b) : gloom ? rotmireCauseway(b) : winter ? iceSpan(b) : stoneSpan(b)),
         -0.07,
       )
       continue
     }
     b.at(x, p.y - 12 * scale, 0.38 * scale, () => {
+      if (ash) return i === 0 ? cinderOutpost(b) : emberThrone(b)
       if (i === 0 && gloom) {
         starboughPillars(b)
       } else if (i === 0 && winter) {

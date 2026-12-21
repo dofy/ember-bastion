@@ -40,6 +40,17 @@ export type TowerKind = keyof typeof towers
 export const towerKinds: TowerKind[] = ['bow', 'camp', 'magic', 'mortar']
 
 export const foes = {
+  boss_valkorn: {
+    name: '烬蚀领主·瓦尔科恩',
+    hp: 6300,
+    speed: 45,
+    armor: 0.42,
+    resist: 0.32,
+    damage: 116,
+    gold: 240,
+    loss: 20,
+    flying: false,
+  },
   boss_velsara: {
     name: '暮骸巨龙·维尔萨拉',
     hp: 5100,
@@ -81,10 +92,13 @@ export const foes = {
   ogre: { name: '腐沼食人魔', hp: 460, speed: 46, armor: 0.18, resist: 0.1, damage: 38, gold: 28, loss: 3, flying: false },
   gargoyle: { name: '黑翼石像鬼', hp: 135, speed: 84, armor: 0.15, resist: 0.15, damage: 18, gold: 18, loss: 2, flying: true },
   wraith: { name: '暗影幽魂', hp: 145, speed: 78, armor: 0, resist: 0.65, damage: 22, gold: 19, loss: 2, flying: false },
+  beetle: { name: '熔岩自爆虫', hp: 96, speed: 114, armor: 0.1, resist: 0, damage: 12, gold: 12, loss: 1, flying: false },
+  golem: { name: '黑石魔像', hp: 640, speed: 40, armor: 0.52, resist: 0.1, damage: 46, gold: 32, loss: 4, flying: false },
+  shard: { name: '碎岩怪', hp: 58, speed: 85, armor: 0.15, resist: 0, damage: 8, gold: 2, loss: 1, flying: false },
 } as const
 export type FoeKind = keyof typeof foes
 export const isBoss = (kind: FoeKind) =>
-  kind === 'boss_grulk' || kind === 'boss_skarg' || kind === 'boss_velsara'
+  kind === 'boss_grulk' || kind === 'boss_skarg' || kind === 'boss_velsara' || kind === 'boss_valkorn'
 export const isFlying = (kind: FoeKind) => foes[kind].flying
 
 const pack = (count: number, ...members: FoeKind[]) => Array.from({ length: count }, () => members).flat()

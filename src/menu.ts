@@ -1,6 +1,6 @@
 import { ringMenuLayout, type Point, type Rect, type RingButtonSlot, type View } from './world.ts'
 import { Battle, refund } from './battle/game.ts'
-import { forms, nextForm, type Upgrade, type Form } from './battle/growth.ts'
+import { forms, type Upgrade, type Form } from './battle/growth.ts'
 import { powers, type Power, type Targeting } from './battle/hero.ts'
 import { restricted } from './campaign/rules.ts'
 import { canAim, waitingForEnemy } from './battle/abilities.ts'
@@ -194,10 +194,10 @@ export class Menu {
         def.name + ' · ' + def.level + '级',
         def.detail + ' · 攻 ' + def.damage + ' / ' + def.interval + '秒',
       )
-      if (def.level === 3) {
+      if (game.upgradeOffer(tower, 'a')) {
         this.button(game, 'a', -1, -1)
         this.button(game, 'b', 1, -1)
-      } else if (def.level < 3) this.button(game, 'upgrade', 0, -1)
+      } else if (game.upgradeOffer(tower, 'upgrade')) this.button(game, 'upgrade', 0, -1)
       this.button(game, 'sell', 0, 1)
       if (tower.kind === 'camp') this.button(game, 'rally', 1, 0)
     } else {
@@ -299,10 +299,7 @@ export class Menu {
   private offer(game: Battle, action: Action) {
     const tower = game.built.get(game.field.sites[this.active]!.id)
     if (action === 'sell' || action === 'rally') return
-    if (action === 'a' || action === 'b' || action === 'upgrade') {
-      const next = tower && nextForm(tower.form, action)
-      return next && game.towerForm(next)
-    }
+    if (action === 'a' || action === 'b' || action === 'upgrade') return tower && game.upgradeOffer(tower, action)
     if (!tower && game.mission.towers.includes(action)) return game.towerForm(forms[action][0]!)
   }
 

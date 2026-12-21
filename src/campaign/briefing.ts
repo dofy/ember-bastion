@@ -82,10 +82,12 @@ export function mountBriefing(
         return span
       }),
     )
+    const towerCap = mode === 'campaign' ? 4 : spec[mode].maxTowerLevel ?? 4
     byId('warden-cap').textContent =
       '凯兰上限 ' +
       spec.levelCap +
       ' 级' +
+      (towerCap < 4 ? '　◆　防御塔上限 ' + towerCap + ' 级' : '') +
       (mode !== 'campaign'
         ? ''
         : stage === 'stage-03'
