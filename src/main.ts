@@ -66,6 +66,7 @@ const incoming = byId('incoming')
 const ring = byId('ring')
 const audio = createAudioEngine()
 const audioControl = mountAudioControl(audio, { container: main })
+let restorePauseAfterTip = false
 const pwa = mountPwaControls({
   container: main,
   pauseDialog: dialog,
@@ -75,15 +76,23 @@ const pwa = mountPwaControls({
   onBeforeTipOpen: () => {
     menu.close()
     audioControl.close()
+    restorePauseAfterTip = dialog.open && !game.ended
     if (dialog.open) {
       dialog.close()
-      audio.setPaused(false)
     }
+    audio.setPaused(!game.ended)
     syncClock()
+    if (view) render()
   },
   onTipClose: () => {
-    if (game.ended) showDialog()
-    else syncClock()
+    const shouldRestorePause = restorePauseAfterTip
+    restorePauseAfterTip = false
+    if (game.ended || shouldRestorePause) {
+      showDialog()
+    } else {
+      audio.setPaused(false)
+      syncClock()
+    }
   },
 })
 

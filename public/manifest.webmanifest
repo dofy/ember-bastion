@@ -5,7 +5,7 @@
   "lang": "zh-CN",
   "display": "fullscreen",
   "display_override": ["fullscreen", "standalone"],
-  "orientation": "landscape",
+  "orientation": "any",
   "scope": "/ember-bastion/",
   "start_url": "/ember-bastion/",
   "background_color": "#1e1714",

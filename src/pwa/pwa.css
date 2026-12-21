@@ -135,7 +135,7 @@
 
 /* Compact landscape mobile (e.g. 844x390): keep banner centered on the top row between
    the left resource bar and right utility medallions so the low-height battlefield stays clear. */
-@media (orientation: landscape) and (max-height: 480px) {
+@media (orientation: landscape) and (max-height: 480px) and (min-width: 721px) {
   #pwa-update-banner {
     top: var(--top, 9px);
     width: auto;
@@ -203,6 +203,7 @@
   line-height: 1.55;
   color: #ffefcf;
   margin-bottom: 16px;
+  text-wrap: pretty;
 }
 
 #fullscreen-tip .pwa-tip-body p {
@@ -215,6 +216,10 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+#fullscreen-tip .pwa-tip-steps li {
+  text-wrap: pretty;
 }
 
 #fullscreen-tip-close {

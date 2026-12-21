@@ -180,7 +180,7 @@ export function mountPwaControls(options: PwaUiOptions): PwaUiHandle {
       mode === 'ios'
         ? [
             '轻点 Safari 底部工具栏的「分享」按钮（向上箭头方框）。',
-            '在弹出菜单中向上滑动，选择「添加到主屏幕」。',
+            '在菜单中上滑，点击「添加到主屏幕」。',
             '点击右上角「添加」，再从桌面图标启动即可全屏畅玩。',
           ]
         : [
@@ -196,10 +196,14 @@ export function mountPwaControls(options: PwaUiOptions): PwaUiHandle {
   }
 
   const openTip = (mode: 'ios' | 'unsupported' | 'standalone') => {
-    options.onBeforeTipOpen?.()
     renderTipContent(mode)
+    if (tipOpen) {
+      tipClose.focus()
+      return
+    }
     tipOpen = true
     tipDialog.hidden = false
+    options.onBeforeTipOpen?.()
     tipClose.focus()
   }
 

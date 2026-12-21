@@ -10,6 +10,7 @@ import {
   isFullscreenSupported,
   isIOS,
   isStandalone,
+  mountPwaControls,
   registerServiceWorker,
   renderServiceWorkerSource,
   resolveSwUrl,
@@ -104,7 +105,7 @@ test('manifest declares required PWA fields, /ember-bastion/ scope, and valid PN
   equal(manifest.lang, 'zh-CN')
   equal(manifest.display, 'fullscreen')
   deepEqual(manifest.display_override, ['fullscreen', 'standalone'])
-  equal(manifest.orientation, 'landscape')
+  equal(manifest.orientation, 'any')
   equal(manifest.scope, '/ember-bastion/')
   equal(manifest.start_url, '/ember-bastion/')
   equal(manifest.background_color.toLowerCase(), '#1e1714')
@@ -392,4 +393,198 @@ test('Fullscreen API, iOS fallback, standalone detection, and resize without reb
   }
   equal(isStandalone(standaloneEnv), true)
   equal(await toggleFullscreen(standaloneEnv), 'standalone')
+})
+
+test('openTip sets isTipOpen() true before onBeforeTipOpen and preserves/restores pause state on close', async () => {
+  class FakeDomNode {
+    tagName: string
+    id = ''
+    type = ''
+    className = ''
+    textContent = ''
+    innerHTML = ''
+    hidden = false
+    open = false
+    focused = false
+    dataset: Record<string, string> = {}
+    attrs = new Map<string, string>()
+    children: FakeDomNode[] = []
+    private listeners = new Map<string, Set<(e: unknown) => void>>()
+
+    constructor(tag: string) {
+      this.tagName = tag.toUpperCase()
+    }
+    setAttribute(name: string, value: string) {
+      this.attrs.set(name, value)
+    }
+    getAttribute(name: string) {
+      return this.attrs.get(name) ?? null
+    }
+    append(...nodes: FakeDomNode[]) {
+      this.children.push(...nodes)
+    }
+    replaceChildren(...nodes: FakeDomNode[]) {
+      this.children = [...nodes]
+    }
+    remove() {}
+    focus() {
+      this.focused = true
+    }
+    addEventListener(type: string, fn: (e: unknown) => void) {
+      let set = this.listeners.get(type)
+      if (!set) {
+        set = new Set()
+        this.listeners.set(type, set)
+      }
+      set.add(fn)
+    }
+    removeEventListener(type: string, fn: (e: unknown) => void) {
+      this.listeners.get(type)?.delete(fn)
+    }
+    dispatch(type: string, event: unknown = { target: this, stopPropagation() {}, preventDefault() {} }) {
+      const set = this.listeners.get(type)
+      if (!set) return
+      for (const fn of Array.from(set)) fn(event)
+    }
+    showModal() {
+      this.open = true
+    }
+    close() {
+      this.open = false
+    }
+  }
+
+  const prevDoc = globalThis.document
+  const prevWin = globalThis.window
+  const prevNav = globalThis.navigator
+
+  const mainEl = new FakeDomNode('main')
+  const pauseDialog = new FakeDomNode('dialog')
+  const docListeners = new Map<string, Set<(e: unknown) => void>>()
+
+  const fakeDocument = {
+    documentElement: {},
+    fullscreenEnabled: false,
+    createElement: (tag: string) => new FakeDomNode(tag),
+    querySelector: (sel: string) => (sel === 'main' ? mainEl : null),
+    addEventListener(type: string, fn: (e: unknown) => void) {
+      let set = docListeners.get(type)
+      if (!set) {
+        set = new Set()
+        docListeners.set(type, set)
+      }
+      set.add(fn)
+    },
+    removeEventListener(type: string, fn: (e: unknown) => void) {
+      docListeners.get(type)?.delete(fn)
+    },
+  }
+  const fakeWindow = {
+    location: {
+      protocol: 'file:',
+      href: 'file:///tmp/test.html',
+      origin: 'null',
+      reload() {},
+    },
+    matchMedia: () => ({ matches: false }),
+    addEventListener() {},
+    removeEventListener() {},
+  }
+  const fakeNavigator = {
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1',
+  }
+
+  Object.defineProperty(globalThis, 'document', { value: fakeDocument, configurable: true })
+  Object.defineProperty(globalThis, 'window', { value: fakeWindow, configurable: true })
+  Object.defineProperty(globalThis, 'navigator', { value: fakeNavigator, configurable: true })
+
+  try {
+    const trace: string[] = []
+    let audioPaused = false
+    let clockRunning = true
+    let restorePauseAfterTip = false
+    let handle!: ReturnType<typeof mountPwaControls>
+
+    const syncClock = () => {
+      clockRunning = !pauseDialog.open && !handle.isTipOpen()
+      trace.push('syncClock:' + (clockRunning ? 'running' : 'paused'))
+    }
+
+    handle = mountPwaControls({
+      container: mainEl as unknown as HTMLElement,
+      pauseDialog: pauseDialog as unknown as HTMLDialogElement,
+      onResize() {},
+      isBattleActive: () => true,
+      onBeforeTipOpen() {
+        trace.push('beforeOpen:isTipOpen=' + handle.isTipOpen())
+        restorePauseAfterTip = pauseDialog.open
+        if (pauseDialog.open) pauseDialog.close()
+        audioPaused = true
+        syncClock()
+      },
+      onTipClose() {
+        trace.push('onClose:isTipOpen=' + handle.isTipOpen())
+        const shouldRestore = restorePauseAfterTip
+        restorePauseAfterTip = false
+        if (shouldRestore) {
+          pauseDialog.showModal()
+          audioPaused = true
+          syncClock()
+        } else {
+          audioPaused = false
+          syncClock()
+        }
+      },
+    })
+
+    // Path A: opened directly from active gameplay (pause dialog closed)
+    await handle.toggleFullscreen()
+    equal(handle.isTipOpen(), true)
+    equal(clockRunning, false)
+    equal(audioPaused, true)
+    deepEqual(trace, ['beforeOpen:isTipOpen=true', 'syncClock:paused'])
+
+    handle.closeTip()
+    equal(handle.isTipOpen(), false)
+    equal(pauseDialog.open, false)
+    equal(clockRunning, true)
+    equal(audioPaused, false)
+    deepEqual(trace, [
+      'beforeOpen:isTipOpen=true',
+      'syncClock:paused',
+      'onClose:isTipOpen=false',
+      'syncClock:running',
+    ])
+
+    // Path B: opened from narrow-screen pause dialog -> must stay paused and restore pause dialog on close
+    trace.length = 0
+    pauseDialog.showModal()
+    audioPaused = true
+    clockRunning = false
+
+    await handle.toggleFullscreen()
+    equal(handle.isTipOpen(), true)
+    equal(pauseDialog.open, false)
+    equal(clockRunning, false)
+    equal(audioPaused, true)
+    deepEqual(trace, ['beforeOpen:isTipOpen=true', 'syncClock:paused'])
+
+    handle.closeTip()
+    equal(handle.isTipOpen(), false)
+    equal(pauseDialog.open, true)
+    equal(clockRunning, false)
+    equal(audioPaused, true)
+    deepEqual(trace, [
+      'beforeOpen:isTipOpen=true',
+      'syncClock:paused',
+      'onClose:isTipOpen=false',
+      'syncClock:paused',
+    ])
+
+    handle.destroy()
+  } finally {
+    Object.defineProperty(globalThis, 'document', { value: prevDoc, configurable: true })
+    Object.defineProperty(globalThis, 'window', { value: prevWin, configurable: true })
+    Object.defineProperty(globalThis, 'navigator', { value: prevNav, configurable: true })
+  }
 })
