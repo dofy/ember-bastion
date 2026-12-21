@@ -166,6 +166,19 @@ export async function crossPass({
             const skargApproach = Math.floor(marchTicks('boss_skarg', view) / 18)
             let spentFrames = 0
             const advanceBoss = async (n) => {
+              if (n <= 0) return
+              if (spentFrames < 40 && spentFrames + n >= 40) {
+                const first = 40 - spentFrames
+                await frames(first)
+                spentFrames += first
+                await capture('skarg-9')
+                const rest = n - first
+                if (rest > 0) {
+                  await frames(rest)
+                  spentFrames += rest
+                }
+                return
+              }
               await frames(n)
               spentFrames += n
             }
@@ -231,7 +244,7 @@ export async function crossPass({
           }
         }
         await frames(10)
-        if (boss >= 0 && [9, 21, 36].includes(t - boss)) await capture('skarg-' + (t - boss))
+        if (boss >= 0 && [21, 36].includes(t - boss)) await capture('skarg-' + (t - boss))
         if (t === 12 || (t === 45 && mode === 'campaign')) await capture(id + '-battle-' + t)
         if (mode === 'campaign' && t === 15) {
           const state = await pixels(),
