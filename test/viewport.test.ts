@@ -98,6 +98,11 @@ test('CSS stage is full-bleed inset:0 with dual single-side probes, unified --sa
       `missing --${side} composition`,
     )
   }
+  equal(
+    (styleCss.match(/env\(safe-area-inset-/g) ?? []).length,
+    4,
+    'only the 4 :root --safe-* declarations may reference env(safe-area-inset-*)',
+  )
 
   // <main> must be full-bleed inset: 0, never shrunk by safe-area-inset-*
   const mainBlock = styleCss.match(/main\s*\{[^}]*\}/)?.[0] ?? ''

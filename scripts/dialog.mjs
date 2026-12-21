@@ -9,6 +9,7 @@ import { viewport } from '../src/world.ts'
 import { stages } from '../src/campaign/rules.ts'
 import { price, purchases } from '../test/greenvale-plans.ts'
 import { purchases as frostPurchases } from '../test/frost-plans.ts'
+import { launchWave } from './wave-helpers.mjs'
 
 const folder = process.argv[2] ?? 'output/dialog'
 const file = process.argv[3]
@@ -255,7 +256,7 @@ async function run(browser, url, width, height, insets) {
     await tap(selector)
   await tick(2)
   assert.equal(await visible('#fullscreen-btn'), width > 360)
-  await tap('#summon')
+  await launchWave(page, tap, { label })
   await tick(8)
   await tap('#pause')
   await check('pause', '暂歇片刻')
@@ -284,7 +285,7 @@ async function run(browser, url, width, height, insets) {
   assert.equal(await text('#wave'), '0 / 6')
 
   const field = await page.locator('main > canvas').boundingBox()
-  const view = viewport(field.width, field.height, dpr)
+  const view = viewport(field.width, field.height, dpr, insets)
   const defend = async (stage, plan) => {
     for (let t = 0; t < 240 && !(await visible('dialog')); t += 3) {
       while (plan.length && Number(await text('#gold')) >= plan[0].cost) {
@@ -294,7 +295,8 @@ async function run(browser, url, width, height, insets) {
         await tap(`[data-action="${action}"]`)
         await tap(`[data-action="${action}"]`)
       }
-      if (await visible('#summon') && (stage !== 'stage-01' || t === 0)) await tap('#summon')
+      if (await visible('#incoming') && (stage !== 'stage-01' || t === 0))
+        await launchWave(page, tap, { label: `${label} ${stage}` })
       await tick(10)
     }
     assert.equal(await text('dialog h1'), '守卫成功', stage)

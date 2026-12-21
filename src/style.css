@@ -599,7 +599,20 @@ dialog button {
   }
   main:is([data-input='keys'], [data-input='gamepad'])
     #battle-dialog:has(#atlas[hidden]):has(#briefing[hidden]) {
-    bottom: calc(env(safe-area-inset-bottom) + 36px);
+    bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 36px);
+  }
+}
+@media (min-width: 480px) {
+  :root[data-vv-compact-h='true'] #battle-dialog .dialog-body {
+    grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
+  }
+  :root[data-vv-compact-h='true'] #battle-dialog .dialog-summary p {
+    font-size: 13px;
+  }
+  :root[data-vv-compact-h='true']
+    main:is([data-input='keys'], [data-input='gamepad'])
+    #battle-dialog:has(#atlas[hidden]):has(#briefing[hidden]) {
+    bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 36px);
   }
 }
 .sr {
