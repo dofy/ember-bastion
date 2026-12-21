@@ -45,6 +45,9 @@ function emberServiceWorkerPlugin(): Plugin {
 
 export default defineConfig({
   base: '/ember-bastion/',
+  // A static same-origin preview needs no CORS. Vary: Origin makes the
+  // precached JS and CSS miss on the first offline navigation in Chromium.
+  preview: { cors: false },
   build: { modulePreload: false },
   plugins: [emberServiceWorkerPlugin()],
 })

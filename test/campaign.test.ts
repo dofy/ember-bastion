@@ -16,6 +16,8 @@ const qualified = { campaignStars: { 'stage-01': 3 }, heroXp: 20 }
 test('unavailable stages, modes, difficulties and premature challenge entries fail closed', () => {
   equal(new Set(storyIds).size, 12)
   ok(available(first, fresh()))
+  equal(available({ ...first, mode: 'constructor' as Mode }, qualified), false)
+  equal(available({ ...first, difficulty: 'toString' as typeof first.difficulty }, qualified), false)
   equal(available({ ...first, stage: 'stage-02' }, qualified), false)
   for (const mode of ['iron', 'heroic'] as const) {
     const order = { ...first, mode }
@@ -43,6 +45,33 @@ test('the first wave uses difficulty HP for spawning and shaman healing', () => 
     game.enemies.push({ ...enemy, hp: foes.shaman.hp, kind: 'shaman', heal: 0, id: 2 })
     game.update(step)
     equal(enemy.hp, hp)
+  }
+})
+
+test('each campaign difficulty can be cleared without boosts or a prior save', () => {
+  for (const difficulty of ['casual', 'normal', 'veteran'] as const) {
+    const b = new Battle(undefined, { ...first, difficulty })
+    ok(b.build('antler', 'bow'))
+    ok(b.build('bend', 'magic'))
+    ok(b.build('ford', 'camp'))
+    const plan = [
+      () => b.build('ridge', 'mortar'),
+      () => b.build('pine', 'magic'),
+      () => b.build('bank', 'bow'),
+      () => b.upgrade('antler'),
+      () => b.upgrade('antler'),
+      () => b.upgrade('antler', 'a'),
+      () => b.build('gate', 'bow'),
+      () => b.build('meadow', 'magic'),
+    ]
+    ok(b.launch())
+    for (let tick = 0; tick < 160 / step && !b.ended; tick++) {
+      if (tick % 60 === 0 && plan[0]?.()) plan.shift()
+      b.update(step)
+    }
+    equal(b.phase, 'won', difficulty)
+    equal(starsFor(b.lives), 3)
+    equal(b.kills, 93)
   }
 })
 
