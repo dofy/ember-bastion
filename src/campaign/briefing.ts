@@ -92,7 +92,9 @@ export function mountBriefing(
           ? '　◆　末波迎战格鲁克'
           : stage === 'stage-06'
             ? '　◆　斯卡格 · 点塔破冰'
-            : '')
+            : stage === 'stage-09'
+              ? '　◆　末波迎战维尔萨拉'
+              : '')
   }
   for (const button of modeButtons)
     button.onclick = () => {

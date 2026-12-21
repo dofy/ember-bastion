@@ -37,11 +37,16 @@ function advance(game: Battle, seconds: number) {
   for (let i = 0; i < ticks; i++) game.update(step)
 }
 
-test('PR-3A does not expose unimplemented stage-07..09 or secret stages in playable stages table', () => {
-  for (const id of ['stage-07', 'stage-08', 'stage-09', 'stage-10', 'stage-11', 'stage-12'] as const) {
+test('PR-3B exposes stage-07..09 and never exposes unimplemented stage-10..12 or secret stages in playable stages table', () => {
+  for (const id of ['stage-07', 'stage-08', 'stage-09'] as const) {
+    equal(Object.hasOwn(stages, id), true)
+  }
+  for (const id of ['stage-10', 'stage-11', 'stage-12'] as const) {
     equal(Object.hasOwn(stages, id), false)
   }
-  equal(Object.keys(stages).length, 6)
+  equal(Object.hasOwn(stages, 'secret-01'), false)
+  equal(Object.hasOwn(stages, 'secret-02'), false)
+  equal(Object.keys(stages).length, 9)
 })
 
 test('Ch3 enemy roster flags, boss classification, and single-source hover offsets match contract', () => {

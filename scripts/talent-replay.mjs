@@ -7,16 +7,19 @@ import { first, stages, starsFor, storyIds } from '../src/campaign/rules.ts'
 import { spentStars } from '../src/campaign/talents.ts'
 import { price, purchases as valley } from '../test/greenvale-plans.ts'
 import { purchases as snow } from '../test/frost-plans.ts'
+import { purchases as weald } from '../test/gloomwood-plans.ts'
 import expected from '../test/talent-results.json' with { type: 'json' }
 
 const hash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const campaignStars = Object.fromEntries(storyIds.slice(0, 6).map((id) => [id, 3]))
+const campaignStars27 = Object.fromEntries(storyIds.slice(0, 9).map((id) => [id, 3]))
 const early = [0, 1, 3, 6, 12, 18, 30]
 const offsets = [-12, -6, -3, -1, 0, 1, 3, 6, 12]
 const waits = [17, 120, 360]
 
 function steps(stage, mode) {
-  if (stage !== first.stage) return stage < 'stage-04' ? valley(stage, mode) : snow(stage, mode)
+  if (stage !== first.stage)
+    return stage < 'stage-04' ? valley(stage, mode) : stage < 'stage-07' ? snow(stage, mode) : weald(stage, mode)
   // test/campaign.test.ts has its own one-second cadence and no early wave summons.
   if (mode === 'campaign') return price([
     [1, 'bow'], [4, 'magic'], [0, 'camp'], [5, 'mortar'], [2, 'magic'], [3, 'bow'],
@@ -50,6 +53,10 @@ function play(order, talents, { kind, offset } = {}, delay = 0) {
   let count = 0, firstFire = null, firstHit = null, firstKill = null
   let frame = 0, tick = 0, last = -1, lead = 0, wait = 0, furthest = 0, leak = null
   const waveSteps = [], ops = []
+  const isCh3 = stage >= 'stage-07'
+  const starPool = isCh3 ? campaignStars27 : campaignStars
+  const heroXp = isCh3 ? 90 : 80
+  const maxFrames = isCh3 ? 22000 : 18000
   const game = new Battle((e) => {
     if (e.type === 'wave.start') {
       waveSteps.push([frame, tick, e.wave, game.gold])
@@ -61,14 +68,15 @@ function play(order, talents, { kind, offset } = {}, delay = 0) {
     if (e.type === 'tower.fire') firstFire ??= frame
     if (e.type === 'enemy.hit') firstHit ??= frame
     if (e.type === 'enemy.death') firstKill ??= frame
-    const baseEvent =
-      e.type === 'wave.start' && 'early' in e
+    const baseEvent = isCh3
+      ? e
+      : e.type === 'wave.start' && 'early' in e
         ? (({ early: _e, ...rest }) => rest)(e)
         : e.type === 'enemy.death'
           ? (({ spellId: _s, foeKind: _f, flying: _fl, ...rest }) => rest)(e)
           : e
     events.update(JSON.stringify([frame, game.gold, baseEvent]))
-  }, order, { heroXp: 80, campaignStars, talents })
+  }, order, { heroXp, campaignStars: starPool, talents })
   if (audit) {
     // Observe the blocked set at the original march boundary, then delegate unmodified.
     const march = game.march.bind(game)
@@ -77,7 +85,7 @@ function play(order, talents, { kind, offset } = {}, delay = 0) {
       return march(dt, blocked)
     }
   }
-  for (; frame < 18000 && !game.ended; frame++) {
+  for (; frame < maxFrames && !game.ended; frame++) {
     // The lead-in repeats combat tick zero; poll and launch only once per tick.
     tick = Math.round(game.time * 60)
     assert.equal(tick, frame - lead)
@@ -92,7 +100,8 @@ function play(order, talents, { kind, offset } = {}, delay = 0) {
           assert(game.thaw(t.site.id))
           ops.push([frame, tick, 'thaw', t.site.id])
         }
-        const target = game.enemies.find((e) => e.kind === 'boss_skarg') ?? game.enemies[0]
+        const target =
+          game.enemies.find((e) => e.kind === (isCh3 ? 'boss_velsara' : 'boss_skarg')) ?? game.enemies[0]
         if (target) for (const power of ['aid', 'rain']) {
           if (game.cast(power, target.pos)) ops.push([frame, tick, 'cast', power, target.id])
         }
@@ -147,14 +156,19 @@ function schedule({ waveSteps, ops }) {
 
 const verified = new Set()
 let samples = 0, pairs = 0, restrictions = 0, campaign = 0, challenges = 0
+let ch3Samples = 0, ch3Restrictions = 0, ch3Campaign = 0, ch3Challenges = 0
+const genCh3 = process.env.UPDATE_CH3_RESULTS === '1'
+const ch3Rows = []
 for (const row of expected) {
   const { stage, type, track } = row
+  const isCh3 = stage >= 'stage-07'
   const mode = ['normal', 'veteran'].includes(type) ? 'campaign' : type
   const order = { stage, mode, difficulty: type === 'veteran' ? type : 'normal' }
   const trials = points(order)
   const cells = []
   const levels = {}
-  for (let i = 0; i <= 9; i++) {
+  const ranks = isCh3 ? 14 : track.length * 3
+  for (let i = 0; i <= ranks; i++) {
     if (i) levels[track[Math.floor((i - 1) / 3)]] = (i - 1) % 3 + 1
     const distinct = new Map()
     for (const trial of trials) {
@@ -164,7 +178,8 @@ for (const row of expected) {
       else distinct.set(key, result)
     }
     const detail = [...distinct.values()]
-    samples += detail.length
+    if (isCh3) ch3Samples += detail.length
+    else samples += detail.length
     cells.push({ cost: spentStars(levels), wins: detail.filter((t) => t.won).length, detail })
   }
   const scores = cells.map((cell) => mode === 'campaign' ? cell.detail[0].grade : cell.wins)
@@ -172,18 +187,24 @@ for (const row of expected) {
   for (let i = 1; i < scores.length; i++) {
     if (mode === 'campaign') {
       assert(scores[i] >= scores[i - 1], `${stage} ${type} rank ${i} lost stars`)
-      campaign++
+      if (isCh3) ch3Campaign++
+      else campaign++
     } else {
       assert(scores[i] >= scores[0], `${stage} ${type} rank ${i} below zero investment`)
-      challenges++
+      if (isCh3) ch3Challenges++
+      else challenges++
     }
   }
-  assert.deepEqual(scores, row.scores)
-  assert.equal(hash(cells), row.hash, 'per-point results and timing')
+  const zero = verified.has(stage + type) ? null : play(order, {})
+  if (isCh3 && genCh3) {
+    ch3Rows.push({ stage, type, track, scores, hash: hash(cells), zero: hash(zero) })
+  } else {
+    assert.deepEqual(scores, row.scores)
+    assert.equal(hash(cells), row.hash, 'per-point results and timing')
+  }
   if (verified.has(stage + type)) continue
   verified.add(stage + type)
-  const zero = play(order, {})
-  assert.equal(hash(zero), row.zero, 'fc68c1d zero-investment event and state trace')
+  if (!(isCh3 && genCh3)) assert.equal(hash(zero), row.zero, 'fc68c1d zero-investment event and state trace')
   if (mode === 'campaign') continue
   const allowed = stages[stage][mode].towers
   const disabled = ['bow', 'magic', 'camp', 'mortar'].find((id) => !allowed.includes(id))
@@ -191,13 +212,21 @@ for (const row of expected) {
   const spells = mode === 'iron' ? { rain: 3, aid: 3 } : {}
   assert.deepEqual(play(order, { [disabled]: 3, ...spells }), zero)
   assert.deepEqual(play(order, { ...active, [disabled]: 3 }), play(order, active))
-  restrictions++
-  if (mode === 'iron' && stage !== 'stage-06') {
+  if (isCh3) ch3Restrictions++
+  else restrictions++
+  if (!isCh3 && mode === 'iron' && stage !== 'stage-06') {
     for (let delay = 0; delay <= 30; delay += 3) {
       assert.deepEqual(play(order, active, undefined, delay), play(order, { ...active, rain: 3 }, undefined, delay))
       pairs++
     }
   }
 }
-assert.deepEqual([samples, verified.size, restrictions, pairs, campaign, challenges], [2040, 24, 12, 55, 117, 117])
-console.log('2040 schedules, 24 zero traces, 12 restrictions, 55 delayed pairs and 117+117 rank checks passed')
+if (genCh3) {
+  for (const r of ch3Rows) console.log('GEN_CH3:' + JSON.stringify(r))
+} else {
+  assert.deepEqual([samples, verified.size - 12, restrictions, pairs, campaign, challenges], [2040, 24, 12, 55, 117, 117])
+  assert.equal(ch3Restrictions, 6)
+  console.log(
+    `2040+ch3(${ch3Samples}) schedules, 24+12 zero traces, 12+6 restrictions, 55 delayed pairs and 117+${ch3Campaign}/117+${ch3Challenges} rank checks passed`,
+  )
+}

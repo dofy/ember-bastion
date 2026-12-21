@@ -1,5 +1,6 @@
 import { charm, lights } from './snow-charms.ts'
-import { beacon } from '../campaign/discoveries.ts'
+import { gloomCharm } from './gloomwood-charms.ts'
+import { beacon, marshLight, mushroom } from '../campaign/discoveries.ts'
 import type { Discoveries, Landmark } from '../campaign/discoveries.ts'
 import { Brush, ink, shade, tau, type Context } from './brush.ts'
 import { falls, fence, sails } from './accents.ts'
@@ -182,11 +183,34 @@ export function scenery(
   const now = performance.now()
   const lit = state.active === 'west' && age < 2.6
   if (lit) lights(b, spots, reduced ? 1 : age)
+  const marshDone = state.active === 'wisp1' && age < 2.6
+  const chimeDone = state.active === 'm1' && age < 2.6
   for (const { key, feet } of spots) {
     const t =
-      (state.active === key || (lit && beacon(key))) && age < 2.6 ? (reduced ? 1 : Math.max(0.001, age)) : 0
+      (state.active === key ||
+        (lit && beacon(key)) ||
+        (chimeDone && mushroom(key)) ||
+        (marshDone && marshLight(key))) &&
+      age < 2.6
+        ? reduced
+          ? 1
+          : Math.max(0.001, age)
+        : 0
     b.at(feet.x, feet.y, 1, () => {
       switch (key) {
+        case 'm1':
+        case 'm2':
+        case 'm3':
+        case 'm4':
+        case 'cloak':
+        case 'wisp1':
+        case 'wisp2':
+        case 'wisp3':
+        case 'spider':
+        case 'mirror':
+        case 'basket':
+          gloomCharm(b, spots, key, state, age, t, now)
+          break
         default:
           charm(b, key, state, t, now)
           break

@@ -3,9 +3,10 @@ import type { Field } from '../campaign/fields.ts'
 import { landmarks, markerAvoidance, millFoot } from '../campaign/discoveries.ts'
 import { stoneSpan, grainField, tor } from './greenvale.ts'
 import { winter, frostGrove, iceSpan, snow, snowfield } from './frost.ts'
+import { gloomwood, gloomwoodFloor, gloomwoodGrove, fireflies } from './gloomwood.ts'
 import { Brush, random, type Context } from './brush.ts'
 import { bridge, creek, flowerPatch, meadow, trail } from './ground.ts'
-import { frostCrossing, jadeCrossing, timberCrossing } from './bridges.ts'
+import { frostCrossing, jadeCrossing, rotmireCrossing, rotmireSpan, timberCrossing } from './bridges.ts'
 import { broadleaf, crag, pine, rock } from './woods.ts'
 import { flame, fort, pad, pennant } from './bastion.ts'
 import { butterfly, fence, marker, mill } from './accents.ts'
@@ -149,6 +150,7 @@ export function landscape(c: Context, view: View, field: Field) {
   }
   const reach = Math.max(view.width, view.height) / view.scale + 320
   if (winter(field)) snowfield(b, field, reach, view.visible.left)
+  else if (gloomwood(field)) gloomwoodFloor(b, field, reach, view.visible.left)
   else {
     meadow(b, reach, reach)
     if (theme !== 'windmill') {
@@ -184,12 +186,14 @@ export function landscape(c: Context, view: View, field: Field) {
   if (crossing) {
     const p = view.project(crossing)
     b.at(p.x, p.y, 1, () => {
+      if (theme === 'causeway') return view.portrait ? rotmireCrossing(b) : rotmireSpan(b)
       if (theme === 'span') return view.portrait ? frostCrossing(b) : iceSpan(b)
       if (theme === 'jade') return view.portrait ? jadeCrossing(b) : stoneSpan(b)
       return view.portrait ? timberCrossing(b) : bridge(b)
     })
   }
   if (winter(field)) frostGrove(b, view, field)
+  else if (gloomwood(field)) gloomwoodGrove(b, view, field)
   else grove(b, view, field)
   if (!view.portrait && theme === 'windmill') {
     b.at(54, 370, 0.9, () => marker(b))
@@ -222,6 +226,22 @@ export function motion(c: Context, view: View, t: number, field: Field) {
     b.at(door.x + side * 89, door.y - 176, 0.89, () => pennant(b, t + side + 1))
   }
   if (winter(field)) return snow(b, view, t)
+  if (gloomwood(field)) {
+    const r = random(942)
+    if (bridgeCenter)
+      for (let i = 0; i < 90; i++) {
+        const j = (r(0, stream.length) + t * 8) % stream.length
+        const p = stream[Math.floor(j)]!
+        const q = stream[Math.ceil(j)] ?? p
+        const x = p.x + (q.x - p.x) * (j % 1) + r(-25, 25)
+        const y = p.y + (q.y - p.y) * (j % 1) + r(-22, 22)
+        const pos = view.project(point(x, y))
+        const w = r(2, 7) * (1 + Math.sin(i * 1.7 + t * 2.5))
+        if (Math.abs(y - bridgeCenter.y) > 78 + (view.portrait ? w : 1.35))
+          b.oval(pos.x, pos.y, w, 1.35, '#7de6c9b8')
+      }
+    return fireflies(b, view, field, t)
+  }
   for (let i = 0; i < 4; i++) {
     const p = view.project(point(452 + 125 * i, 367 + Math.sin(i * 4) * 141))
     b.at(p.x + Math.sin(t * 0.7 + i) * 31, p.y + Math.cos(t * 1.5 + i) * 15, 1, () => butterfly(b, t + i))

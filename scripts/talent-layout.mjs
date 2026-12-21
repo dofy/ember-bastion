@@ -478,7 +478,7 @@ export async function shortLandscape(browser, url, folder, six, saveKey, width, 
   await checkMap('ch1-keys', 'keys')
   await pad(page, 14)
   await checkMap('ch1-pad', 'gamepad')
-  await tap('#atlas .chapter-turn:not([hidden])')
+  await tap('#chapter-next')
   await checkMap('ch2-touch', 'touch', 10)
   await page.mouse.click(4, 4)
   await checkMap('ch2-mouse', 'mouse', 10)
@@ -491,7 +491,7 @@ export async function shortLandscape(browser, url, folder, six, saveKey, width, 
     await pad(page, 14)
     await checkMap('ch2-' + tag + '-pad', 'gamepad')
   }
-  await tap('#atlas .chapter-turn:not([hidden])')
+  await tap('#chapter-prev')
   for (const [dx, dy, tag] of [[-120, -120, 'pan-nw'], [120, 120, 'pan-se']]) {
     await dragLimit(dx, dy)
     await pad(page, 14)
@@ -561,7 +561,7 @@ export async function shortLandscape(browser, url, folder, six, saveKey, width, 
     await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets })
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
   }
-  await tap('#atlas .chapter-turn:not([hidden])')
+  await tap('#chapter-next')
   await checkMap('end-touch-restored', 'touch', 10)
   // Fullscreen tip branch real-input gate on #atlas and #talents
   await page.addInitScript(() => {
