@@ -331,6 +331,9 @@ export function bindInput(options: BindInputOptions): InputController {
   const onKeyDown = (rawEvent: Event) => {
     if (disposed) return
     const e = rawEvent as KeyboardEvent
+    const getActiveEl = (): Element | null =>
+      (doc as { readonly activeElement?: Element | null } | undefined)?.activeElement ?? null
+    const prevActive = getActiveEl()
     setMode('keys')
     options.onPointerLeave?.()
     if (e.defaultPrevented || e.ctrlKey || e.metaKey) return
@@ -348,11 +351,12 @@ export function bindInput(options: BindInputOptions): InputController {
       return
     }
 
-    // Alt+F fullscreen shortcut (always available unless repeated)
+    // Alt+F / macOS Option+F fullscreen shortcut (match physical code KeyF because macOS
+    // Option+F emits 'ƒ' and Shift+Option+F emits 'Ï' in event.key).
     if (e.altKey) {
-      if (!e.repeat && key === 'f') {
+      if (e.code === 'KeyF' || key === 'f') {
         e.preventDefault()
-        emitAction({ type: 'fullscreen.toggle' }, 'keys')
+        if (!e.repeat) emitAction({ type: 'fullscreen.toggle' }, 'keys')
       }
       return
     }
@@ -360,10 +364,11 @@ export function bindInput(options: BindInputOptions): InputController {
     const modal = options.getOpenModal()
     if (modal) {
       if (key === 'tab') {
+        if (isEditableTarget(e.target)) return
         const controls = getModalFocusables(modal)
         if (controls.length > 0) {
           e.preventDefault()
-          const activeEl = typeof document !== 'undefined' ? document.activeElement : null
+          const activeEl = getActiveEl()
           const idx = activeEl ? controls.indexOf(activeEl as HTMLElement) : -1
           const delta = e.shiftKey ? -1 : 1
           const nextIdx = idx < 0 ? (delta > 0 ? 0 : controls.length - 1) : (idx + delta + controls.length) % controls.length
@@ -396,6 +401,37 @@ export function bindInput(options: BindInputOptions): InputController {
         emitAction({ type: 'confirm', source: 'keys' }, 'keys')
       }
       // Escape inside open modals is handled by modal's own listener / dialog cancel event.
+      return
+    }
+
+    // Programmatic Tab / Shift+Tab cycling outside modals so macOS Safari (where Tab skips
+    // <button> by default) navigates title, splash, intro, and battle controls consistently.
+    if (key === 'tab') {
+      if (isEditableTarget(e.target)) return
+      const controls = getModalFocusables(root)
+      if (controls.length > 0) {
+        e.preventDefault()
+        const activeEl = getActiveEl()
+        const prevIdx = prevActive ? controls.indexOf(prevActive as HTMLElement) : -1
+        const curIdx = activeEl ? controls.indexOf(activeEl as HTMLElement) : -1
+        const delta = e.shiftKey ? -1 : 1
+        // If setMode('keys')'s onModeChange already moved focus into a control (e.g. body ->
+        // #title-start), keep that landing target on forward Tab instead of skipping ahead.
+        if (curIdx >= 0 && curIdx !== prevIdx) {
+          if (delta < 0) {
+            const backIdx = prevIdx < 0 ? controls.length - 1 : (prevIdx - 1 + controls.length) % controls.length
+            controls[backIdx]?.focus()
+          }
+          return
+        }
+        const nextIdx =
+          curIdx < 0
+            ? delta > 0
+              ? 0
+              : controls.length - 1
+            : (curIdx + delta + controls.length) % controls.length
+        controls[nextIdx]?.focus()
+      }
       return
     }
 

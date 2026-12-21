@@ -88,10 +88,12 @@ main:not([data-input='keys']):not([data-input='gamepad']) #input-hints {
   }
 }
 
-/* Crisp high-contrast warm-gold focus ring inside dialogs, briefing, audio, and fullscreen modals */
+/* Crisp high-contrast warm-gold focus ring inside dialogs, briefing, audio, fullscreen modals, and top-right utility controls */
 main:is([data-input='keys'], [data-input='gamepad'])
   :is(#battle-dialog, #briefing, #audio-panel, #fullscreen-tip)
-  :is(button, input):focus {
+  :is(button, input):focus,
+main:is([data-input='keys'], [data-input='gamepad'])
+  :is(#audio-toggle, #fullscreen-btn):focus {
   outline: 3px solid #ffe787;
   outline-offset: 3px;
 }

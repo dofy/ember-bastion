@@ -1479,3 +1479,328 @@ test('gamepad mode shows audio unlock hint while locked and clears it automatica
     Object.defineProperty(globalThis, 'document', { value: prevDoc, configurable: true })
   }
 })
+
+test('macOS Option+F / Alt+F triggers fullscreen.toggle across title, map, and battle with repeat and modifier guards', () => {
+  const prevDoc = globalThis.document
+  const { winTarget, mainEl, canvasEl, ringEl, fakeDoc } = createFakeDom()
+  Object.defineProperty(globalThis, 'document', { value: fakeDoc, configurable: true })
+
+  try {
+    const view = viewport(1280, 720, 1)
+    const game = new Battle()
+    const atlas = new FakeElement('section')
+    atlas.id = 'atlas'
+    const stage1 = new FakeElement('button')
+    stage1.setAttribute('data-stage', 'stage-01')
+    atlas.append(stage1)
+
+    let screen: 'title' | 'map' | 'battle' = 'title'
+    let openModal: HTMLElement | null = null
+    const actions: { action: InputAction; mode: InputMode; screen: string }[] = []
+
+    const controller = bindInput({
+      root: mainEl as unknown as HTMLElement,
+      canvas: canvasEl as unknown as HTMLCanvasElement,
+      getView: () => view,
+      getGame: () => game,
+      isAiming: () => false,
+      isRingOpen: () => false,
+      getActiveSite: () => -1,
+      getOpenModal: () => openModal,
+      getScreenContext: () => screen,
+      getRingElement: () => ringEl as unknown as HTMLElement,
+      onAction: (action, mode) => actions.push({ action, mode, screen }),
+      gamepadEnv: {
+        getGamepads: () => [],
+        window: winTarget,
+        document: fakeDoc,
+        requestAnimationFrame: () => 1,
+        cancelAnimationFrame: () => {},
+      },
+      initialMode: 'mouse',
+    })
+
+    const sendKey = (extra: Record<string, unknown>) => {
+      let prevented = false
+      fakeDoc.dispatch('keydown', {
+        key: 'f',
+        code: 'KeyF',
+        altKey: true,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: false,
+        repeat: false,
+        defaultPrevented: false,
+        target: canvasEl,
+        preventDefault: () => {
+          prevented = true
+        },
+        ...extra,
+      })
+      return prevented
+    }
+
+    const scenarios: { name: 'title' | 'map' | 'battle'; modal: HTMLElement | null }[] = [
+      { name: 'title', modal: null },
+      { name: 'map', modal: atlas as unknown as HTMLElement },
+      { name: 'battle', modal: null },
+    ]
+
+    for (const s of scenarios) {
+      screen = s.name
+      openModal = s.modal
+      const before = actions.length
+
+      // Real macOS Option+F ('ƒ'), Shift+Option+F ('Ï'), standard Alt+F, and synthetic key-only Alt+F
+      equal(sendKey({ key: 'ƒ', code: 'KeyF' }), true, `${s.name} Option+F prevents default`)
+      equal(sendKey({ key: 'Ï', code: 'KeyF', shiftKey: true }), true, `${s.name} Shift+Option+F prevents default`)
+      equal(sendKey({ key: 'f', code: 'KeyF' }), true, `${s.name} Alt+F prevents default`)
+      equal(sendKey({ key: 'f', code: undefined }), true, `${s.name} synthetic Alt+f prevents default`)
+      equal(actions.length, before + 4, `${s.name} triggers 4 fullscreen toggles`)
+      for (const entry of actions.slice(before)) {
+        deepEqual(entry.action, { type: 'fullscreen.toggle' })
+        equal(entry.mode, 'keys')
+        equal(entry.screen, s.name)
+      }
+
+      // Auto-repeat prevents default (no 'ƒ' typing / beep) without emitting another toggle
+      equal(sendKey({ key: 'ƒ', code: 'KeyF', repeat: true }), true, `${s.name} repeat Option+F prevents default`)
+      equal(actions.length, before + 4, `${s.name} repeat does not re-toggle`)
+
+      // Ctrl / Meta chords must NOT trigger fullscreen toggle
+      equal(sendKey({ key: 'ƒ', code: 'KeyF', ctrlKey: true }), false, `${s.name} Ctrl+Option+F ignored`)
+      equal(sendKey({ key: 'ƒ', code: 'KeyF', metaKey: true }), false, `${s.name} Meta+Option+F ignored`)
+      equal(actions.length, before + 4, `${s.name} Ctrl/Meta chords do not toggle`)
+    }
+
+    controller.dispose()
+  } finally {
+    Object.defineProperty(globalThis, 'document', { value: prevDoc, configurable: true })
+  }
+})
+
+test('programmatic Tab / Shift+Tab cycles title, map, and battle controls, skips hidden/inert/closed-dialog/tabindex=-1, and respects editable targets', () => {
+  const prevDoc = globalThis.document
+  const { winTarget, mainEl, canvasEl, ringEl, fakeDoc } = createFakeDom()
+  Object.defineProperty(globalThis, 'document', { value: fakeDoc, configurable: true })
+
+  try {
+    const view = viewport(1280, 720, 1)
+    const game = new Battle()
+
+    const mkFocusable = (tag: string, id: string) => {
+      const el = new FakeElement(tag)
+      el.id = id
+      el.focus = () => {
+        el.focused = true
+        fakeDoc.activeElement = el
+      }
+      return el
+    }
+
+    // Build title/battle/dialog DOM inside mainEl
+    const audioToggle = mkFocusable('button', 'audio-toggle')
+    const fullscreenBtn = mkFocusable('button', 'fullscreen-btn')
+    const closedDialog = Object.assign(new FakeElement('dialog'), { open: false })
+    const dialogResume = mkFocusable('button', 'resume')
+    closedDialog.append(dialogResume)
+
+    const inertWrap = new FakeElement('div')
+    ;(inertWrap as unknown as { inert: boolean }).inert = true
+    const inertBtn = mkFocusable('button', 'inert-btn')
+    inertWrap.append(inertBtn)
+
+    const hiddenWrap = new FakeElement('div')
+    hiddenWrap.hidden = true
+    const hiddenChildBtn = mkFocusable('button', 'hidden-child')
+    hiddenWrap.append(hiddenChildBtn)
+
+    const disabledBtn = mkFocusable('button', 'disabled-btn')
+    disabledBtn.disabled = true
+    const negTabBtn = mkFocusable('button', 'neg-tab-btn')
+    negTabBtn.setAttribute('tabindex', '-1')
+
+    const titleRoot = new FakeElement('section')
+    titleRoot.id = 'title-screen'
+    const titleStart = mkFocusable('button', 'title-start')
+    const titleBriefing = mkFocusable('button', 'title-briefing')
+    const titleReplay = mkFocusable('button', 'title-replay')
+    const titleAchievements = mkFocusable('button', 'title-achievements')
+    titleRoot.append(titleStart, titleBriefing, titleReplay, titleAchievements)
+
+    const speedBtn = mkFocusable('button', 'speed')
+    const pauseBtn = mkFocusable('button', 'pause')
+    speedBtn.hidden = true
+    pauseBtn.hidden = true
+
+    const textInput = mkFocusable('input', 'note-input')
+    textInput.type = 'text'
+    textInput.hidden = true
+
+    canvasEl.focus = () => {
+      canvasEl.focused = true
+      fakeDoc.activeElement = canvasEl
+    }
+
+    mainEl.append(
+      closedDialog,
+      inertWrap,
+      hiddenWrap,
+      disabledBtn,
+      negTabBtn,
+      speedBtn,
+      pauseBtn,
+      textInput,
+      audioToggle,
+      fullscreenBtn,
+      titleRoot,
+    )
+
+    const atlas = new FakeElement('section')
+    atlas.id = 'atlas'
+    const stage1 = mkFocusable('button', 'stage-01')
+    stage1.setAttribute('data-stage', 'stage-01')
+    const talentsOpen = mkFocusable('button', 'talents-open')
+    const mapBack = mkFocusable('button', 'map-back')
+    atlas.append(stage1, talentsOpen, mapBack)
+
+    let screen: 'title' | 'map' | 'battle' = 'title'
+    let openModal: HTMLElement | null = null
+
+    const controller = bindInput({
+      root: mainEl as unknown as HTMLElement,
+      canvas: canvasEl as unknown as HTMLCanvasElement,
+      getView: () => view,
+      getGame: () => game,
+      isAiming: () => false,
+      isRingOpen: () => false,
+      getActiveSite: () => -1,
+      getOpenModal: () => openModal,
+      getScreenContext: () => screen,
+      getRingElement: () => ringEl as unknown as HTMLElement,
+      onAction: () => {},
+      onModeChange: (nextMode) => {
+        if ((nextMode === 'keys' || nextMode === 'gamepad') && screen === 'title' && !openModal) {
+          if (!fakeDoc.activeElement || !titleRoot.contains(fakeDoc.activeElement)) {
+            titleStart.focus()
+          }
+        }
+      },
+      gamepadEnv: {
+        getGamepads: () => [],
+        window: winTarget,
+        document: fakeDoc,
+        requestAnimationFrame: () => 1,
+        cancelAnimationFrame: () => {},
+      },
+      initialMode: 'mouse',
+    })
+
+    const pressTab = (shiftKey = false, target: FakeElement | null = fakeDoc.activeElement ?? canvasEl) => {
+      let prevented = false
+      fakeDoc.dispatch('keydown', {
+        key: 'Tab',
+        code: 'Tab',
+        altKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey,
+        repeat: false,
+        defaultPrevented: false,
+        target,
+        preventDefault: () => {
+          prevented = true
+        },
+      })
+      return prevented
+    }
+
+    const activeId = () => fakeDoc.activeElement?.id ?? null
+
+    // 1. Title screen from mouse mode (body / null): first Tab lands on #title-start (via onModeChange) without skipping ahead
+    fakeDoc.activeElement = null
+    equal(pressTab(false), true)
+    equal(mainEl.dataset.input, 'keys')
+    equal(activeId(), 'title-start')
+
+    // Forward Tab cycles through title controls -> wraps to top-right utility controls -> back to #title-start
+    const titleOrder = ['title-briefing', 'title-replay', 'title-achievements', 'audio-toggle', 'fullscreen-btn', 'title-start']
+    for (const expectedId of titleOrder) {
+      equal(pressTab(false), true)
+      equal(activeId(), expectedId)
+    }
+
+    // Reverse Shift+Tab wraps cleanly backwards
+    const titleReverse = ['fullscreen-btn', 'audio-toggle', 'title-achievements', 'title-replay', 'title-briefing', 'title-start']
+    for (const expectedId of titleReverse) {
+      equal(pressTab(true), true)
+      equal(activeId(), expectedId)
+    }
+
+    // First Shift+Tab from mouse mode lands on last control (#title-achievements)
+    controller.setMode('mouse')
+    fakeDoc.activeElement = null
+    equal(pressTab(true), true)
+    equal(mainEl.dataset.input, 'keys')
+    equal(activeId(), 'title-achievements')
+
+    // Already in keys mode with focus lost (null): Tab -> first control, Shift+Tab -> last control
+    fakeDoc.activeElement = null
+    equal(pressTab(false), true)
+    equal(activeId(), 'audio-toggle')
+    fakeDoc.activeElement = null
+    equal(pressTab(true), true)
+    equal(activeId(), 'title-achievements')
+
+    // Clicking #fullscreen-btn (mouse mode) then pressing Tab lands on #title-start (does not skip to #title-briefing)
+    controller.setMode('mouse')
+    fakeDoc.activeElement = fullscreenBtn
+    equal(pressTab(false, fullscreenBtn), true)
+    equal(activeId(), 'title-start')
+
+    // Clicking #fullscreen-btn (mouse mode) then pressing Shift+Tab steps backward to #audio-toggle
+    controller.setMode('mouse')
+    fakeDoc.activeElement = fullscreenBtn
+    equal(pressTab(true, fullscreenBtn), true)
+    equal(activeId(), 'audio-toggle')
+
+    // Editable target must NOT be swallowed by Tab handler
+    textInput.hidden = false
+    equal(pressTab(false, textInput), false)
+    textInput.hidden = true
+
+    // 2. Map screen (modal): Tab / Shift+Tab cycles strictly inside #atlas
+    screen = 'map'
+    openModal = atlas as unknown as HTMLElement
+    fakeDoc.activeElement = stage1
+    equal(pressTab(false, stage1), true)
+    equal(activeId(), 'talents-open')
+    equal(pressTab(false, talentsOpen), true)
+    equal(activeId(), 'map-back')
+    equal(pressTab(false, mapBack), true)
+    equal(activeId(), 'stage-01')
+    equal(pressTab(true, stage1), true)
+    equal(activeId(), 'map-back')
+
+    // 3. Battle screen: Tab / Shift+Tab cycles visible controls (canvas, speed, pause, audio, fullscreen), skips hidden/inert/closed dialog
+    screen = 'battle'
+    openModal = null
+    titleRoot.hidden = true
+    canvasEl.setAttribute('tabindex', '0')
+    speedBtn.hidden = false
+    pauseBtn.hidden = false
+    fakeDoc.activeElement = null
+    equal(pressTab(false), true)
+    equal(activeId(), canvasEl.id)
+    for (const expectedId of ['speed', 'pause', 'audio-toggle', 'fullscreen-btn', canvasEl.id]) {
+      equal(pressTab(false), true)
+      equal(activeId(), expectedId)
+    }
+    equal(pressTab(true), true)
+    equal(activeId(), 'fullscreen-btn')
+
+    controller.dispose()
+  } finally {
+    Object.defineProperty(globalThis, 'document', { value: prevDoc, configurable: true })
+  }
+})
