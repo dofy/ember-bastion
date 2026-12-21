@@ -5,6 +5,7 @@ import { stoneSpan, grainField, tor } from './greenvale.ts'
 import { winter, frostGrove, iceSpan, snow, snowfield } from './frost.ts'
 import { gloomwood, gloomwoodFloor, gloomwoodGrove, fireflies } from './gloomwood.ts'
 import { caldera, calderaFloor, calderaRim, forgeSmoke, sparks } from './caldera.ts'
+import { expedition, expeditionFloor, expeditionRim, expeditionMotion } from './expeditions.ts'
 import { Brush, random, type Context } from './brush.ts'
 import { bridge, creek, flowerPatch, meadow, trail } from './ground.ts'
 import { frostCrossing, jadeCrossing, rotmireCrossing, rotmireSpan, timberCrossing } from './bridges.ts'
@@ -153,6 +154,7 @@ export function landscape(c: Context, view: View, field: Field) {
   if (winter(field)) snowfield(b, field, reach, view.visible.left)
   else if (gloomwood(field)) gloomwoodFloor(b, field, reach, view.visible.left)
   else if (caldera(field)) calderaFloor(b, field, reach, view)
+  else if (expedition(field)) expeditionFloor(b, field, reach, view)
   else {
     meadow(b, reach, reach)
     if (theme !== 'windmill') {
@@ -189,6 +191,7 @@ export function landscape(c: Context, view: View, field: Field) {
     const p = view.project(crossing)
     b.at(p.x, p.y, 1, () => {
       if (theme === 'causeway') return view.portrait ? rotmireCrossing(b) : rotmireSpan(b)
+      if (theme === 'isles') return view.portrait ? jadeCrossing(b) : stoneSpan(b)
       if (theme === 'span') return view.portrait ? frostCrossing(b) : iceSpan(b)
       if (theme === 'jade') return view.portrait ? jadeCrossing(b) : stoneSpan(b)
       return view.portrait ? timberCrossing(b) : bridge(b)
@@ -197,6 +200,7 @@ export function landscape(c: Context, view: View, field: Field) {
   if (winter(field)) frostGrove(b, view, field)
   else if (gloomwood(field)) gloomwoodGrove(b, view, field)
   else if (caldera(field)) calderaRim(b, view, field)
+  else if (expedition(field)) expeditionRim(b, view, field)
   else grove(b, view, field)
   if (!view.portrait && theme === 'windmill') {
     b.at(54, 370, 0.9, () => marker(b))
@@ -220,10 +224,11 @@ export function landscape(c: Context, view: View, field: Field) {
   c.restore()
 }
 
-export function motion(c: Context, view: View, t: number, field: Field) {
+export function motion(c: Context, view: View, t: number, field: Field, deliveryAge = Infinity) {
   const { gate, stream, bridge: bridgeCenter } = field
   const b = new Brush(c)
   const door = view.project(gate)
+  if (expedition(field)) return expeditionMotion(b, view, field, t, deliveryAge)
   if (caldera(field)) {
     if (field.theme === 'forgegate') forgeSmoke(b, view, door, t)
     for (const s of [-1, 1]) b.at(door.x + s * 61, door.y - 41, 0.78, () => flame(b, t + s + 1))

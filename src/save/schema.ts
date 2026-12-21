@@ -1,5 +1,7 @@
 import {
   storyIds,
+  secrets,
+  type PlayableStageId,
   type StageId,
   type SecretId,
   type Difficulty,
@@ -8,6 +10,8 @@ import {
 } from '../campaign/rules.ts'
 import { earnedStars, readTalents, spentStars, talentAchievement, type Talents } from '../campaign/talents.ts'
 import { restoreBook } from '../bestiary/roster.ts'
+import { secretUnlocks, validFind } from '../campaign/gates.ts'
+export { mainEggIds, secretUnlocks } from '../campaign/gates.ts'
 
 export interface AchievementSaveV2 {
   version: 2
@@ -29,7 +33,7 @@ export type Save = AchievementSaveV2 & {
   talents: Talents
   talentRevision: number
   heroXp: number
-  clears: Partial<Record<StageId, Partial<Record<Mode, Difficulty[]>>>>
+  clears: Partial<Record<PlayableStageId, Partial<Record<Mode, Difficulty[]>>>>
 }
 export function fresh(): Save {
   return {
@@ -99,45 +103,6 @@ function mainStages(raw: unknown, legacy: boolean) {
   ]
 }
 
-// Use stable IDs only. No discovery hints, rewards or story content live in the save.
-export const mainEggIds = new Set([
-  'egg.s01.fluffy_sheep',
-  'egg.s01.waterfall_vault',
-  'egg.s01.windmill_meal',
-  'egg.s02.bridge_warden',
-  'egg.s02.river_skillet',
-  'egg.s03.hay_scarecrow',
-  'egg.s03.sleepy_oak',
-  'egg.s04.seven_beacons',
-  'egg.s04.snow_recruit',
-  'egg.s05.moon_door',
-  'egg.s05.snow_bowling',
-  'egg.s06.frozen_mug',
-  'egg.s06.tally_board',
-  'egg.s07.cloak_rock',
-  'egg.s07.glow_chime',
-  'egg.s08.marsh_lights',
-  'egg.s08.tiny_spider',
-  'egg.s09.elven_bread',
-  'egg.s09.mirror_basin',
-  'egg.s10.lava_fish',
-  'egg.s10.walk_sign',
-  'egg.s11.anvil_sparks',
-  'egg.s11.great_eagles',
-  'egg.s12.fiery_farewell',
-  'egg.s12.horn_banner',
-  'egg.s12.sore_eye',
-])
-
-// Never trust a saved unlock flag. Only recognized main-map finds can open a secret.
-export function secretUnlocks(found: readonly string[]): SecretId[] {
-  const main = new Set(found.filter((id) => mainEggIds.has(id)))
-  const result: SecretId[] = []
-  if (main.has('egg.s01.waterfall_vault') && main.has('egg.s05.moon_door')) result.push('secret-01')
-  if (main.size >= 10) result.push('secret-02')
-  return result
-}
-
 export function decode(value: unknown): Save {
   return decodeRecord(value).save
 }
@@ -172,10 +137,24 @@ export function decodeRecord(value: unknown) {
     }
     s.clears[id] = entry
   }
-  s.easterEggsFound = list(r.easterEggsFound).filter((id) => id.startsWith('egg.'))
-  s.secretStages.unlocked = secretUnlocks(s.easterEggsFound)
-  const cleared = list(object(r.secretStages).cleared)
+  const found = list(r.easterEggsFound)
+  s.secretStages.unlocked = secretUnlocks(found)
+  s.easterEggsFound = found.filter((id) => validFind(id, s.secretStages.unlocked))
+  const saved = object(r.secretStages)
+  const cleared = list(saved.cleared)
   s.secretStages.cleared = s.secretStages.unlocked.filter((id) => cleared.includes(id))
+  const clears = object(r.clears)
+  for (const id of s.secretStages.cleared) {
+    const campaign = list(object(clears[id]).campaign).filter(
+      (key): key is Difficulty => Object.hasOwn(difficulties, key),
+    )
+    if (campaign.length) s.clears[id] = { campaign }
+  }
+  const changed = (before: unknown, after: unknown) => JSON.stringify(before) !== JSON.stringify(after)
+  const gatesChanged = changed(saved.unlocked ?? [], s.secretStages.unlocked) ||
+    changed(saved.cleared ?? [], s.secretStages.cleared) ||
+    changed(r.easterEggsFound ?? [], s.easterEggsFound) ||
+    secrets.some((id) => changed(clears[id], s.clears[id]))
   s.unlocked = counters(r.unlocked)
   s.progress = counters(r.progress)
   if (!legacy) {
@@ -194,5 +173,5 @@ export function decodeRecord(value: unknown) {
   s.sets.bestiarySeen = seen
   const bookChanged = JSON.stringify(sets.bestiarySeen ?? []) !== JSON.stringify(seen) ||
     (s.progress['ach.collection.bestiary'] ?? 0) !== seen.length
-  return { save: s, bookChanged }
+  return { save: s, bookChanged, gatesChanged }
 }

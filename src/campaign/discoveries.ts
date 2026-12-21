@@ -1,6 +1,7 @@
 import { point, type Point, type View, type WaveMarkerOptions } from '../world.ts'
 import type { Field } from './fields.ts'
 import type { Battle } from '../battle/game.ts'
+import { localFinds } from './gates.ts'
 
 const signal = ['egg.s04.seven_beacons', 3, '白狼盖印，山路放行！'] as const
 const chime = ['egg.s07.glow_chime', 4, '森林听见了你的旋律。'] as const
@@ -39,6 +40,8 @@ const clues = {
   fissure: ['egg.s12.fiery_farewell', 6, '王座歇业，花圃开张！'],
   shutter: ['egg.s12.sore_eye', 8, '灰尘太多，风箱请假！'],
   banner: ['egg.s12.horn_banner', 3, '今日并非落幕之时！'],
+  drake: [localFinds['secret-01'], 6, '谁偷拿了我一枚铜板？！'],
+  owl: [localFinds['secret-02'], 5, '群星铭记每一位守望者。'],
 } as const
 const fires = ['west', 'middle', 'east'] as const
 const chimes = ['m1', 'm2', 'm3', 'm4'] as const
@@ -67,6 +70,8 @@ export function landmarks(view: View, theme: Field['theme']) {
     screen: point(view.left + feet.x * view.scale, view.top + feet.y * view.scale),
   })
   const at = (key: Key, x: number, y: number) => spot(key, view.project(point(x, y)))
+  if (theme === 'vault') return [at('drake', 1150, 582)]
+  if (theme === 'isles') return [at('owl', 740, 155)]
   if (theme === 'beacons') {
     const ridge = view.portrait
       ? [at('west', 745, 92), at('middle', 350, 179), at('east', 548, 628)]
@@ -176,6 +181,8 @@ export class Discoveries {
   }
   tap(game: Battle, key: Key, now: number) {
     const [id, threshold, line] = clues[key]
+    if ((key === 'drake' && game.field.theme !== 'vault') ||
+        (key === 'owl' && game.field.theme !== 'isles')) return
     const isBeacon = beacon(key)
     const isChime = mushroom(key)
     const isMarsh = marshLight(key)

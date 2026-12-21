@@ -1,6 +1,7 @@
 import { charm, lights } from './snow-charms.ts'
 import { gloomCharm } from './gloomwood-charms.ts'
 import { calderaCharm } from './caldera-charms.ts'
+import { drake, owl } from './expedition-charms.ts'
 import { beacon, marshLight, mushroom } from '../campaign/discoveries.ts'
 import type { Discoveries, Landmark } from '../campaign/discoveries.ts'
 import { Brush, ink, shade, tau, type Context } from './brush.ts'
@@ -200,6 +201,12 @@ export function scenery(
         : 0
     b.at(feet.x, feet.y, 1, () => {
       switch (key) {
+        case 'drake':
+          drake(b, t, time, state.progress(key, now))
+          break
+        case 'owl':
+          owl(b, t, state.progress(key, now))
+          break
         case 'sign':
         case 'fisher':
         case 'eagles':

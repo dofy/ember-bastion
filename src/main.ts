@@ -52,7 +52,7 @@ import { mountOrders, type BattleOrder } from './orders.ts'
 import { powersOrder } from './battle/hero.ts'
 import { Menu } from './menu.ts'
 import { CampaignStore } from './save/campaign.ts'
-import { first, restricted, modes, difficulties, victoryMapStage, type Orders, type StageId } from './campaign/rules.ts'
+import { available, first, restricted, modes, difficulties, victoryMapStage, type Orders, type PlayableStageId } from './campaign/rules.ts'
 import { Scenes } from './campaign/scene.ts'
 import { mountAtlas } from './campaign/atlas.ts'
 import { mountTalents } from './campaign/dial.ts'
@@ -315,7 +315,7 @@ const store = new CampaignStore()
 let speed = 1
 const briefing = mountBriefing(store, restart, (ok) => audio.playSfx({ type: ok ? 'ui.click' : 'ui.deny' }))
 
-let selectedStage: StageId = first.stage
+let selectedStage: PlayableStageId = first.stage
 let mapReturnTarget: ReturnTarget | null = null
 let mapReturnFocus: HTMLElement | null = null
 const atlas = mountAtlas(store, (stage) => {
@@ -758,7 +758,7 @@ function render(alpha = 0) {
     ctx.drawImage(cache, -left / scale, -top / scale, width / scale, height / scale)
   }
   const t = reduced.matches ? 0 : game.time + game.entryElapsed + alpha * step
-  motion(ctx, view, t, game.field)
+  motion(ctx, view, t, game.field, reduced.matches ? Infinity : game.time - game.lastDelivery)
   const age = discoveries.age
   scenery(ctx, spots, discoveries, age, t, reduced.matches, view.portrait, game.wave)
   if (!whisper.hidden && age >= 2.6) whisper.hidden = true
@@ -1023,6 +1023,11 @@ byId('speed').onclick = byId('pause-speed').onclick = () => sendOrder({ type: 's
 byId('retry').onclick = () => restart(game.mission)
 
 function restart(orders: Orders) {
+  store.refresh()
+  if (!available(orders, store.data)) {
+    audio.playSfx({ type: 'ui.deny' })
+    return
+  }
   closeScout()
   const previous = game.field
   game = createBattle(orders)

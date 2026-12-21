@@ -11,7 +11,7 @@ import { canTargetFoe, type AttackChannel } from './targeting.ts'
 
 const guardChannel: AttackChannel = { type: 'guard' }
 
-import { first, prepare, restricted, type Mission, type Orders, type Progress } from '../campaign/rules.ts'
+import { first, isSecret, prepare, restricted, type Mission, type Orders, type Progress } from '../campaign/rules.ts'
 import { bonus, readTalents, type Talents } from '../campaign/talents.ts'
 
 export type Enemy = {
@@ -138,7 +138,7 @@ export class Battle {
   ice: { from: Point; target: Tower; remaining: number } | null = null
   readonly built = new Map<Site['id'], Tower>()
   // Only enemies past the line participate in combat, even in area queries.
-  private start = entrance()
+  private start: ReturnType<typeof entrance>
   entryElapsed = 0
   awaitingFirstEnemy = false
   approaching: Enemy[] = []
@@ -149,6 +149,7 @@ export class Battle {
   effects: Effect[] = []
   private sequence = 0
   private spawned = 0
+  lastDelivery = -Infinity
   private untilSpawn = 0
   private readonly onEvent: BattleEventListener | undefined
 
@@ -159,6 +160,7 @@ export class Battle {
   ) {
     this.onEvent = onEvent
     this.mission = prepare(order, progress)
+    this.start = entrance(undefined, isSecret(order.stage) ? 64 : 0)
     const levels = readTalents(progress.talents, progress.campaignStars)
     for (const kind of Object.keys(levels) as (keyof Talents)[]) {
       if (kind === 'rain' || kind === 'aid') {
@@ -193,7 +195,7 @@ export class Battle {
   }
 
   setView(view: View) {
-    this.start = entrance(view)
+    this.start = entrance(view, isSecret(this.mission.stage) ? 64 : 0)
   }
 
   // Always start from an unmodified tier, including previews and both Lv4 branches.
@@ -303,6 +305,11 @@ export class Battle {
     this.phase = 'running'
     this.wave++
     const wave = this.mission.waves[this.wave - 1]!
+    if (wave.cargo) {
+      this.gold += wave.cargo
+      this.lastDelivery = this.time
+      this.effect({ x: 206, y: 553 }, 'gold', wave.cargo)
+    }
     this.awaitingFirstEnemy = this.wave === 1
     this.spawned = 1
     this.untilSpawn = wave.gap

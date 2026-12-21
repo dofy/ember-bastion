@@ -1,7 +1,7 @@
 import { drawChart } from '../art/chart.ts'
 import { DRAG_THRESHOLD_PX } from '../input/pointer.ts'
 import { point, type Point } from '../world.ts'
-import { available, chapters, chapterOf, first, stages, type StageId } from './rules.ts'
+import { available, chapters, chapterOf, first, stages, type PlayableStageId } from './rules.ts'
 import { computeAtlasPanClamp, computeAtlasPanRange, type AtlasRect } from './atlas-clamp.ts'
 import type { CampaignStore } from '../save/campaign.ts'
 import './atlas.css'
@@ -21,7 +21,7 @@ const symbols = `<svg viewBox="0 0 70 78" aria-hidden="true">
  <path d="M27 34L33 36L31 40L27 39ZM43 34L37 36L39 40L43 39Z" fill="#361e0c"/></g>
  <path class="flame" d="M38 18Q38 26 28 33L27 27Q15 44 35 48Q53 44 38 18Z" fill="#ffefae"/>
 </svg>`
-export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) {
+export function mountAtlas(store: CampaignStore, select: (id: PlayableStageId) => void) {
   let pan = point(0, 0)
   let limits = point(0, 0)
   let pannable = false
@@ -346,7 +346,7 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     clearDrag(e.type === 'pointercancel')
   }
   chart.onpointerup = chart.onpointercancel = chart.onpointerleave = chart.onlostpointercapture = endDrag
-  function show(current: StageId) {
+  function show(current: PlayableStageId) {
     store.refresh()
     page = chapterOf(current)
     const { title, stages: chapter } = chapters[page]!
