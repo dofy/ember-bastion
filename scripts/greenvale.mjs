@@ -180,4 +180,136 @@ export async function chapter({
   for (const badge of ['heroic', 'iron'])
     assert.deepEqual(after.challengeBadges[badge], ['stage-01', 'stage-02', 'stage-03'])
   console.log(label, 'offline reload: 9 stars, 6 badges, 7 discoveries, XP 50')
+  await controller({ page, touch, frames, capture, text, gold, label, view })
+}
+
+// A fresh emulated standard pad after all pure-touch victories. Only the browser
+// device API changes. Inputs still use the production poll loop and router.
+async function controller({ page, touch, frames, capture, text, gold, label, view }) {
+  await page.evaluate(() => {
+    const buttons = Array.from({ length: 17 }, () => ({ pressed: false, value: 0 }))
+    const pad = { buttons, axes: [0, 0, 0, 0], connected: true, index: 0, mapping: 'standard' }
+    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [pad] })
+    window.dispatchEvent(new Event('gamepadconnected'))
+  })
+  const press = (key) =>
+    page.evaluate((index) => {
+      const b = navigator.getGamepads()[0].buttons[index]
+      b.pressed = true
+      b.value = 1
+      window.advanceFrames(2)
+      b.pressed = false
+      b.value = 0
+      window.advanceFrames(1)
+    }, key)
+  const A = 0,
+    B = 1,
+    LB = 4,
+    Y = 3,
+    START = 9,
+    LEFT = 14,
+    RIGHT = 15
+  const active = () =>
+    page.evaluate(
+      () =>
+        document.activeElement.dataset.stage ||
+        document.activeElement.id ||
+        document.activeElement.dataset.mode,
+    )
+  const input = () => page.locator('main').getAttribute('data-input')
+  const pixels = () => page.locator('main > canvas').evaluate((c) => c.toDataURL())
+  const visible = (selector) => page.locator(selector).isVisible()
+  await touch('#map-open')
+  assert.equal(await input(), 'touch')
+  assert.equal(await active(), 'stage-01')
+  await press(RIGHT)
+  assert.equal(await active(), 'stage-02')
+  assert.equal(await input(), 'gamepad')
+  await press(A)
+  assert.equal(await text('#stage-name'), '碧石古桥')
+  await press(Y)
+  await press(LB)
+  await press(B)
+  assert.equal(await active(), 'stage-02')
+  await press(A)
+  await page.keyboard.press('Escape')
+  assert.equal(await active(), 'stage-02')
+  assert.equal(await input(), 'keys')
+  if (label === '1280x720@1') {
+    const b = await page.locator(flag('stage-03')).boundingBox()
+    await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2)
+    assert.equal(await input(), 'mouse')
+    assert.equal(await text('#stage-name'), '金穗堡垒')
+    await touch('#brief-back')
+    assert.equal(await active(), 'stage-03')
+    await press(LEFT)
+  }
+  await press(A)
+  assert.equal(await active(), 'campaign')
+  await press(LEFT)
+  assert.equal(await active(), 'deploy')
+  await press(A)
+  assert(!(await visible('dialog')))
+  assert.equal(await gold(), 285)
+  assert.equal(await text('#wave'), '0 / 7')
+  await press(RIGHT)
+  assert.equal(await text('#input-focus'), '柳坡')
+  const p = view.screen(stages['stage-02'].field.sites[0])
+  const focus = await page
+    .locator('#input-focus')
+    .evaluate((el) => [parseFloat(el.style.left), parseFloat(el.style.top)])
+  assert(Math.abs(p.x - focus[0]) < 0.1 && Math.abs(p.y - focus[1]) < 0.1, label + ' focus drift')
+  await press(A)
+  assert.equal(await page.locator('#ring').getAttribute('aria-label'), '柳坡塔位')
+  await press(A)
+  assert.equal(await gold(), 285)
+  await press(A)
+  assert.equal(await gold(), 215)
+  await press(LB)
+  assert.equal(await text('#speed'), '2×')
+  await press(Y)
+  await frames(7)
+  await press(START)
+  assert.equal(await active(), 'resume')
+  const frozen = await pixels()
+  await press(LEFT)
+  if (await visible('#dialog-fullscreen-btn')) {
+    assert.equal(await active(), 'dialog-fullscreen-btn')
+    await press(LEFT)
+  }
+  assert.equal(await active(), 'map-open')
+  await press(A)
+  assert.equal(await active(), 'stage-02')
+  await capture('controller-map')
+  await press(Y)
+  await press(LB)
+  await press(A)
+  await frames(80)
+  await press(B)
+  assert.equal(await active(), 'stage-02')
+  await press(B)
+  assert.equal(await active(), 'map-open')
+  assert.equal(await text('#wave'), '1 / 7')
+  assert.equal(await text('#speed'), '2×')
+  assert(frozen === (await pixels()), label + ' combat advanced under map')
+  await press(START)
+  assert(!(await visible('dialog')))
+  await frames(5)
+  assert(frozen !== (await pixels()), label + ' battle failed to resume')
+  await press(START)
+  await touch('#retry')
+  await press(Y)
+  for (let i = 0; i < 12 && !(await visible('dialog')); i++) await frames(60)
+  assert.equal(await text('dialog h1'), '城门失守')
+  assert.equal(await active(), 'retry')
+  await press(LEFT)
+  if ((await active()) === 'dialog-fullscreen-btn') await press(LEFT)
+  assert.equal(await active(), 'map-open')
+  await press(A)
+  assert.equal(await active(), 'stage-02')
+  await press(B)
+  assert.equal(await active(), 'map-open')
+  assert.equal(await text('dialog h1'), '城门失守')
+  assert(!(await visible('#resume')))
+  console.log(label, 'simulated controller map, focus, deploy, tower, LB, pause, back, resume, result passed')
 }

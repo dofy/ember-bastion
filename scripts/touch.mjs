@@ -250,6 +250,27 @@ async function run(width, height, dpr, insets) {
   await checkButtons()
   await capture('map')
   assert(await page.locator('[data-stage=stage-02]').isDisabled())
+  if (insets && width <= 390) {
+    const flag = await box('[data-stage=stage-01]')
+    const x = Math.round(flag.x + flag.width / 2)
+    const y = Math.round(flag.y + flag.height / 2)
+    const cdp = await context.newCDPSession(page)
+    for (const [type, delta] of [
+      ['touchStart', 0],
+      ['touchMove', 28],
+      ['touchMove', 62],
+      ['touchEnd', 0],
+    ]) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: type === 'touchEnd' ? [] : [{ x: x + delta, y }],
+      })
+    }
+    await cdp.detach()
+    assert(await page.locator('#atlas').isVisible(), label + ' drag triggered deployment')
+    const moved = (await box('[data-stage=stage-01]')).x - flag.x
+    assert(moved > 0 && moved <= width * 0.04 + 1, label + ' unbounded map drag')
+  }
   await touch('[data-stage=stage-01]')
   await checkButtons()
   await touch('#brief-back')
@@ -730,6 +751,16 @@ async function run(width, height, dpr, insets) {
       if (paused) {
         await frames(30)
         assert(frozen === (await still()))
+        await touch('#map-open')
+        await page.keyboard.press('ArrowLeft')
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'map-back')
+        await page.keyboard.press('Alt+f')
+        assert(await page.locator('#fullscreen-tip').isVisible())
+        await frames(20)
+        await touch('#fullscreen-tip-close')
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'map-back')
+        assert(frozen === (await still()))
+        await touch('#map-back')
         await touch('#resume')
       }
       await frames(10)
@@ -742,6 +773,7 @@ async function run(width, height, dpr, insets) {
   await context.close()
 }
 try {
+  let runs = 0
   for (const args of smoke
     ? [[390, 844, 2, { top: 47, bottom: 34 }]]
     : [
@@ -758,8 +790,12 @@ try {
         [844, 390, 2, { left: 47, right: 47, bottom: 21 }],
       ]) {
     if (process.env.EMBER_VIEW && args.slice(0, 3).join('x') !== process.env.EMBER_VIEW) continue
-    if (!safeOnly || args[3]) await run(...args)
+    if (!safeOnly || args[3]) {
+      await run(...args)
+      runs++
+    }
   }
+  assert(runs > 0, 'No matching touch test viewport')
 } finally {
   await browser.close()
   await server?.close()

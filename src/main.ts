@@ -50,17 +50,20 @@ const audioControl = mountAudioControl(audio, { container: main })
 const scenes = new Scenes()
 // The fullscreen guide is a non-native modal. Isolate its keyboard focus, too.
 const behindTip: HTMLElement[] = []
+let tipReturnFocus: HTMLElement | null = null
 const pwa = mountPwaControls({
   container: main,
   pauseDialog: dialog,
   onResize: resize,
-  isBattleActive: () => scenes.screen === 'battle' && game.wave > 0 && !game.ended,
+  // A visit to the map can still return to a paused battle.
+  isBattleActive: () => game.wave > 0 && !game.ended,
   onPlayUiSound: (sfx) => audio.play(sfx),
   onBeforeTipOpen: () => {
     menu.close()
     audioControl.close()
     scenes.open('fullscreen')
     if (dialog.open) {
+      tipReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
       dialog.close()
     }
     for (const child of main.children) {
@@ -77,7 +80,9 @@ const pwa = mountPwaControls({
     for (const el of behindTip.splice(0)) el.inert = false
     scenes.back()
     if (scenes.top) dialog.showModal()
-    audio.setPaused(!scenes.fighting && scenes.top !== 'result')
+    tipReturnFocus?.focus({ preventScroll: true })
+    tipReturnFocus = null
+    audio.setPaused(scenes.screen === 'battle' && !scenes.fighting && scenes.top !== 'result')
     syncClock()
     input.sync()
   },
