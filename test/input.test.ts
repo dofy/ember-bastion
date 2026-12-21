@@ -1752,17 +1752,55 @@ test('programmatic Tab / Shift+Tab cycles title, map, and battle controls, skips
     equal(pressTab(true), true)
     equal(activeId(), 'title-achievements')
 
-    // Clicking #fullscreen-btn (mouse mode) then pressing Tab lands on #title-start (does not skip to #title-briefing)
+    // Clicking #fullscreen-btn (mouse mode) then pressing Shift alone must NOT switch mode or steal focus;
+    // subsequent Shift+Tab steps directly backward to #audio-toggle.
+    const pressMod = (key: string, code: string, target: FakeElement) => {
+      let prevented = false
+      fakeDoc.dispatch('keydown', {
+        key,
+        code,
+        altKey: key === 'Alt',
+        ctrlKey: key === 'Control',
+        metaKey: key === 'Meta',
+        shiftKey: key === 'Shift',
+        repeat: false,
+        defaultPrevented: false,
+        target,
+        preventDefault: () => {
+          prevented = true
+        },
+      })
+      return prevented
+    }
+    controller.setMode('mouse')
+    fakeDoc.activeElement = fullscreenBtn
+    for (const [key, code] of [
+      ['Shift', 'ShiftLeft'],
+      ['Control', 'ControlLeft'],
+      ['Alt', 'AltLeft'],
+      ['Meta', 'MetaLeft'],
+    ] as const) {
+      equal(pressMod(key, code, fullscreenBtn), false)
+      equal(mainEl.dataset.input, 'mouse')
+      equal(activeId(), 'fullscreen-btn')
+    }
+    equal(pressTab(true, fullscreenBtn), true)
+    equal(mainEl.dataset.input, 'keys')
+    equal(activeId(), 'audio-toggle')
+
+    // Clicking #fullscreen-btn (mouse mode) then pressing Tab preserves prevIdx and steps directly to #title-start
     controller.setMode('mouse')
     fakeDoc.activeElement = fullscreenBtn
     equal(pressTab(false, fullscreenBtn), true)
     equal(activeId(), 'title-start')
 
-    // Clicking #fullscreen-btn (mouse mode) then pressing Shift+Tab steps backward to #audio-toggle
+    // Clicking #audio-toggle (mouse mode) then pressing forward Tab steps directly to #fullscreen-btn
+    // (must NOT be hijacked to #title-start or skip #fullscreen-btn even if onModeChange tries to refocus)
     controller.setMode('mouse')
-    fakeDoc.activeElement = fullscreenBtn
-    equal(pressTab(true, fullscreenBtn), true)
-    equal(activeId(), 'audio-toggle')
+    fakeDoc.activeElement = audioToggle
+    equal(pressTab(false, audioToggle), true)
+    equal(mainEl.dataset.input, 'keys')
+    equal(activeId(), 'fullscreen-btn')
 
     // Editable target must NOT be swallowed by Tab handler
     textInput.hidden = false

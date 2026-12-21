@@ -1568,7 +1568,7 @@ const input = bindInput({
     if (waveScout.open && !waveScout.armed && nextMode !== 'mouse') closeScout()
     if ((nextMode === 'keys' || nextMode === 'gamepad') && scenes.screen === 'title' && !getOpenModal()) {
       const active = document.activeElement
-      if (!(active instanceof HTMLElement && titleScreen.root.contains(active))) {
+      if (!(active instanceof HTMLElement && getModalFocusables(main).includes(active))) {
         titleScreen.focusPrimary()
       }
     }
