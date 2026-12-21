@@ -1,0 +1,176 @@
+import {
+  storyIds,
+  type StageId,
+  type SecretId,
+  type Difficulty,
+  type Mode,
+  difficulties,
+} from '../campaign/rules.ts'
+
+export interface AchievementSaveV2 {
+  version: 2
+  campaignStars: Partial<Record<StageId, number>>
+  challengeBadges: { heroic: StageId[]; iron: StageId[] }
+  secretStages: { unlocked: SecretId[]; cleared: SecretId[] }
+  easterEggsFound: string[]
+  unlocked: Record<string, number>
+  progress: Record<string, number>
+  sets: {
+    bossesDefeated: string[]
+    lv4BranchesBuilt: string[]
+    veteranStagesCleared: StageId[]
+    bestiarySeen: string[]
+    heroesClearedWith: string[]
+  }
+}
+export type Save = AchievementSaveV2 & {
+  heroXp: number
+  clears: Partial<Record<StageId, Partial<Record<Mode, Difficulty[]>>>>
+}
+export function fresh(): Save {
+  return {
+    version: 2,
+    heroXp: 0,
+    campaignStars: {},
+    clears: {},
+    challengeBadges: { heroic: [], iron: [] },
+    secretStages: { unlocked: [], cleared: [] },
+    easterEggsFound: [],
+    unlocked: {},
+    progress: {},
+    sets: {
+      bossesDefeated: [],
+      lv4BranchesBuilt: [],
+      veteranStagesCleared: [],
+      bestiarySeen: [],
+      heroesClearedWith: [],
+    },
+  }
+}
+
+const legacyIds: Record<string, StageId> = {
+  'stage-1': 'stage-01',
+  'stage-2': 'stage-02',
+  'stage-3': 'stage-04',
+  'stage-4': 'stage-05',
+  'stage-5': 'stage-07',
+  'stage-6': 'stage-08',
+  'stage-7': 'stage-11',
+  'stage-8': 'stage-12',
+}
+function object(raw: unknown): Record<string, unknown> {
+  return raw !== null && typeof raw === 'object' && !Array.isArray(raw)
+    ? (raw as Record<string, unknown>)
+    : {}
+}
+function list(raw: unknown): string[] {
+  return Array.isArray(raw)
+    ? [...new Set(raw.filter((s): s is string => typeof s === 'string' && /^[a-z0-9._-]{1,80}$/.test(s)))]
+    : []
+}
+function counters(raw: unknown) {
+  return Object.fromEntries(
+    Object.entries(object(raw)).filter(
+      (entry): entry is [string, number] =>
+        /^ach\.[a-z0-9_.]+$/.test(entry[0]) &&
+        typeof entry[1] === 'number' &&
+        Number.isSafeInteger(entry[1]) &&
+        entry[1] >= 0,
+    ),
+  )
+}
+function stageId(raw: string, legacy: boolean): StageId | undefined {
+  if (legacy && Object.hasOwn(legacyIds, raw)) return legacyIds[raw]
+  return storyIds.find((id) => id === raw)
+}
+function mainStages(raw: unknown, legacy: boolean) {
+  return [
+    ...new Set(
+      list(raw)
+        .map((id) => stageId(id, legacy))
+        .filter((s) => s !== undefined),
+    ),
+  ]
+}
+
+// Use stable IDs only. No discovery hints, rewards or story content live in the save.
+const mainEggIds = new Set([
+  'egg.s01.fluffy_sheep',
+  'egg.s01.waterfall_vault',
+  'egg.s01.windmill_meal',
+  'egg.s02.bridge_warden',
+  'egg.s02.river_skillet',
+  'egg.s03.hay_scarecrow',
+  'egg.s03.sleepy_oak',
+  'egg.s04.seven_beacons',
+  'egg.s04.snow_recruit',
+  'egg.s05.moon_door',
+  'egg.s05.snow_bowling',
+  'egg.s06.frozen_mug',
+  'egg.s06.tally_board',
+  'egg.s07.cloak_rock',
+  'egg.s07.glow_chime',
+  'egg.s08.marsh_lights',
+  'egg.s08.tiny_spider',
+  'egg.s09.elven_bread',
+  'egg.s09.mirror_basin',
+  'egg.s10.lava_fish',
+  'egg.s10.walk_sign',
+  'egg.s11.anvil_sparks',
+  'egg.s11.great_eagles',
+  'egg.s12.fiery_farewell',
+  'egg.s12.horn_banner',
+  'egg.s12.sore_eye',
+])
+
+// Never trust a saved unlock flag. Only recognized main-map finds can open a secret.
+export function secretUnlocks(found: readonly string[]): SecretId[] {
+  const main = new Set(found.filter((id) => mainEggIds.has(id)))
+  const result: SecretId[] = []
+  if (main.has('egg.s01.waterfall_vault') && main.has('egg.s05.moon_door')) result.push('secret-01')
+  if (main.size >= 10) result.push('secret-02')
+  return result
+}
+
+export function decode(value: unknown): Save {
+  const r = object(value)
+  const legacy = r.version === 1
+  if (!legacy && r.version !== 2) throw new Error('Unsupported save format')
+  const s = fresh()
+  if (typeof r.heroXp === 'number' && Number.isSafeInteger(r.heroXp) && r.heroXp >= 0)
+    s.heroXp = Math.min(90, r.heroXp)
+  for (const [key, stars] of Object.entries(object(r.campaignStars ?? (legacy ? r.stars : null)))) {
+    const id = stageId(key, legacy)
+    if (id && typeof stars === 'number' && Number.isInteger(stars) && stars >= 1 && stars <= 3)
+      s.campaignStars[id] = Math.max(stars, s.campaignStars[id] ?? 0)
+  }
+  const badges = object(r.challengeBadges)
+  for (const mode of ['heroic', 'iron'] as const)
+    s.challengeBadges[mode] = mainStages(badges[mode], legacy).filter((id) => s.campaignStars[id] === 3)
+  for (const [key, payload] of Object.entries(object(r.clears))) {
+    const id = stageId(key, legacy)
+    if (!id || !s.campaignStars[id]) continue
+    const record = object(payload)
+    const entry: Save['clears'][StageId] = {}
+    for (const mode of ['campaign', 'heroic', 'iron'] as const) {
+      if (mode !== 'campaign' && !s.challengeBadges[mode].includes(id)) continue
+      const values = list(record[mode]).filter(
+        (item): item is Difficulty =>
+          Object.hasOwn(difficulties, item) && (mode === 'campaign' || item === 'normal'),
+      )
+      if (values.length) entry[mode] = values
+    }
+    s.clears[id] = entry
+  }
+  s.easterEggsFound = list(r.easterEggsFound).filter((id) => id.startsWith('egg.'))
+  s.secretStages.unlocked = secretUnlocks(s.easterEggsFound)
+  const cleared = list(object(r.secretStages).cleared)
+  s.secretStages.cleared = s.secretStages.unlocked.filter((id) => cleared.includes(id))
+  s.unlocked = counters(r.unlocked)
+  s.progress = counters(r.progress)
+  const sets = object(r.sets)
+  for (const k of ['bossesDefeated', 'lv4BranchesBuilt', 'bestiarySeen', 'heroesClearedWith'] as const)
+    s.sets[k] = list(sets[k])
+  s.sets.veteranStagesCleared = mainStages(sets.veteranStagesCleared, legacy)
+  return s
+}

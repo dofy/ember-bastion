@@ -23,8 +23,17 @@ export class Warden {
   pos = onRoad(routeLength * 0.7)
   destination = this.pos
   look = point(this.pos.x - 30, this.pos.y)
-  hp = 145
-  xp = 0
+  hp: number
+  xp: number
+  readonly levelCap: number
+  constructor(xp = 0, levelCap = 10) {
+    this.levelCap = Math.max(1, Math.min(10, levelCap))
+    this.xp = Math.max(0, Math.min(this.maxXp, xp))
+    this.hp = this.maxHp
+  }
+  get maxXp() {
+    return (this.levelCap - 1) * 10
+  }
   revive = 0
   cool = 0
   swing = 0
@@ -32,7 +41,7 @@ export class Warden {
   buff = 0
   cooldown: Record<Power, number> = { move: 0, slash: 0, horn: 0, rain: 0, aid: 0 }
   get level() {
-    return Math.min(10, 1 + Math.floor(this.xp / 10))
+    return Math.min(this.levelCap, 1 + Math.floor(this.xp / 10))
   }
   get maxHp() {
     return 145 + (this.level - 1) * 12
@@ -42,7 +51,7 @@ export class Warden {
   }
   earn(personal: boolean) {
     const was = this.maxHp
-    this.xp = Math.min(90, this.xp + (personal ? 2 : 1))
+    this.xp = Math.min(this.maxXp, this.xp + (personal ? 2 : 1))
     if (this.hp > 0) this.hp += this.maxHp - was
     return was < this.maxHp
   }

@@ -1,6 +1,7 @@
 import { distance, point, type Point } from '../world.ts'
 import { foes } from './roster.ts'
-import { nearestRoad } from './path.ts'
+import { restricted } from '../campaign/rules.ts'
+import { nearestRoad, onRoad, routeLength } from './path.ts'
 import { powers, type Power } from './hero.ts'
 import type { Battle, Enemy, Guard } from './game.ts'
 
@@ -22,7 +23,7 @@ export function guards(pos: Point, hp: number, count: number): Guard[] {
 
 export function canAim(game: Battle, power: Power) {
   const h = game.hero
-  if (game.ended || h.cooldown[power] > 0) return false
+  if (game.ended || restricted(game.mission.mode, power) || h.cooldown[power] > 0) return false
   if (power !== 'move' && game.phase !== 'running') return false
   return power === 'rain' || power === 'aid' || h.hp > 0
 }
@@ -93,7 +94,29 @@ export function applyPower(game: Battle, power: Power, p: Point) {
 
 export function updatePowers(game: Battle, dt: number, blocked: Set<Enemy>) {
   const h = game.hero
+  const down = h.hp <= 0
   h.tick(dt)
+  if (down && h.hp > 0) {
+    // Return toward the gate when the old post is overrun. If the whole
+    // approach is occupied, use the point with the greatest clearance.
+    const clearance = (p: Point) =>
+      game.enemies.reduce((d, e) => (e.hp > 0 ? Math.min(d, distance(e.pos, p)) : d), Infinity)
+    if (clearance(h.pos) < 100) {
+      let gap = -1
+      for (const fraction of [0.88, 0.95, 0.78, 0.68, 0.58]) {
+        const p = onRoad(routeLength * fraction)
+        const free = clearance(p)
+        if (free > gap) {
+          gap = free
+          h.pos = p
+        }
+        if (free >= 100) break
+      }
+    }
+    h.destination = h.pos
+    h.look = point(h.pos.x - 30, h.pos.y)
+    game.effect(h.pos, 'heal')
+  }
   if (game.meteors.length)
     game.meteors = game.meteors.filter((m) => {
       if (m.target && m.target.hp > 0) m.pos = m.target.pos

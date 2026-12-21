@@ -5,9 +5,12 @@ import { Warden, approach, heroId, type Power } from './hero.ts'
 import { applyPower, guards, updatePowers, type Lava, type Meteor, type Reinforcements } from './abilities.ts'
 import type { BattleEvent, BattleEventListener, DamageSource } from './events.ts'
 import { nearestRoad, onRoad, routeLength } from './path.ts'
-import { foes, towers, waves, type FoeKind, type TowerKind } from './roster.ts'
+import { foes, towers, type FoeKind, type TowerKind } from './roster.ts'
+
+import { first, prepare, type Mission, type Orders, type Progress } from '../campaign/rules.ts'
 
 export type Enemy = {
+  maxHp?: number
   id: number
   kind: FoeKind
   hp: number
@@ -91,14 +94,15 @@ export function attackDamage(kind: TowerKind, foe: FoeKind) {
 }
 
 export class Battle {
-  readonly hero = new Warden()
+  readonly hero: Warden
+  readonly mission: Mission
   aid: Reinforcements[] = []
   meteors: Meteor[] = []
   lava: Lava[] = []
   phase: Phase = 'ready'
   time = 0
-  lives = 20
-  gold = 250
+  lives: number
+  gold: number
   wave = 0
   untilWave = 0
   kills = 0
@@ -111,8 +115,16 @@ export class Battle {
   private untilSpawn = 0
   private readonly onEvent: BattleEventListener | undefined
 
-  constructor(onEvent?: BattleEventListener) {
+  constructor(
+    onEvent?: BattleEventListener,
+    order: Orders = first,
+    progress: Progress = { campaignStars: {}, heroXp: 0 },
+  ) {
     this.onEvent = onEvent
+    this.mission = prepare(order, progress)
+    this.lives = this.mission.lives
+    this.gold = this.mission.gold
+    this.hero = new Warden(this.mission.heroXp, this.mission.levelCap)
   }
 
   private emit(event: BattleEvent) {
@@ -130,6 +142,7 @@ export class Battle {
   }
 
   build(id: Site['id'], kind: TowerKind) {
+    if (!this.mission.towers.includes(kind)) return false
     const spec = forms[kind][0]!
     const site = sites.find((s) => s.id === id)
     if (!site || this.ended || this.built.has(id) || this.gold < spec.cost) return false
@@ -156,7 +169,7 @@ export class Battle {
 
   upgrade(id: Site['id'], action: Upgrade = 'upgrade') {
     const tower = this.built.get(id)
-    if (!tower || this.ended) return false
+    if (!tower || this.ended || !this.mission.towers.includes(tower.kind)) return false
     const form = nextForm(tower.form, action)
     if (!form || form.cost > this.gold) return false
     this.gold -= form.cost
@@ -208,7 +221,7 @@ export class Battle {
   }
 
   launch(early = true) {
-    if (!this.canLaunch || this.wave >= waves.length) return false
+    if (!this.canLaunch || this.wave >= this.mission.waves.length) return false
     if (early) this.gold += this.bonus
     this.untilWave = 0
     this.phase = 'running'
@@ -226,13 +239,15 @@ export class Battle {
   private spawn(kind: FoeKind) {
     const id = ++this.sequence
     const lane = [0, 10, -10, 5, -5][id % 5]!
+    const maxHp = Math.round(foes[kind].hp * this.mission.hpScale)
     this.enemies.push({
       kind,
       id,
       lane,
       pos: onRoad(0, lane),
       progress: 0,
-      hp: foes[kind].hp,
+      hp: maxHp,
+      maxHp,
       attack: 0,
       heal: 1.75,
       hit: 0,
@@ -341,8 +356,9 @@ export class Battle {
       if (e.kind === 'shaman' && (e.heal -= dt) <= 0) {
         e.heal = 3
         for (const ally of this.enemies) {
-          if (ally.hp > 0 && ally.hp < foes[ally.kind].hp && distance(ally.pos, e.pos) <= 95) {
-            ally.hp = Math.min(foes[ally.kind].hp, ally.hp + 18)
+          const maxHp = ally.maxHp ?? foes[ally.kind].hp
+          if (ally.hp > 0 && ally.hp < maxHp && distance(ally.pos, e.pos) <= 95) {
+            ally.hp = Math.min(maxHp, ally.hp + 18)
             this.effect(ally.pos, 'heal')
           }
         }
@@ -369,11 +385,11 @@ export class Battle {
         this.launch(false)
       } else this.untilWave -= dt
     }
-    const wave = waves[this.wave - 1]
+    const wave = this.mission.waves[this.wave - 1]
     if (wave && this.spawned < wave.units.length && (this.untilSpawn -= dt) <= 0) {
       this.spawn(wave.units[this.spawned++]!)
       this.untilSpawn += wave.gap
-      if (this.spawned === wave.units.length && this.wave < waves.length) this.untilWave = 12
+      if (this.spawned === wave.units.length && this.wave < this.mission.waves.length) this.untilWave = 12
     }
     for (const e of this.enemies) afflict(this, e, dt)
     this.projectiles(dt)
@@ -392,7 +408,7 @@ export class Battle {
       this.emit({ type: 'battle.lose', wave: this.wave })
     } else if (
       wave &&
-      this.wave === waves.length &&
+      this.wave === this.mission.waves.length &&
       this.spawned === wave.units.length &&
       !this.enemies.length
     ) {
