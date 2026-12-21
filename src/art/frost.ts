@@ -102,7 +102,6 @@ export function snowfield(b: Brush, field: Field, reach: number) {
         r(-0.75, 0.75),
       )
     }
-    b.at(field.bridge.x, field.bridge.y, 1, () => iceSpan(b))
   }
 }
 
