@@ -2,7 +2,8 @@ import type { BattleEvent, TowerKind } from '../battle/events.ts'
 import type { Battle } from '../battle/game.ts'
 import { bookProgress, bosses, formId, specializations } from '../bestiary/roster.ts'
 import { starsFor, storyIds } from '../campaign/rules.ts'
-import { mainEggIds, secretUnlocks, type Save } from '../save/schema.ts'
+import { localFinds, mainEggIds, secretUnlocks } from '../campaign/gates.ts'
+import type { Save } from '../save/schema.ts'
 import { entries, type AchievementId, type Entry } from './catalog.ts'
 
 export { bookProgress }
@@ -44,12 +45,11 @@ export function reconcile(save: Save, instant: AchievementId[] = []): Entry[] {
   const found = new Set(save.easterEggsFound.filter((id) => mainEggIds.has(id)))
   const mainCount = found.size
   secretStages.unlocked = secretUnlocks([...found])
-  const secrets = [
-    ['secret-01', 'egg.sec01.sleeping_drake'],
-    ['secret-02', 'egg.sec02.constellation_owl'],
-  ] as const
-  for (const [stage, id] of secrets)
-    if (secretStages.unlocked.includes(stage) && save.easterEggsFound.includes(id)) found.add(id)
+  secretStages.cleared = secretStages.unlocked.filter((stage) => secretStages.cleared.includes(stage))
+  for (const stage of secretStages.unlocked) {
+    const id = localFinds[stage]
+    if (save.easterEggsFound.includes(id)) found.add(id)
+  }
   for (const id of storyIds)
     if (save.clears[id]?.campaign?.includes('veteran')) include(sets.veteranStagesCleared, id)
   const veterans = count(sets.veteranStagesCleared, storyIds)
@@ -69,7 +69,8 @@ export function reconcile(save: Save, instant: AchievementId[] = []): Entry[] {
     'ach.collection.bestiary': bookProgress(sets.bestiarySeen),
     'ach.challenge.greenvale_3star': storyIds.slice(0, 3).filter((id) => stars[id] === 3).length,
     'ach.challenge.all_36_stars': earned,
-    'ach.challenge.veteran_one': Number(veterans > 0),
+    'ach.challenge.veteran_one': Number(veterans > 0 ||
+      secretStages.cleared.some((stage) => save.clears[stage]?.campaign?.includes('veteran'))),
     'ach.challenge.veteran_all': veterans,
     'ach.challenge.heroic_one': Number(heroic > 0),
     'ach.challenge.heroic_all': heroic,
@@ -166,7 +167,8 @@ export class AchievementRun {
           awards.push('ach.combat.early_waves')
         if (game.mission.mode !== 'campaign') break
         if (game.lives === 1) awards.push('ach.combat.one_hp_win')
-        if (!this.leaks && starsFor(game.lives) === 3) awards.push('ach.challenge.perfect_stage')
+        if (!this.leaks && storyIds.some((id) => id === game.mission.stage) && starsFor(game.lives) === 3)
+          awards.push('ach.challenge.perfect_stage')
         if (this.used.size === 1 && this.used.has('bow')) awards.push('ach.challenge.only_archer')
         if (this.used.size === 2 && this.used.has('camp') && this.used.has('mortar'))
           awards.push('ach.challenge.steel_powder')

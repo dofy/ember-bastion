@@ -18,7 +18,7 @@ export type Field = ReturnType<typeof measureRoad> & {
   stream: typeof stream
   bridge: Point | null
   theme: 'windmill' | 'jade' | 'wheat' | 'beacons' | 'span' | 'citadel' | 'ruins' | 'causeway' | 'grove'
-    | 'cinderrock' | 'forgegate' | 'throne'
+    | 'cinderrock' | 'forgegate' | 'throne' | 'vault' | 'isles'
 }
 export const millField: Field = {
   theme: 'windmill',

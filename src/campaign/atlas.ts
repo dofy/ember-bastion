@@ -1,7 +1,9 @@
 import { drawChart } from '../art/chart.ts'
 import { DRAG_THRESHOLD_PX } from '../input/pointer.ts'
 import { point, type Point } from '../world.ts'
-import { available, chapters, chapterOf, first, stages, type StageId } from './rules.ts'
+import {
+  available, chapters, chapterOf, first, playableStages, secrets, type PlayableStageId, type SecretId,
+} from './rules.ts'
 import { computeAtlasPanClamp, computeAtlasPanRange, type AtlasRect } from './atlas-clamp.ts'
 import type { CampaignStore } from '../save/campaign.ts'
 import './atlas.css'
@@ -21,8 +23,26 @@ const symbols = `<svg viewBox="0 0 70 78" aria-hidden="true">
  <path d="M27 34L33 36L31 40L27 39ZM43 34L37 36L39 40L43 39Z" fill="#361e0c"/></g>
  <path class="flame" d="M38 18Q38 26 28 33L27 27Q15 44 35 48Q53 44 38 18Z" fill="#ffefae"/>
 </svg>`
-export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) {
+function expeditionSymbol(id: SecretId, cleared: boolean) {
+  const base = id === 'secret-01'
+    ? '<path d="M2 61L19 38L29 46L45 32L68 61L42 66Z" fill="#7d6c81"/><path d="M34 45L45 32L57 47L45 43Z" fill="#fff8e1"/>'
+    : '<path d="M6 56Q34 45 64 56L46 69L36 76L22 70Z" fill="#8870a8"/><ellipse cx="35" cy="56" rx="29" ry="7" fill="#91c4a6"/>'
+  const emblem = cleared
+    ? '<path d="M24 27L32 35L46 19" fill="none" stroke="#ffed9a" stroke-width="6"/>'
+    : '<path d="M35 14L41 24L49 27L40 32L35 42L30 32L21 27L30 24Z" fill="#ffe787"/>'
+  return `<svg viewBox="0 0 70 78" aria-hidden="true" stroke="#311b37" stroke-width="2.5" stroke-linejoin="round">
+    ${base}<ellipse cx="35" cy="54" rx="31" ry="10" fill="none" stroke="#ffe787"/>
+    <path d="M35 6V59" stroke-width="6"/><path d="M34 6V58" stroke="#efbb4b"/>
+    <path d="M10 8H60L55 42L35 54L15 42Z" fill="#622d85" stroke-width="4"/>
+    <path d="M12 10H58L53 40L35 51L17 40Z" fill="none" stroke="#ffd679"/>
+    <path d="M5 7H65" stroke-width="7"/><path d="M5 7H65" stroke="#ffdf7d"/>
+    ${emblem}</svg>`
+}
+
+export function mountAtlas(store: CampaignStore, select: (id: PlayableStageId) => void) {
   let pan = point(0, 0)
+  let zoom = 1
+  let pinch: { distance: number; zoom: number } | undefined
   let limits = point(0, 0)
   let pannable = false
   let drag: { id: number; start: Point; origin: Point } | undefined
@@ -67,17 +87,22 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     const reach = (overflow: number) => (overflow > 1 ? overflow / 2 : 0)
     return point(reach(map.width - frame.width), reach(map.height - frame.height))
   }
-  const flags = chapters[0]!.stages.map((_, index) => {
+  const pending = new Set<SecretId>()
+  const flags: HTMLButtonElement[] = []
+  function makeFlag(stage: PlayableStageId) {
     const button = document.createElement('button')
+    button.dataset.stage = stage
     button.onclick = (event) => {
       // Keyboard and controller activation has no pointer gesture.
       if (event.detail && moved) return
-      const stage = chapters[page]!.stages[index]!
+      store.refresh()
       if (available({ ...first, stage }, store.data)) select(stage)
+      else show(chapters[page]!.stages[0]!)
     }
     chart.append(button)
+    flags.push(button)
     return button
-  })
+  }
   let painted = ''
   let lastInsetsKey = ''
   let holdClearance = false
@@ -234,8 +259,33 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     const { safeRect, markers, avoidBoxes } = panContext()
     return computeAtlasPanClamp(next, limits, safeRect, markers, avoidBoxes)
   }
+  function transform() {
+    const shift = pan.x || pan.y ? `translate(${pan.x}px,${pan.y}px)` : ''
+    chart.style.transform = zoom === 1 ? shift : `${shift} scale(${zoom})`
+  }
+  function fitZoom(requested: number) {
+    const { safeRect, markers, avoidBoxes } = panContext()
+    const frame = panel.getBoundingClientRect()
+    const cx = frame.left + frame.width / 2
+    const cy = frame.top + frame.height / 2
+    let top = safeRect.top, bottom = safeRect.bottom
+    for (const box of avoidBoxes) {
+      if (box.bottom <= cy) top = Math.max(top, box.bottom + 5)
+      if (box.top >= cy) bottom = Math.min(bottom, box.top - 5)
+    }
+    let next = Math.min(requested, 2)
+    for (const m of markers) {
+      if (m.left < cx) next = Math.min(next, zoom * (cx - safeRect.left) / (cx - m.left))
+      if (m.right > cx) next = Math.min(next, zoom * (safeRect.right - cx) / (m.right - cx))
+      if (m.top < cy) next = Math.min(next, zoom * (cy - top) / (cy - m.top))
+      if (m.bottom > cy) next = Math.min(next, zoom * (bottom - cy) / (m.bottom - cy))
+    }
+    zoom = Math.max(1, next)
+    transform()
+  }
   function applyReclamp() {
     if (panel.hidden || !panel.clientWidth) return
+    if (zoom > 1) fitZoom(zoom)
     limits = measureLimits()
     const { safeRect, markers, avoidBoxes } = panContext()
     const range = computeAtlasPanRange(limits, safeRect, markers, avoidBoxes)
@@ -246,7 +296,7 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     if (next.x !== pan.x || next.y !== pan.y) {
       if (drag) clearDrag(true)
       pan = next
-      chart.style.transform = pan.x || pan.y ? 'translate(' + pan.x + 'px,' + pan.y + 'px)' : ''
+      transform()
     }
   }
   function reclamp(sync = true) {
@@ -262,6 +312,10 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
   function layout() {
     if (panel.hidden || !panel.clientWidth) return
     const { clientWidth: w, clientHeight: h } = chart
+    if (zoom !== 1) {
+      zoom = 1
+      transform()
+    }
     limits = measureLimits()
     const insets = readInsets()
     lastInsetsKey = formatInsetsKey(insets)
@@ -284,16 +338,38 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     const low = Math.max(Math.min(0.74, high + 0.24), Math.min(0.74, (panel.clientHeight - bottomReserve) / h))
     const leftY = Math.min(0.58, Math.max(0.34, (panel.clientHeight - insets.bottom - 182) / h))
     const rightY = visibleHeight <= 330 ? 0.39 : visibleHeight <= 420 ? 0.44 : 0.59
-    const pins =
+    let pins =
       panel.clientHeight > panel.clientWidth
         ? [point(0.32, low), point(0.69, (low + high) / 2), point(0.32, high)]
         : [point(0.2, leftY), point(0.5, visibleHeight <= 360 ? 0.4 : 0.42), point(0.8, rightY)]
-    const key = [w, h, devicePixelRatio, page, high, low, leftY, rightY, limits.x, limits.y].join('/')
+    const portrait = panel.clientHeight > panel.clientWidth
+    const shortPortrait = portrait && visibleHeight < 490
+    const mini = shortPortrait && visibleHeight < 425
+    chart.classList.toggle('compact-pins', flags.length > 3 && (shortPortrait || panel.clientHeight <= 330))
+    chart.classList.toggle('mini-pins', flags.length > 3 && mini)
+    if (flags.length > 3) {
+      const width = panel.clientWidth - insets.left - insets.right
+      const compact = visibleHeight <= 330
+      const top = headerBottom - panelRect.top + (mini ? 32 : shortPortrait ? 39 : compact ? 43 : 65)
+      const bottom = panel.clientHeight - insets.bottom - (mini ? 180 : shortPortrait ? 161 : compact ? 166 : 197)
+      const anchor = (x: number, y: number) => point(
+        (limits.x + insets.left + x * width) / w,
+        (limits.y + top + (bottom - top) * y) / h,
+      )
+      if (shortPortrait) {
+        pins = [anchor(0.71, 1), anchor(0.29, 0), anchor(0.71, 0), anchor(0.29, 1)]
+      } else if (portrait) {
+        pins = [anchor(0.71, 0.98), anchor(0.29, 0.16), anchor(0.71, 0.02), anchor(0.29, 0.92)]
+      } else {
+        pins = [anchor(0.38, 0.32), anchor(0.61, 0.12), anchor(0.85, 0.73), anchor(0.14, 0.93)]
+      }
+    }
+    const key = [w, h, devicePixelRatio, page, ...pins.flatMap(({ x, y }) => [x, y])].join('/')
     if (painted !== key) {
       clearDrag(true)
       pan = point(0, 0)
       chart.style.transform = ''
-      chart.style.backgroundImage = 'url(' + drawChart(w, h, pins, page) + ')'
+      chart.style.backgroundImage = 'url(' + drawChart(w, h, pins.slice(0, 3), page) + ')'
       painted = key
     }
     flags.forEach((flag, i) => {
@@ -320,6 +396,17 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     if (drag && pannable) chart.dataset.dragging = 'true'
     else delete chart.dataset.dragging
   }
+  function separation(touches: TouchList) {
+    const a = touches[0]!, b = touches[1]!
+    return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
+  }
+  chart.ontouchstart = (event) => {
+    if (event.touches.length !== 2) return
+    pinch = { distance: Math.max(1, separation(event.touches)), zoom }
+    clearDrag()
+    moved = true
+  }
+  chart.ontouchend = chart.ontouchcancel = () => { pinch = undefined }
   chart.onpointermove = (e) => {
     if (!drag || e.pointerId !== drag.id) return
     const dx = e.clientX - drag.start.x
@@ -330,13 +417,17 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     if (!pannable) return
     chart.dataset.dragging = 'true'
     pan = clampPan(point(drag.origin.x + dx, drag.origin.y + dy))
-    chart.style.transform = 'translate(' + pan.x + 'px,' + pan.y + 'px)'
+    transform()
   }
   // The chart owns a pan. Consume its native scrolling gesture so the next
   // tap does not get consumed as a fling stop. Leave taps to native click.
   chart.addEventListener(
     'touchmove',
     (event) => {
+      if (pinch && event.touches.length === 2) {
+        fitZoom(pinch.zoom * separation(event.touches) / pinch.distance)
+        applyReclamp()
+      }
       if (moved && event.cancelable) event.preventDefault()
     },
     { passive: false },
@@ -346,7 +437,14 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     clearDrag(e.type === 'pointercancel')
   }
   chart.onpointerup = chart.onpointercancel = chart.onpointerleave = chart.onlostpointercapture = endDrag
-  function show(current: StageId) {
+  function extraOn(index: number) {
+    return secrets.find((stage) => chapterOf(stage) === index && available({ ...first, stage }, store.data))
+  }
+  function accessible(index: number) {
+    const chapter = chapters[index]
+    return chapter && (available({ ...first, stage: chapter.stages[0]! }, store.data) || extraOn(index))
+  }
+  function show(current: PlayableStageId) {
     store.refresh()
     page = chapterOf(current)
     const { title, stages: chapter } = chapters[page]!
@@ -356,14 +454,14 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     setTurnButton(
       prevTurn,
       -1,
-      prevChapter && available({ ...first, stage: prevChapter.stages[0]! }, store.data)
+      prevChapter && accessible(page - 1)
         ? prevChapter.title
         : null,
     )
     setTurnButton(
       nextTurn,
       1,
-      nextChapter && available({ ...first, stage: nextChapter.stages[0]! }, store.data)
+      nextChapter && accessible(page + 1)
         ? nextChapter.title
         : null,
     )
@@ -372,12 +470,13 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     panel.dataset.chapter = String(page)
     const data = store.data
     let total = 0
+    chart.replaceChildren()
+    flags.length = 0
     chapter.forEach((stage, i) => {
       const stars = data.campaignStars[stage] ?? 0
       total += stars
-      const flag = flags[i]!
-      flag.dataset.stage = stage
-      const title = stages[stage]!.name
+      const flag = makeFlag(stage)
+      const title = playableStages[stage]!.name
       flag.disabled = !available({ ...first, stage }, data)
       flag.className = stars ? 'cleared' : ''
       flag.classList.toggle('stronghold', i === chapter.length - 1)
@@ -402,15 +501,30 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
       }
       flag.setAttribute('aria-label', label)
     })
+    const extra = extraOn(page)
+    if (extra) {
+      const flag = makeFlag(extra)
+      const cleared = data.secretStages.cleared.includes(extra)
+      flag.className = 'expedition'
+      flag.classList.toggle('cleared', cleared)
+      if (pending.delete(extra)) flag.classList.add('revealed')
+      flag.innerHTML = expeditionSymbol(extra, cleared)
+      const caption = document.createElement('strong')
+      caption.textContent = playableStages[extra].name
+      flag.append(caption)
+      flag.setAttribute('aria-label', caption.textContent + (cleared ? '，已通关' : '，可出战'))
+    }
     tally.textContent = '★ ' + total + ' / ' + chapter.length * 3
     panel.hidden = false
     layout()
-    flags.find((b) => b.dataset.stage === current)?.focus({ preventScroll: true })
+    const focus = flags.find((b) => b.dataset.stage === current && !b.disabled) ?? flags.find((b) => !b.disabled)
+    focus?.focus({ preventScroll: true })
   }
   function turnBy(delta: -1 | 1) {
     if (panel.hidden) return
+    store.refresh()
     const target = chapters[page + delta]
-    if (!target || !available({ ...first, stage: target.stages[0]! }, store.data)) return
+    if (!target || !accessible(page + delta)) return
     show(delta > 0 ? target.stages[0]! : target.stages.at(-1)!)
   }
   prevTurn.onclick = () => {
@@ -421,6 +535,9 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
   }
   return {
     show,
+    reveal(stage: SecretId) {
+      pending.add(stage)
+    },
     resume(focusTarget: HTMLElement = talentsOpen) {
       show(chapters[page]!.stages[0]!)
       focusTarget.focus({ preventScroll: true })
@@ -431,6 +548,7 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
         releaseTimer = 0
       }
       holdClearance = false
+      pinch = undefined
       clearDrag()
       panel.hidden = true
     },

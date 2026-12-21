@@ -3,6 +3,8 @@ import { millField, jadeField, wheatField, type Field } from './fields.ts'
 import { frostStages } from './frost.ts'
 import { gloomwoodStages } from './gloomwood.ts'
 import { obsidianStages } from './obsidian.ts'
+import { expeditions } from './expeditions.ts'
+import { secretUnlocks } from './gates.ts'
 import type { Form } from '../battle/growth.ts'
 import type { Power } from '../battle/hero.ts'
 import type { Talents } from './talents.ts'
@@ -25,13 +27,17 @@ export const storyIds = [
 export type StageId = (typeof storyIds)[number]
 export const secrets = ['secret-01', 'secret-02'] as const
 export type SecretId = (typeof secrets)[number]
+export type PlayableStageId = StageId | SecretId
+export function isSecret(id: string): id is SecretId {
+  return secrets.some((stage) => stage === id)
+}
 export const difficulties = { casual: '休闲', normal: '标准', veteran: '老兵' }
 export type Difficulty = keyof typeof difficulties
 export const modes = { campaign: '战役', heroic: '英雄挑战', iron: '钢铁挑战' }
 export type Mode = keyof typeof modes
-export type Orders = { stage: StageId; mode: Mode; difficulty: Difficulty }
-export const first: Orders = { stage: 'stage-01', mode: 'campaign', difficulty: 'normal' }
-export type Wave = { gap: number; units: readonly FoeKind[] }
+export type Orders = { stage: PlayableStageId; mode: Mode; difficulty: Difficulty }
+export const first = { stage: 'stage-01', mode: 'campaign', difficulty: 'normal' } satisfies Orders
+export type Wave = { gap: number; units: readonly FoeKind[]; cargo?: number }
 type Encounter = {
   gold: number
   hpScale: number
@@ -39,13 +45,15 @@ type Encounter = {
   waves: readonly Wave[]
   towers: readonly TowerKind[]
 }
-export type Stage = {
+export type CampaignStage = {
   field: Field
   gold: number
   name: string
   briefing?: string
   levelCap: number
   campaign: readonly Wave[]
+}
+export type Stage = CampaignStage & {
   heroic: Encounter
   iron: Encounter
 }
@@ -207,52 +215,64 @@ export const stages: Partial<Record<StageId, Stage>> = {
   ...gloomwoodStages,
   ...obsidianStages,
 }
+export const playableStages = { ...stages, ...expeditions }
 export const chapters = [
   { title: '翠谷古道', stages: ['stage-01', 'stage-02', 'stage-03'] },
   { title: '霜脊隘口', stages: ['stage-04', 'stage-05', 'stage-06'] },
   { title: '幽影林海', stages: ['stage-07', 'stage-08', 'stage-09'] },
   { title: '黑曜焦土', stages: ['stage-10', 'stage-11', 'stage-12'] },
 ] satisfies { title: string; stages: StageId[] }[]
-export function chapterOf(stage: StageId) {
+export function chapterOf(stage: PlayableStageId) {
+  if (isSecret(stage)) return expeditions[stage].chapter
   return chapters.findIndex((chapter) => chapter.stages.some((id) => id === stage))
 }
 export const difficultyHp = { casual: 0.8, normal: 1, veteran: 1.22 }
 
-export type Progress = { campaignStars: Partial<Record<StageId, number>>; heroXp: number; talents?: Talents }
+export type Progress = {
+  campaignStars: Partial<Record<StageId, number>>
+  heroXp: number
+  talents?: Talents
+  easterEggsFound?: readonly string[]
+}
 
 export function available(order: Orders, progress: Progress) {
-  const i = storyIds.indexOf(order.stage)
   if (
-    i < 0 ||
-    !Object.hasOwn(stages, order.stage) ||
+    typeof order.difficulty !== 'string' || typeof order.mode !== 'string' ||
     !Object.hasOwn(difficulties, order.difficulty) ||
     !Object.hasOwn(modes, order.mode)
   )
     return false
+  if (isSecret(order.stage))
+    return order.mode === 'campaign' && Array.isArray(progress.easterEggsFound) &&
+      secretUnlocks(progress.easterEggsFound).includes(order.stage)
+  const i = storyIds.indexOf(order.stage)
+  if (i < 0 || !Object.hasOwn(stages, order.stage)) return false
   if (i > 0 && (progress.campaignStars[storyIds[i - 1]!] ?? 0) < 1) return false
   return (
     order.mode === 'campaign' || (order.difficulty === 'normal' && progress.campaignStars[order.stage] === 3)
   )
 }
 
-export function victoryMapStage(order: Orders, progress: Progress): StageId {
-  const next = storyIds[storyIds.indexOf(order.stage) + 1]
+export function victoryMapStage(order: Orders, progress: Progress): PlayableStageId {
+  if (isSecret(order.stage)) return order.stage
+  const index = storyIds.indexOf(order.stage)
+  if (index < 0) throw new Error('Unknown stage')
+  const next = storyIds[index + 1]
   if (order.mode !== 'campaign' || !next || chapterOf(next) < 0) return order.stage
   return available({ ...first, stage: next }, progress) ? next : order.stage
 }
 
 export function prepare(order: Orders, progress: Progress) {
   if (!available(order, progress)) throw new Error('Mission unavailable')
-  const stage = stages[order.stage]!
-  const encounter: Encounter =
-    order.mode === 'campaign'
-      ? {
-          gold: stage.gold,
-          hpScale: difficultyHp[order.difficulty],
-          waves: stage.campaign,
-          towers: towerKinds,
-        }
-      : stage[order.mode]
+  const stage = playableStages[order.stage]!
+  const encounter: Encounter = order.mode !== 'campaign' && 'heroic' in stage
+    ? stage[order.mode]
+    : {
+        gold: stage.gold,
+        hpScale: difficultyHp[order.difficulty],
+        waves: stage.campaign,
+        towers: towerKinds,
+      }
   return {
     stage: order.stage,
     mode: order.mode,

@@ -1,11 +1,11 @@
 import {
-  available,
   chapters,
   chapterOf,
   difficulties,
   difficultyHp,
   modes,
-  stages,
+  playableStages,
+  isSecret,
   starsFor,
   type Orders,
   type Mode,
@@ -30,17 +30,26 @@ export function mountBriefing(
   function update() {
     const { stage, mode, difficulty } = draft
     const save = store.data
-    const spec = stages[stage]!
-    const stars = save.campaignStars[stage] ?? 0
+    const spec = playableStages[stage]!
+    const independent = isSecret(stage)
+    const stars = independent ? 0 : save.campaignStars[stage] ?? 0
+    const complete = independent ? save.secretStages.cleared.includes(stage) : stars > 0
+    panel.classList.toggle('independent', independent)
     byId('brief-chapter').textContent = chapters[chapterOf(stage)]!.title + '　◆　出战简报'
     byId('stage-name').textContent = spec.name
-    byId('stars').textContent = '★'.repeat(stars) + '☆'.repeat(3 - stars)
-    byId('stars').setAttribute('aria-label', '历史最高 ' + stars + ' 星')
-    byId('mode-hint').textContent = stars < 3 ? '战役获得三星后解锁两项挑战' : '两项挑战各记一枚徽章'
+    const rating = byId('stars')
+    rating.hidden = independent
+    rating.textContent = independent ? '' : '★'.repeat(stars) + '☆'.repeat(3 - stars)
+    if (independent) rating.removeAttribute('aria-label')
+    else rating.setAttribute('aria-label', '历史最高 ' + stars + ' 星')
+    byId('mode-hint').textContent = independent
+      ? complete ? '已通关 · 各难度独立记录' : '战役 · 各难度独立记录'
+      : stars < 3 ? '战役获得三星后解锁两项挑战' : '两项挑战各记一枚徽章'
     byId('difficulty').hidden = mode !== 'campaign'
     for (const button of modeButtons) {
       const id = button.dataset.mode as Mode
-      const won = id === 'campaign' ? stars > 0 : save.challengeBadges[id].includes(stage)
+      button.hidden = independent && id !== 'campaign'
+      const won = id === 'campaign' ? complete : !independent && save.challengeBadges[id].includes(stage)
       button.setAttribute('aria-pressed', String(id === mode))
       button.setAttribute('aria-disabled', String(id !== 'campaign' && stars < 3))
       button.classList.toggle('cleared', won)
@@ -54,7 +63,7 @@ export function mountBriefing(
       button.setAttribute('aria-pressed', String(key === difficulty))
       button.classList.toggle('cleared', save.clears[stage]?.campaign?.includes(key) ?? false)
     }
-    let heading, detail
+    let heading, detail, towerCap = 4
     if (mode === 'campaign') {
       heading =
         difficulties[difficulty] +
@@ -63,15 +72,16 @@ export function mountBriefing(
         ' 波 · 敌军生命 ' +
         Math.round(difficultyHp[difficulty] * 100) +
         '%'
-      detail = '剩余生命 ≥18 得三星，≥10 得两星。'
-    } else {
+      detail = independent ? '守住城门即通关，不影响主线战绩。' : '剩余生命 ≥18 得三星，≥10 得两星。'
+    } else if ('heroic' in spec) {
       const encounter = spec[mode]
+      towerCap = encounter.maxTowerLevel ?? 4
       heading = encounter.towers.map((k) => towers[k].role).join('、') + ' · ' + encounter.gold + ' 金'
       detail =
         mode === 'heroic'
           ? '单波精英来袭，不能放过任何一名敌人。'
           : encounter.waves.length + ' 波攻势，城门仅 1 点生命，禁用天火与民兵法术。'
-    }
+    } else return
     byId('conditions').textContent = heading
     const goal = byId('objective')
     goal.replaceChildren(
@@ -82,7 +92,6 @@ export function mountBriefing(
         return span
       }),
     )
-    const towerCap = mode === 'campaign' ? 4 : spec[mode].maxTowerLevel ?? 4
     byId('warden-cap').textContent =
       '凯兰上限 ' +
       spec.levelCap +
@@ -102,6 +111,7 @@ export function mountBriefing(
   }
   for (const button of modeButtons)
     button.onclick = () => {
+      if (button.hidden) return
       if (button.getAttribute('aria-disabled') === 'true') {
         byId('mode-hint').textContent = '尚未解锁 · 战役至少保留 18 点生命'
         feedback(false)
@@ -118,12 +128,7 @@ export function mountBriefing(
       feedback(true)
     }
   byId('deploy').onclick = () => {
-    const next: Orders = { ...draft, difficulty: draft.mode === 'campaign' ? draft.difficulty : 'normal' }
-    if (!available(next, store.data)) {
-      feedback(false)
-      return
-    }
-    deploy(next)
+    deploy({ ...draft, difficulty: draft.mode === 'campaign' ? draft.difficulty : 'normal' })
   }
   return {
     show(orders: Orders) {
@@ -134,32 +139,36 @@ export function mountBriefing(
     },
     hide() {
       panel.hidden = true
+      if (panel.classList.contains('independent')) {
+        for (const id of ['stage-name', 'mode-hint', 'warden-cap', 'conditions', 'objective'])
+          byId(id).replaceChildren()
+        panel.classList.remove('independent')
+      }
     },
     summary(game: Battle) {
-      const { mode, name, difficulty } = game.mission
+      const { mode, name, difficulty, stage } = game.mission
       const cleared = game.phase === 'won'
       byId('battle-caption').textContent =
         name + '　◆　' + (mode === 'campaign' ? difficulties[difficulty] : modes[mode])
-      const starCount = starsFor(game.lives)
       const reward = byId('reward')
       reward.hidden = !cleared
-      if (cleared)
-        reward.textContent =
-          mode === 'campaign'
-            ? '★'.repeat(starCount) + '☆'.repeat(3 - starCount)
-            : mode === 'heroic'
-              ? '银翼徽章'
-              : '钢铁徽章'
+      reward.replaceChildren()
+      if (cleared && isSecret(stage)) reward.textContent = '战役通关'
+      else if (cleared && mode === 'campaign') {
+        const starCount = starsFor(game.lives)
+        reward.textContent = '★'.repeat(starCount) + '☆'.repeat(3 - starCount)
+      } else if (cleared) reward.textContent = mode === 'heroic' ? '银翼徽章' : '钢铁徽章'
       if (cleared && mode !== 'campaign') {
         reward.prepend(panel.querySelector('[data-mode="' + mode + '"] svg')!.cloneNode(true))
       }
+      const recorded = !isSecret(stage) || store.data.clears[stage]?.campaign?.includes(difficulty)
       byId('save-status').textContent =
         store.status === 'session'
           ? '本地存储不可用，进度仅在本页保留'
           : store.status === 'recovered'
             ? '已从备份恢复进度'
             : cleared
-              ? '战绩和英雄经验已保存'
+              ? recorded ? '战绩和英雄经验已保存' : '当前战绩未保存'
               : ''
     },
   }

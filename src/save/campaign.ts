@@ -3,7 +3,8 @@ import type { AchievementId, Entry } from '../achievements/catalog.ts'
 import type { BattleEvent } from '../battle/events.ts'
 import type { Battle } from '../battle/game.ts'
 import { heroId } from '../battle/hero.ts'
-import { starsFor } from '../campaign/rules.ts'
+import { available, isSecret, starsFor } from '../campaign/rules.ts'
+import { secretUnlocks, validFind } from '../campaign/gates.ts'
 import { balance, prices, talentIds, type Talent } from '../campaign/talents.ts'
 import { fresh, decode, decodeRecord, type Save } from './schema.ts'
 
@@ -12,15 +13,20 @@ const previousKey = 'ember-bastion:campaign:v1'
 type StoragePort = Pick<Storage, 'getItem' | 'setItem'>
 
 export function recordResult(save: Save, game: Battle) {
-  if (game.phase !== 'won') return false
+  if (game.phase !== 'won' || game.lives <= 0 || !available(game.mission, save)) return false
   const { stage, mode, difficulty } = game.mission
   const record = (save.clears[stage] ??= {})
-  include((record[mode] ??= []), difficulty)
-  if (mode === 'campaign') {
-    save.campaignStars[stage] = Math.max(save.campaignStars[stage] ?? 0, starsFor(game.lives))
-    if (difficulty === 'veteran') include(save.sets.veteranStagesCleared, stage)
-    include(save.sets.heroesClearedWith, heroId)
-  } else include(save.challengeBadges[mode], stage)
+  if (isSecret(stage)) {
+    include(save.secretStages.cleared, stage)
+    include((record.campaign ??= []), difficulty)
+  } else {
+    include((record[mode] ??= []), difficulty)
+    if (mode === 'campaign') {
+      save.campaignStars[stage] = Math.max(save.campaignStars[stage] ?? 0, starsFor(game.lives))
+      if (difficulty === 'veteran') include(save.sets.veteranStagesCleared, stage)
+    } else include(save.challengeBadges[mode], stage)
+  }
+  if (mode === 'campaign') include(save.sets.heroesClearedWith, heroId)
   save.heroXp = Math.max(save.heroXp, game.hero.xp)
   return true
 }
@@ -40,7 +46,7 @@ export class CampaignStore {
       const current = storage.getItem(saveKey)
       this.loaded = current
       const raw = current ?? storage.getItem(previousKey) ?? storage.getItem(saveKey + ':backup')
-      let migrateBook = false
+      let migrate = false
       if (raw !== null) {
         try {
           const value: unknown = JSON.parse(raw)
@@ -54,10 +60,10 @@ export class CampaignStore {
             this.status = 'session'
             return
           }
-          const { save, bookChanged } = decodeRecord(value)
+          const { save, bookChanged, gatesChanged } = decodeRecord(value)
           this.data = save
-          migrateBook = bookChanged
-          this.previous = bookChanged ? raw : JSON.stringify(save)
+          migrate = bookChanged || gatesChanged
+          this.previous = raw
           if (!current && storage.getItem(previousKey) === null) this.status = 'recovered'
         } catch {
           const backup = storage.getItem(saveKey + ':backup')
@@ -72,7 +78,9 @@ export class CampaignStore {
       }
       this.target = storage
       // Restore only achievements proven by old records. No burst of old toasts on launch.
-      if ((reconcile(this.data).length || migrateBook) && this.status === 'local') {
+      const before = JSON.stringify(this.data.progress)
+      const awards = reconcile(this.data)
+      if ((awards.length || migrate || before !== JSON.stringify(this.data.progress)) && this.status === 'local') {
         this.refresh()
         if (this.loaded === current) this.persist()
       }
@@ -96,19 +104,22 @@ export class CampaignStore {
     }
     const instant = run.observe(game, event, this.data)
     if (!instant) return
-    if (event.type === 'battle.win') recordResult(this.data, game)
+    if (event.type === 'battle.win' && !recordResult(this.data, game)) return
     this.commit(instant)
   }
   finish(game: Battle) {
     if (game.phase !== 'won') return
     this.refresh()
-    recordResult(this.data, game)
-    this.commit()
+    if (recordResult(this.data, game)) this.commit()
   }
   discover(id: string) {
     this.refresh()
-    include(this.data.easterEggsFound, id)
+    const found = this.data.easterEggsFound
+    const previous = secretUnlocks(found)
+    if (found.includes(id) || !validFind(id, previous)) return []
+    found.push(id)
     this.commit()
+    return this.data.secretStages.unlocked.filter((stage) => !previous.includes(stage))
   }
   defeat(id: string) {
     this.refresh()
@@ -163,7 +174,7 @@ export class CampaignStore {
         if (current !== this.loaded) {
           this.data = current === null ? fresh() : decode(JSON.parse(current))
           reconcile(this.data)
-          this.previous = JSON.stringify(this.data)
+          this.previous = current
           this.loaded = current
         }
       } catch {

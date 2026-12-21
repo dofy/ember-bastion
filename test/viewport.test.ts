@@ -24,7 +24,7 @@ import {
   type RingButtonSlot,
   type SafeInsets,
 } from '../src/world.ts'
-import { stages } from '../src/campaign/rules.ts'
+import { isSecret, playableStages, secrets, stages, storyIds } from '../src/campaign/rules.ts'
 import { landmarks, markerAvoidance } from '../src/campaign/discoveries.ts'
 import { computeAtlasPanClamp, computeAtlasPanRange } from '../src/campaign/atlas-clamp.ts'
 import { WaveScoutState } from '../src/wave-scout.ts'
@@ -640,7 +640,7 @@ function rectsOverlap(a: Rect, b: Rect): boolean {
   return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
 }
 
-test('waveMarkerLayout maintains 0 overlap with all 4 classes across 12 stages (90 sites) and 49 viewports', () => {
+test('waveMarkerLayout maintains 0 overlap with all 4 classes across 14 stages and 49 viewports', () => {
   const cases: readonly { name: string; w: number; h: number; dpr: number; insets?: SafeInsets }[] = [
     { name: '320x568-0', w: 320, h: 568, dpr: 2 },
     { name: '320x568-safe', w: 320, h: 568, dpr: 2, insets: { top: 20, bottom: 16 } },
@@ -693,24 +693,13 @@ test('waveMarkerLayout maintains 0 overlap with all 4 classes across 12 stages (
     { name: '1280x720-0', w: 1280, h: 720, dpr: 1 },
   ]
 
-  const stageEntries = (
-    [
-      'stage-01',
-      'stage-02',
-      'stage-03',
-      'stage-04',
-      'stage-05',
-      'stage-06',
-      'stage-07',
-      'stage-08',
-      'stage-09',
-      'stage-10',
-      'stage-11',
-      'stage-12',
-    ] as const
-  ).map((id) => [id, stages[id]!.field] as const)
+  const stageEntries = [...storyIds, ...secrets].map((id) => [id, playableStages[id]!.field] as const)
+  const ids = stageEntries.flatMap(([, f]) => f.sites.map(({ id }) => id))
+  equal(ids.length, 102)
+  equal(new Set(ids).size, ids.length)
+  equal(new Set(stageEntries.map(([, f]) => JSON.stringify(f.route))).size, 14)
   equal(
-    stageEntries.reduce((sum, [, f]) => sum + f.sites.length, 0),
+    storyIds.reduce((sum, id) => sum + stages[id]!.field.sites.length, 0),
     90,
     'expected 90 total tower sites across all 12 stages',
   )
@@ -723,8 +712,12 @@ test('waveMarkerLayout maintains 0 overlap with all 4 classes across 12 stages (
       ok(s8.stream.every((p) => distance(p, footing) > 72 * p.widthScale + 22), `s8 footing ${x},${y} wet`)
     }
   for (const [id, f] of stageEntries) {
-    if (id < 'stage-04') continue
-    for (const site of f.sites) ok(distance(site, f.nearestRoad(site)) > 74, `${id}/${site.id} road distance`)
+    for (const site of f.sites) {
+      const clearance = distance(site, f.nearestRoad(site))
+      // Pin the pre-existing 0.5.0 exception without changing a story replay.
+      if (id === 'stage-02' && site.id === 'quay') ok(Math.abs(clearance - 68.9292195762) < 1e-6)
+      else ok(clearance > 74, `${id}/${site.id} road distance`)
+    }
   }
   let checked = 0
 
@@ -751,8 +744,19 @@ test('waveMarkerLayout maintains 0 overlap with all 4 classes across 12 stages (
       const hud = defaultHudObstacles(view)
       equal(overlapsMarker(hud.header), false, `${tag} overlaps header`)
       equal(overlapsMarker(hud.utility), false, `${tag} overlaps utility medallions`)
-      if (stageId >= 'stage-10') {
+      if (isSecret(stageId) || stageId >= 'stage-10') {
         const hero = view.screen(field.onRoad(field.routeLength * field.startFraction))
+        if (isSecret(stageId)) {
+          const pads = field.sites.map((s) => ({ ...view.screen(s), radius: Math.max(23, 39 * view.scale) }))
+          const extra = landmarks(view, field.theme).map((spot) => ({ ...spot.screen, radius: 22.5 }))
+          const boxes = [...pads, ...extra, { ...hero, y: hero.y - 14 * view.scale, radius: 22 }]
+          for (const [i, p] of boxes.entries()) {
+            for (const q of boxes.slice(0, i))
+              ok(Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y)) >= p.radius + q.radius, `${c.name}: tap conflict`)
+            const hit = { left: p.x - p.radius, right: p.x + p.radius, top: p.y - p.radius, bottom: p.y + p.radius }
+            ok(!overlapsMarker(hit) && !Object.values(hud).some((r) => rectsOverlap(hit, r)), `${c.name}: UI conflict`)
+          }
+        }
         const targets = [
           ...field.sites.map((s) => ({ id: s.id, ...view.screen(s) })),
           ...landmarks(view, field.theme).map((s) => ({ id: s.key, ...s.screen })),
@@ -856,6 +860,8 @@ test('waveMarkerLayout maintains 0 overlap with all 4 classes across 12 stages (
         equal(rectsOverlap(scout.bounds, hud.powers), false, `${stag} overlaps #powers`)
         equal(rectsOverlap(scout.bounds, layout.badge), false, `${stag} overlaps #incoming badge`)
         equal(rectsOverlap(scout.bounds, layout.pillBox), false, `${stag} overlaps #incoming pill`)
+        for (const box of opts.obstacles ?? [])
+          equal(rectsOverlap(scout.bounds, box), false, `${stag} overlaps full tower target`)
         for (const site of field.sites) {
           const sp = view.screen(site)
           const siteBox: Rect = { left: sp.x - 22, top: sp.y - 22, right: sp.x + 22, bottom: sp.y + 22 }
@@ -880,7 +886,7 @@ test('waveMarkerLayout maintains 0 overlap with all 4 classes across 12 stages (
       }
     }
   }
-  equal(checked, 12 * 49)
+  equal(checked, 14 * 49)
 })
 
 test('WaveScoutState enforces touch 2-step arming (including after mouse hover & #speed dismiss), non-launching dismiss, and direct mouse/keys launch', () => {
@@ -1012,7 +1018,7 @@ test('#15+#19 integration: asymmetric safe areas and side swaps align entrance(v
   }
 })
 
-test('ringMenuLayout keeps action buttons and prices inside the safe area and clear of HUD across all 12 stages (90 sites)', () => {
+test('ringMenuLayout keeps action buttons and prices inside the safe area and clear of HUD across all 14 stages', () => {
   const configs: readonly { name: string; w: number; h: number; dpr: number; insets?: SafeInsets }[] = [
     { name: '568x320-L47-B34', w: 568, h: 320, dpr: 2, insets: { left: 47, right: 47, bottom: 34 } },
     { name: '568x320-L47-B21', w: 568, h: 320, dpr: 2, insets: { left: 47, right: 47, bottom: 21 } },
@@ -1055,7 +1061,7 @@ test('ringMenuLayout keeps action buttons and prices inside the safe area and cl
   for (const c of configs) {
     const view = viewport(c.w, c.h, c.dpr, c.insets)
     const { header, utility } = defaultHudObstacles(view)
-    for (const [stageId, stage] of Object.entries(stages)) {
+    for (const [stageId, stage] of Object.entries(playableStages)) {
       for (const site of stage.field.sites) {
         const center = view.screen(site)
         const compact = view.safe.height < 430 || center.y > view.safe.bottom - 160
@@ -1090,7 +1096,7 @@ test('ringMenuLayout keeps action buttons and prices inside the safe area and cl
   }
 })
 
-test('updateBannerLayout keeps the waiting banner clear of pads, hero, landmarks, HUD and scout across all 12 stages (90 sites)', () => {
+test('updateBannerLayout keeps the waiting banner clear of pads, hero, landmarks, HUD and scout across all 14 stages', () => {
   const configs: readonly { name: string; w: number; h: number; dpr: number; insets?: SafeInsets }[] = [
     { name: '568x320-L24-B12', w: 568, h: 320, dpr: 2, insets: { left: 24, right: 24, bottom: 12 } },
     { name: '568x320-L47-B34', w: 568, h: 320, dpr: 2, insets: { left: 47, right: 47, bottom: 34 } },
@@ -1103,7 +1109,7 @@ test('updateBannerLayout keeps the waiting banner clear of pads, hero, landmarks
   for (const c of configs) {
     const view = viewport(c.w, c.h, c.dpr, c.insets)
     const { header, utility, powers } = defaultHudObstacles(view)
-    for (const [stageId, stage] of Object.entries(stages)) {
+    for (const [stageId, stage] of Object.entries(playableStages)) {
       const avoid = markerAvoidance(view, stage.field)
       const incoming = waveMarkerLayout(view, stage.field.sites, avoid)
       const banner = updateBannerLayout(view, stage.field.sites, { ...avoid, incoming })

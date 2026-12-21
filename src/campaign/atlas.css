@@ -255,6 +255,43 @@ main[data-input='gamepad'] #bestiary-open span::before {
 #atlas [data-stage].cleared > svg:first-child {
   color: #2563a3;
 }
+#battle-dialog #atlas [data-stage].expedition strong {
+  background: linear-gradient(#713b86, #311c49);
+  border-color: #ffdb76;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #atlas .revealed::before {
+    content: '';
+    position: absolute;
+    top: 4%;
+    width: 76%;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    border: 3px dotted #fff1a0;
+    box-shadow: 0 0 14px 5px #b16ceb, inset 0 0 9px #ffe787;
+    pointer-events: none;
+    animation: reveal-ring 1.4s ease-out forwards;
+  }
+  @keyframes reveal-ring {
+    from { transform: scale(0.5) rotate(-20deg); }
+    to { transform: scale(1.5) rotate(30deg); opacity: 0; }
+  }
+  #atlas .revealed[data-stage='secret-02']::after {
+    content: '';
+    position: absolute;
+    width: 36%;
+    height: 18%;
+    top: 40%;
+    border-radius: 50%;
+    background: #e3f2ff;
+    pointer-events: none;
+    animation: part-clouds 1.2s ease-out forwards;
+  }
+  @keyframes part-clouds {
+    from { box-shadow: -1em -5px #c5e3ff, 1em 3px #dfeaff; }
+    to { box-shadow: -3em -8px #c5e3ff, 3em 6px #dfeaff; opacity: 0; }
+  }
+}
 #atlas [data-stage] :is(.iron, .heroic) {
   position: absolute;
   top: 15%;
@@ -483,4 +520,20 @@ main[data-input='gamepad'] #bestiary-open span::before {
   #atlas [data-stage] > svg:first-child {
     width: 44px;
   }
+}
+#battle-dialog #atlas .compact-pins [data-stage] strong {
+  padding: 2px 8px;
+}
+#atlas .compact-pins [data-stage] > svg:first-child {
+  width: 39px;
+}
+#atlas .mini-pins [data-stage] > svg:first-child {
+  width: 29px;
+}
+#atlas .mini-pins [data-stage] span {
+  font-size: 13px;
+  padding-block: 1px;
+}
+#atlas .mini-pins [data-stage]:disabled i {
+  height: 28px;
 }

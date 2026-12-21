@@ -43,11 +43,11 @@ const reach: Record<FoeKind, [number, number]> = {
 
 export const unitScale = (view: View) => Math.max(1, Math.min(1.44, 0.73 / view.scale))
 
-export function entrance(view = viewport(1280, 720, 1)) {
+export function entrance(view = viewport(1280, 720, 1), clearance = 0) {
   const edge = view.world(point(0, view.height)).x
   return (kind: FoeKind) => {
     const extent = reach[kind][view.portrait ? 1 : 0]
-    return edge - spawn.x - extent * unitScale(view) - 1 / view.scale
+    return edge - spawn.x - Math.max(clearance, extent * unitScale(view)) - 1 / view.scale
   }
 }
 
