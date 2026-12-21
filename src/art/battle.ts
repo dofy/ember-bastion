@@ -1,9 +1,8 @@
-import { gate, sites, type View, type Point } from '../world.ts'
+import { type View, type Point } from '../world.ts'
 import type { Battle, Effect, Shot } from '../battle/game.ts'
 import type { Form } from '../battle/growth.ts'
 import type { Targeting } from '../battle/hero.ts'
 import { groundEffects, specialEffect, swordMark, warden } from './warden.ts'
-import { onRoad, routeLength } from '../battle/path.ts'
 import { Brush, ink, type Context } from './brush.ts'
 import { sign } from './bastion.ts'
 import { drawTower } from './towers.ts'
@@ -108,6 +107,7 @@ export function combat(
   cursor: Point | null,
 ) {
   const b = new Brush(c)
+  const { onRoad, routeLength, gate, sites } = game.field
   if (game.enemies.some((enemy) => enemy.progress >= routeLength * 0.85)) {
     const p = view.project(gate)
     b.at(p.x, p.y, 0.89, () => {

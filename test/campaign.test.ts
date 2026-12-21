@@ -18,7 +18,7 @@ test('unavailable stages, modes, difficulties and premature challenge entries fa
   ok(available(first, fresh()))
   equal(available({ ...first, mode: 'constructor' as Mode }, qualified), false)
   equal(available({ ...first, difficulty: 'toString' as typeof first.difficulty }, qualified), false)
-  equal(available({ ...first, stage: 'stage-02' }, qualified), false)
+  equal(available({ ...first, stage: 'stage-04' }, qualified), false)
   for (const mode of ['iron', 'heroic'] as const) {
     const order = { ...first, mode }
     for (const stars of [0, 1, 2])

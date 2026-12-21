@@ -1,7 +1,10 @@
-export type Layer = 'fullscreen' | 'pause' | 'result' | 'briefing' | 'achievements' | 'skills'
+export type Layer = 'map' | 'fullscreen' | 'pause' | 'result' | 'briefing' | 'achievements' | 'skills'
 export class Scenes {
-  screen: 'battle' | 'map' = 'battle'
+  private base: 'battle' | 'map' = 'battle'
   private layers: Layer[] = []
+  get screen() {
+    return this.layers.includes('map') ? 'map' : this.base
+  }
   get top() {
     return this.layers.at(-1)
   }
@@ -16,7 +19,7 @@ export class Scenes {
     if (this.top !== 'result') this.layers.pop()
   }
   enter(screen: 'battle' | 'map') {
-    this.screen = screen
+    this.base = screen
     this.layers = []
   }
 }

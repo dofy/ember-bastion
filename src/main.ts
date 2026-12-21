@@ -14,8 +14,10 @@ import {
   type InputSceneKey,
 } from './input/index.ts'
 import { Clock, step } from './clock.ts'
-import { point, siteAt, sites, viewport, waveMarker, type View } from './world.ts'
+import { point, siteAt, viewport, waveMarker, type View } from './world.ts'
 import { landscape, motion } from './art/scene.ts'
+import { Discoveries, landmarkAt, landmarks, type Landmark } from './campaign/discoveries.ts'
+import { scenery } from './art/secrets.ts'
 import { combat } from './art/battle.ts'
 import { Battle } from './battle/game.ts'
 import { nextForm, type Upgrade } from './battle/growth.ts'
@@ -24,8 +26,9 @@ import { mountOrders, type BattleOrder } from './orders.ts'
 import { powersOrder } from './battle/hero.ts'
 import { Menu } from './menu.ts'
 import { CampaignStore } from './save/campaign.ts'
-import { first, restricted, modes, difficulties, type Orders } from './campaign/rules.ts'
+import { first, restricted, modes, difficulties, type Orders, type StageId } from './campaign/rules.ts'
 import { Scenes } from './campaign/scene.ts'
+import { mountAtlas } from './campaign/atlas.ts'
 import { mountBriefing } from './campaign/briefing.ts'
 
 const canvas = document.querySelector('canvas')!
@@ -47,17 +50,20 @@ const audioControl = mountAudioControl(audio, { container: main })
 const scenes = new Scenes()
 // The fullscreen guide is a non-native modal. Isolate its keyboard focus, too.
 const behindTip: HTMLElement[] = []
+let tipReturnFocus: HTMLElement | null = null
 const pwa = mountPwaControls({
   container: main,
   pauseDialog: dialog,
   onResize: resize,
-  isBattleActive: () => scenes.screen === 'battle' && game.wave > 0 && !game.ended,
+  // A visit to the map can still return to a paused battle.
+  isBattleActive: () => game.wave > 0 && !game.ended,
   onPlayUiSound: (sfx) => audio.play(sfx),
   onBeforeTipOpen: () => {
     menu.close()
     audioControl.close()
     scenes.open('fullscreen')
     if (dialog.open) {
+      tipReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
       dialog.close()
     }
     for (const child of main.children) {
@@ -74,7 +80,9 @@ const pwa = mountPwaControls({
     for (const el of behindTip.splice(0)) el.inert = false
     scenes.back()
     if (scenes.top) dialog.showModal()
-    audio.setPaused(!scenes.fighting && scenes.top !== 'result')
+    tipReturnFocus?.focus({ preventScroll: true })
+    tipReturnFocus = null
+    audio.setPaused(scenes.screen === 'battle' && !scenes.fighting && scenes.top !== 'result')
     syncClock()
     input.sync()
   },
@@ -84,11 +92,44 @@ const store = new CampaignStore()
 let speed = 1
 const briefing = mountBriefing(store, restart, (ok) => audio.playSfx({ type: ok ? 'ui.click' : 'ui.deny' }))
 
+let selectedStage: StageId = first.stage
+const atlas = mountAtlas(store, (stage) => {
+  if (scenes.top !== 'map') return
+  selectedStage = stage
+  atlas.hide()
+  openBriefing({ stage, mode: 'campaign', difficulty: game.mission.difficulty })
+})
+function showMap() {
+  if (scenes.fighting) showDialog()
+  if (scenes.top !== 'pause' && scenes.top !== 'result') return
+  scenes.open('map')
+  selectedStage = game.mission.stage
+  atlas.show(selectedStage)
+  input.sync()
+  audio.setPaused(false)
+  audio.setMusicScene('map')
+  audio.playSfx({ type: 'ui.click' })
+}
+function closeMap() {
+  if (scenes.top !== 'map') return
+  scenes.back()
+  atlas.hide()
+  byId('map-open').focus()
+  input.sync()
+  audio.setPaused(!game.ended)
+  const boss = game.mission.waves[game.wave - 1]?.units.includes('boss_grulk')
+  audio.setMusicScene(game.ended ? (game.phase === 'won' ? 'victory' : 'defeat') : boss ? 'boss' : 'battle')
+  audio.playSfx({ type: 'ui.cancel' })
+}
+byId('map-open').onclick = showMap
+byId('map-back').onclick = closeMap
+
 function createBattle(orders: Orders): Battle {
   const instance = new Battle(
     (event) => {
       if (game !== instance) return
       audio.playSfx(event)
+      if (event.type === 'enemy.death' && event.bossId) store.defeat(event.bossId)
       if (event.type === 'wave.start') {
         audio.setMusicScene(event.isBoss ? 'boss' : 'battle')
       } else if (event.type === 'battle.win') {
@@ -106,6 +147,9 @@ function createBattle(orders: Orders): Battle {
 
 let game = createBattle(first)
 audio.setMusicScene('battle')
+let discoveries = new Discoveries()
+let spots: Landmark[] = []
+const whisper = byId('whisper')
 let view: View
 let hover = -1
 let frameId = 0
@@ -120,6 +164,7 @@ function getOpenModal(): HTMLElement | null {
     pwa.isTipOpen() ? pwa.tipDialog : null,
     audioControl.isOpen() ? audioControl.panel : null,
     scenes.top === 'briefing' && !briefingPanel.hidden ? briefingPanel : null,
+    scenes.top === 'map' ? byId('atlas') : null,
     dialog.open ? dialog : null,
   ])
 }
@@ -127,6 +172,7 @@ function getOpenModal(): HTMLElement | null {
 function resolveActiveScene(): InputSceneKey {
   if (pwa.isTipOpen()) return 'layer:fullscreen'
   if (audioControl.isOpen()) return 'layer:audio'
+  if (scenes.top === 'map') return 'screen:map'
   if (scenes.top) return `layer:${scenes.top}`
   return `screen:${scenes.screen}`
 }
@@ -218,9 +264,22 @@ function render(alpha = 0) {
   ctx.drawImage(cache, 0, 0)
   transform(ctx)
   const t = reduced.matches ? 0 : game.time + alpha * step
-  motion(ctx, view, t)
+  motion(ctx, view, t, game.field)
+  const age = discoveries.age
+  scenery(ctx, spots, discoveries, age, t, reduced.matches, view.portrait)
+  if (!whisper.hidden && age >= 2.6) whisper.hidden = true
+  else if (!whisper.hidden && !reduced.matches && age > 2.3) whisper.style.opacity = String((2.6 - age) / 0.3)
   combat(ctx, view, game, t, menu.active, hover, menu.preview, reduced.matches, menu.aim, menu.cursor)
   hud()
+}
+
+function paintField() {
+  cache.width = view.pixelsX
+  cache.height = view.pixelsY
+  transform(terrain)
+  landscape(terrain, view, game.field)
+  spots = landmarks(view, game.field.theme)
+  whisper.hidden = true
 }
 
 function resize() {
@@ -238,14 +297,13 @@ function resize() {
   view = next
   hover = -1
   canvas.style.cursor = 'default'
-  canvas.width = cache.width = view.pixelsX
-  canvas.height = cache.height = view.pixelsY
-  transform(terrain)
-  landscape(terrain, view)
+  canvas.width = view.pixelsX
+  canvas.height = view.pixelsY
+  paintField()
   const mark = waveMarker(view)
   incoming.style.left = mark.x + 'px'
   incoming.style.top = mark.y + 'px'
-  menu.position(view)
+  menu.position(view, game)
   render()
 }
 
@@ -253,6 +311,7 @@ function frame(now: number) {
   if (!scenes.fighting) return
   render(
     clock.advance(now, (dt) => {
+      discoveries.elapsed += dt
       for (let i = 0; i < speed && !game.ended; i++) game.update(dt)
     }),
   )
@@ -310,6 +369,7 @@ function showDialog() {
 function resume() {
   if (game.ended) return
   scenes.enter('battle')
+  atlas.hide()
   briefing.hide()
   dialog.close()
   audio.setPaused(false)
@@ -319,6 +379,10 @@ function resume() {
 
 dialog.addEventListener('cancel', (event) => {
   event.preventDefault()
+  if (scenes.top === 'map') {
+    closeMap()
+    return
+  }
   if (scenes.top === 'briefing') {
     closeBriefing()
     return
@@ -339,12 +403,12 @@ byId('resume').onclick = () => {
   audio.playSfx({ type: 'ui.click' })
   resume()
 }
-
-function openBriefing() {
+function openBriefing(orders: Orders = game.mission) {
   if (pwa.isTipOpen()) return
   if (!dialog.open) showDialog()
   scenes.open('briefing')
-  briefing.show(game.mission)
+  byId('deploy').textContent = scenes.screen === 'map' ? '出战' : '重新出战'
+  briefing.show(orders)
   audio.playSfx({ type: 'ui.click' })
   input.sync()
 }
@@ -352,20 +416,28 @@ function openBriefing() {
 function closeBriefing() {
   scenes.back()
   briefing.hide()
-  byId('brief-open').focus()
+  if (scenes.top === 'map') atlas.show(selectedStage)
+  else byId('brief-open').focus()
   audio.playSfx({ type: 'ui.cancel' })
   input.sync()
 }
 
 byId('brief-back').onclick = closeBriefing
-byId('brief-open').onclick = openBriefing
-byId('level').onclick = openBriefing
+byId('brief-open').onclick = () => openBriefing()
+byId('level').onclick = () => openBriefing()
 byId('speed').onclick = byId('pause-speed').onclick = () => sendOrder({ type: 'speed.toggle' })
 byId('retry').onclick = () => restart(game.mission)
 
 function restart(orders: Orders) {
+  const previous = game.field
   game = createBattle(orders)
+  discoveries = new Discoveries()
+  whisper.hidden = true
+  if (previous !== game.field) paintField()
   const { name, mode, difficulty } = game.mission
+  byId('level').setAttribute('aria-label', name + '出战简报')
+  canvas.setAttribute('aria-label', name + '战场')
+  document.title = name + ' · 余烬堡垒'
   byId('level').textContent = name + ' · ' + (mode === 'campaign' ? difficulties[difficulty] : modes[mode])
   shownWave = -1
   lastTime = -1
@@ -401,9 +473,9 @@ function highlight(index: number) {
 }
 
 function hitSite(p: ReturnType<typeof point>) {
-  const base = siteAt(view, p)
+  const base = siteAt(view, p, game.field.sites)
   if (base >= 0) return base
-  return sites.findIndex((site) => {
+  return game.field.sites.findIndex((site) => {
     if (!game.built.has(site.id)) return false
     const foot = view.screen(site)
     return Math.abs(p.x - foot.x) <= 30 * view.scale && p.y < foot.y && p.y >= foot.y - 65 * view.scale
@@ -413,7 +485,7 @@ function hitSite(p: ReturnType<typeof point>) {
 function ensureRingForFocus(): boolean {
   if (!ring.hidden && menu.active >= 0) return true
   const focused = input.getFocus().siteIndex
-  if (focused < 0 || focused >= sites.length || !view) return false
+  if (focused < 0 || focused >= game.field.sites.length || !view) return false
   menu.select(game, view, focused)
   return menu.active >= 0
 }
@@ -426,7 +498,7 @@ function syncRingFocusToAction(action: RingAction) {
 
 function commitRingAction(action: RingAction, mode: InputMode) {
   if (!ensureRingForFocus()) return
-  const site = sites[menu.active]
+  const site = game.field.sites[menu.active]
   if (!site) return
   const tower = game.built.get(site.id)
   const closedSite = menu.active
@@ -543,6 +615,28 @@ function handleBattleAction(action: InputAction, mode: InputMode) {
         sendOrder({ type: 'hero.select' })
         return true
       }
+      if (next < 0 && menu.active < 0) {
+        const spot = landmarkAt(spots, p)
+        if (spot) {
+          const found = discoveries.tap(game, spot.key, performance.now())
+          if (found) {
+            store.discover(found.id)
+            whisper.hidden = false
+            whisper.textContent = found.line
+            const x = Math.max(
+              6,
+              Math.min(spot.screen.x - whisper.offsetWidth / 2, view.width - whisper.offsetWidth - 6),
+            )
+            const y = spot.screen.y < 130 ? spot.screen.y + 29 : spot.screen.y - whisper.offsetHeight - 32
+            whisper.style.left = x + 'px'
+            whisper.style.top = Math.max(6, Math.min(view.height - whisper.offsetHeight - 6, y)) + 'px'
+            whisper.style.opacity = ''
+            audio.playSfx({ type: 'ui.click' })
+          }
+          render()
+          return true
+        }
+      }
       const target = next === menu.active ? -1 : next
       if (target >= 0) audio.playSfx({ type: 'ui.click' })
       else if (menu.active >= 0) audio.playSfx({ type: 'ui.cancel' })
@@ -605,11 +699,7 @@ function handleBattleAction(action: InputAction, mode: InputMode) {
       }
       if (menu.active >= 0 || menu.inspecting || menu.aim) {
         const keepSite =
-          action.source === 'gamepad'
-            ? menu.active >= 0
-              ? menu.active
-              : input.getFocus().siteIndex
-            : -1
+          action.source === 'gamepad' ? (menu.active >= 0 ? menu.active : input.getFocus().siteIndex) : -1
         menu.close()
         input.setFocus({ siteIndex: keepSite, ringIndex: -1 })
         audio.playSfx({ type: 'ui.cancel' })
@@ -641,7 +731,9 @@ function handleBattleAction(action: InputAction, mode: InputMode) {
       if (action.choice) {
         commitRingAction(action.choice, mode)
       } else if (ensureRingForFocus()) {
-        const btn = ring.querySelector<HTMLButtonElement>('button[data-action="upgrade"], button[data-action="a"]')
+        const btn = ring.querySelector<HTMLButtonElement>(
+          'button[data-action="upgrade"], button[data-action="a"]',
+        )
         if (btn?.dataset.action) commitRingAction(btn.dataset.action as Upgrade, mode)
       }
       return true
@@ -704,7 +796,7 @@ function handleBattleAction(action: InputAction, mode: InputMode) {
         return true
       }
       const activeIdx = !ring.hidden ? menu.active : input.getFocus().siteIndex
-      const site = activeIdx >= 0 ? sites[activeIdx] : undefined
+      const site = activeIdx >= 0 ? game.field.sites[activeIdx] : undefined
       const tower = site ? game.built.get(site.id) : undefined
       if (tower?.kind === 'camp') {
         commitRingAction('rally', mode)
@@ -782,6 +874,8 @@ const sceneRouter = createSceneActionRouter({
     return handleModalLayer(modal, action)
   },
 })
+
+sceneRouter.register('screen:map', (action) => handleModalLayer(byId('atlas'), action, closeMap))
 
 const input = bindInput({
   root: main,

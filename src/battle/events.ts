@@ -9,7 +9,7 @@ export type BattleEvent =
   | { type: 'tower.rally'; towerKind?: 'camp'; siteId?: string }
   | { type: 'tower.fire'; towerKind: TowerKind; siteId?: string }
   | { type: 'enemy.hit'; sourceKind: DamageSource; enemyId?: number }
-  | { type: 'enemy.death'; enemyId?: number; sourceKind?: DamageSource }
+  | { type: 'enemy.death'; enemyId?: number; bossId?: string; sourceKind?: DamageSource }
   | { type: 'enemy.leak'; enemyId?: number; loss?: number }
   | { type: 'wave.start'; wave: number; isBoss?: boolean }
   | { type: 'battle.win'; wave?: number }

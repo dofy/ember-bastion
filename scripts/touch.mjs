@@ -7,6 +7,7 @@ import { preview } from 'vite'
 import { distance, sites, spawn, stream, viewport } from '../src/world.ts'
 import { nearestRoad, onRoad } from '../src/battle/path.ts'
 import { powers } from '../src/battle/hero.ts'
+import { chapter } from './greenvale.mjs'
 import { towers } from '../src/battle/roster.ts'
 
 const smoke = process.env.EMBER_SMOKE === '1'
@@ -106,7 +107,7 @@ async function run(width, height, dpr, insets) {
     })
     assert.deepEqual(issues, [], label + ' ' + JSON.stringify(issues))
   }
-  const field = await box('canvas')
+  const field = await box('main > canvas')
   assert.equal(field.x, insets?.left ?? 0)
   assert.equal(field.y, insets?.top ?? 0)
   assert.equal(field.width, width - field.x - (insets?.right ?? 0))
@@ -180,7 +181,7 @@ async function run(width, height, dpr, insets) {
   await frames(1)
   assert.equal(await gold(), 250)
   assert(
-    await page.locator('canvas').evaluate((c) => {
+    await page.locator('main > canvas').evaluate((c) => {
       const p = c.getContext('2d').getImageData(0, 0, c.width, c.height)
       const colors = new Set()
       for (let i = 0; i < p.data.length; i += 4000) colors.add(p.data[i])
@@ -245,6 +246,36 @@ async function run(width, height, dpr, insets) {
     await frames(6)
     assert.equal(await text('#wave'), '0 / 6')
   }
+  await touch('#map-open')
+  await checkButtons()
+  await capture('map')
+  assert(await page.locator('[data-stage=stage-02]').isDisabled())
+  if (insets && width <= 390) {
+    const flag = await box('[data-stage=stage-01]')
+    const x = Math.round(flag.x + flag.width / 2)
+    const y = Math.round(flag.y + flag.height / 2)
+    const cdp = await context.newCDPSession(page)
+    for (const [type, delta] of [
+      ['touchStart', 0],
+      ['touchMove', 28],
+      ['touchMove', 62],
+      ['touchEnd', 0],
+    ]) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: type === 'touchEnd' ? [] : [{ x: x + delta, y }],
+      })
+    }
+    await cdp.detach()
+    assert(await page.locator('#atlas').isVisible(), label + ' drag triggered deployment')
+    const moved = (await box('[data-stage=stage-01]')).x - flag.x
+    assert(moved > 0 && moved <= width * 0.04 + 1, label + ' unbounded map drag')
+  }
+  await touch('[data-stage=stage-01]')
+  await checkButtons()
+  await touch('#brief-back')
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.stage), 'stage-01')
+  await touch('#map-back')
   await touch('#brief-open')
   await capture('briefing')
   await checkButtons()
@@ -434,12 +465,12 @@ async function run(width, height, dpr, insets) {
     await touch('#ring .close')
     await touch('#summon')
     await frames(47)
-    const canvasPixels = () => page.locator('canvas').evaluate((c) => c.toDataURL())
+    const canvasPixels = () => page.locator('main > canvas').evaluate((c) => c.toDataURL())
     const before = await canvasPixels()
     const hud = await text('header')
     const rotate = async (w, h) => {
       await page.setViewportSize({ width: w, height: h })
-      await page.waitForFunction((w) => document.querySelector('canvas').width === w, w * dpr, {
+      await page.waitForFunction((w) => document.querySelector('main > canvas').width === w, w * dpr, {
         polling: 40,
       })
     }
@@ -574,6 +605,21 @@ async function run(width, height, dpr, insets) {
     assert.equal(await page.locator('[data-mode].cleared').count(), 3)
     assert.equal(await page.locator('[data-difficulty].cleared').count(), 1)
     await capture('records')
+    await chapter({
+      page,
+      touch,
+      frames,
+      capture,
+      text,
+      gold,
+      action,
+      checkButtons,
+      field,
+      view,
+      label,
+      localFile,
+    })
+    await openRecords()
     // All three wins above were touch-only. Verify shortcut enforcement independently.
     if (width === 1280 && dpr === 1) {
       await touch('[data-mode=iron]')
@@ -653,6 +699,18 @@ async function run(width, height, dpr, insets) {
     await frames(10)
     assert.equal(await text(power('slash') + ' i'), '10')
     await touch('#pause')
+    await touch('#map-open')
+    await page.keyboard.press('v')
+    await page.keyboard.press('q')
+    await frames(40)
+    assert.equal(await text('#speed'), '2×')
+    assert.equal(await text(power('slash') + ' i'), '10')
+    await page.keyboard.press('Enter')
+    assert(await page.locator('#briefing').isVisible())
+    await page.keyboard.press('Escape')
+    assert(await page.locator('#atlas').isVisible())
+    await page.keyboard.press('Escape')
+    assert(await page.locator('#pause-speed').isVisible())
     await touch('#brief-open')
     await page.keyboard.press('v')
     await page.keyboard.press('q')
@@ -678,7 +736,7 @@ async function run(width, height, dpr, insets) {
       await touch(paused ? '#dialog-fullscreen-btn' : '#fullscreen-btn')
       assert(await page.locator('#fullscreen-tip').isVisible())
       assert(await page.locator('#cancel').isHidden())
-      const still = () => page.locator('canvas').evaluate((c) => c.toDataURL())
+      const still = () => page.locator('main > canvas').evaluate((c) => c.toDataURL())
       const frozen = await still()
       await page.keyboard.press('v')
       await page.keyboard.press('q')
@@ -693,6 +751,16 @@ async function run(width, height, dpr, insets) {
       if (paused) {
         await frames(30)
         assert(frozen === (await still()))
+        await touch('#map-open')
+        await page.keyboard.press('ArrowLeft')
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'map-back')
+        await page.keyboard.press('Alt+f')
+        assert(await page.locator('#fullscreen-tip').isVisible())
+        await frames(20)
+        await touch('#fullscreen-tip-close')
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'map-back')
+        assert(frozen === (await still()))
+        await touch('#map-back')
         await touch('#resume')
       }
       await frames(10)
@@ -705,6 +773,7 @@ async function run(width, height, dpr, insets) {
   await context.close()
 }
 try {
+  let runs = 0
   for (const args of smoke
     ? [[390, 844, 2, { top: 47, bottom: 34 }]]
     : [
@@ -720,8 +789,13 @@ try {
         [768, 1024, 2, { top: 24, bottom: 34 }],
         [844, 390, 2, { left: 47, right: 47, bottom: 21 }],
       ]) {
-    if (!safeOnly || args[3]) await run(...args)
+    if (process.env.EMBER_VIEW && args.slice(0, 3).join('x') !== process.env.EMBER_VIEW) continue
+    if (!safeOnly || args[3]) {
+      await run(...args)
+      runs++
+    }
   }
+  assert(runs > 0, 'No matching touch test viewport')
 } finally {
   await browser.close()
   await server?.close()

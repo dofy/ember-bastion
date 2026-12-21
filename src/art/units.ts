@@ -75,7 +75,65 @@ function shaman(b: Brush) {
   b.oval(17, -30, 2, 4, '#ffed62')
 }
 
+function grulk(b: Brush, e: Enemy, t: number) {
+  const shout = (e.roar ?? 0) > 6
+  b.oval(0, 0, 34, 9, shade)
+  if (shout) {
+    const f = 7 - e.roar!
+    b.oval(0, 0, 30 + f * 162, 12 + f * 80, '#ff51111c', '#ff4314aa', 5 * (1 - f))
+  }
+  b.path('M-22 -60L21 -57Q28 -39 35 -5L18 -12L12 -1L0 -14L-11 -2L-19 -9L-38 -4Z', '#9c1925', ink, 3)
+  for (const side of [-1, 1]) {
+    b.at(14 * side, -3 - Math.max(0, Math.sin(e.progress * 0.09) * side) * 6, 1, () => {
+      b.path('M-7 -22L8 -20L13 -3L10 2H-11Z', '#453734', ink, 3)
+      b.path('M-8 -14H8L10 -8H-10Z', '#bf8649', ink, 2)
+    })
+  }
+  b.path('M-27 -54Q-15 -72 21 -59L26 -35L16 -14H-16L-28 -36Z', '#663722', ink, 4)
+  b.path('M-14 -55L12 -56L17 -35L0 -20L-16 -32Z', '#d15b35', ink, 3)
+  b.path('M-18 -33L16 -28L14 -20L-19 -25Z', '#4c3030', ink, 2)
+  b.path('M-1 -34L8 -27L-1 -19L-9 -28Z', '#ffa623', ink, 3)
+  for (const side of [-1, 1])
+    b.at(22 * side, -47, 1, () => {
+      b.c.scale(side, 1)
+      b.path('M-10 -9L-6 -20L8 -11L16 -15L13 -1L6 6L-10 1Z', '#524858', ink, 3)
+      b.path('M-9 -8L-6 -16L7 -6L-5 -6Z', '#bdb3a2')
+      for (let i = 0; i < 3; i++) b.oval(2 - i * 2, 1 + i * 5, 3, 4, '#77747a', ink, 1.5)
+      b.path('M-11 11L-7 7H0L5 12L2 17L-3 21L-8 17Z', '#ffdda0', ink, 2)
+      b.path('M-7 13H-6M0 13H1', null, ink, 3)
+      b.at(
+        8,
+        17,
+        1,
+        () => {
+          b.path('M0 9L7 -33', null, ink, 8)
+          b.path('M0 9L7 -33', null, '#c5803e', 3)
+          b.path('M-5 -22L9 -36L10 -30L23 -34L18 -26L24 -26L13 -15L17 -13L3 -8L4 -18Z', '#555362', ink, 3)
+          b.path('M20 -31L16 -24L21 -25L9 -14L13 -14L4 -10L7 -16Z', '#e1d4b1')
+          b.oval(0, -2, 7, 7, '#aa4c2b', ink, 2)
+        },
+        shout ? -0.5 : 0.23 + 0.3 * Math.sin(t * 5 + side),
+      )
+    })
+  b.path(
+    'M-15 -68L-24 -76L-10 -75L-5 -85L0 -78L9 -86L13 -74L23 -78L16 -62L12 -46L-9 -43L-17 -52Z',
+    '#b94826',
+    ink,
+    3,
+  )
+  b.path('M-14 -70L-3 -77L10 -71L-2 -67Z', '#ff9960')
+  b.path('M-11 -64L2 -60L15 -64L10 -55H-8Z', ink)
+  for (const x of [-5, 8]) b.oval(x, -59, 3, 1.7, '#ffea5b')
+  b.path('M-11 -49L-16 -60L-6 -52H7L13 -56L11 -47L2 -44Z', '#ffedb5', ink, 2)
+}
+
 export function drawEnemy(b: Brush, e: Enemy, t: number, flip: boolean) {
+  if (e.kind === 'boss_grulk') {
+    grulk(b, e, t)
+    b.at(0, -93, 1.6, () => health(b, 0, e.hp / (e.maxHp ?? foes.boss_grulk.hp)))
+    return
+  }
+  if (e.haste) b.path('M-11 -55L-12 -65L-4 -60L0 -69L4 -60L11 -65L10 -55Z', '#ff6929', ink, 2)
   const stride = Math.sin(e.progress * 0.16 + e.id)
   const large = e.kind !== 'imp'
   b.oval(1, 0, large ? 16 : 11, 5, shade)

@@ -1,8 +1,16 @@
 import { Brush, ink, random, shade } from './brush.ts'
 
 // Water spills from the high shelf into a shallow plunge pool.
-export function falls(b: Brush, t: number) {
+export function falls(b: Brush, t: number, part = 0) {
   b.at(118, 160, 0.96, () => {
+    b.c.save()
+    if (part > 0) {
+      const gap = part * 29
+      const clip = new Path2D()
+      clip.rect(-80, -140, 80 - gap, 156)
+      clip.rect(gap, -140, 80 - gap, 156)
+      b.c.clip(clip)
+    }
     b.path(
       'M-60 -110Q-61 -46 -57 -8Q-15 17 69 3Q32 -56 43 -110Z',
       b.gradient(-110, 124, '#1c728500', '#60d9da', '#b1f1e7', '#f7ffed'),
@@ -14,6 +22,7 @@ export function falls(b: Brush, t: number) {
       const dy = r(15, 40)
       b.at(x, y, 1, () => b.path(`M0 0Q2 19 1 ${dy}L-3 ${dy * 0.45}Z`, i % 2 ? '#d7fcf5c9' : '#1098bc5d'))
     }
+    b.c.restore()
     b.oval(5, 7, 84, 20, '#7ae1d9bc')
     b.oval(8, 8, 76, 14, '#4abcca')
     for (let i = 0; i < 21; i++) {

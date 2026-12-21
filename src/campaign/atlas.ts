@@ -1,0 +1,123 @@
+import { drawChart } from '../art/chart.ts'
+import { point } from '../world.ts'
+import { available, first, stages, type StageId } from './rules.ts'
+import type { CampaignStore } from '../save/campaign.ts'
+import './atlas.css'
+
+const chapter = ['stage-01', 'stage-02', 'stage-03'] as const
+const byId = (id: string) => document.getElementById(id)!
+const panel = byId('atlas')
+const chart = byId('chart')
+const symbols = `<svg viewBox="0 0 70 78" aria-hidden="true">
+ <path d="M36 8V70" stroke-width="7"/><path d="M36 8V70" stroke="#b1854a" stroke-width="3"/>
+ <path d="M12 10H59L56 46Q46 59 35 61Q21 56 14 46Z" fill="currentColor" stroke-width="4"/>
+ <path d="M17 15H54L52 44Q42 54 35 55Q25 51 19 44Z" stroke="#f9ca63" fill="none"/>
+ <path d="M6 9H64" stroke-width="7"/><path d="M6 9H64" stroke="#f8cf72" stroke-width="3"/>
+ <circle cx="35" cy="6" r="4" fill="#ffed95"/>
+ <g class="chief" fill="#ffe27b" stroke-width="1.5">
+ <path d="M25 28L22 17L30 22L35 15L40 22L48 17L45 28Z"/>
+ <path d="M30 48V43Q17 39 26 30Q35 25 44 30Q53 39 40 43V48Z"/>
+ <path d="M27 34L33 36L31 40L27 39ZM43 34L37 36L39 40L43 39Z" fill="#361e0c"/></g>
+ <path class="flame" d="M38 18Q38 26 28 33L27 27Q15 44 35 48Q53 44 38 18Z" fill="#ffefae"/>
+</svg>`
+export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) {
+  const flags = chapter.map((stage) => {
+    const button = document.createElement('button')
+    button.dataset.stage = stage
+    button.onclick = () => {
+      if (available({ ...first, stage }, store.data)) select(stage)
+    }
+    chart.append(button)
+    return button
+  })
+  let painted = ''
+  function layout() {
+    if (panel.hidden || !panel.clientWidth) return
+    const pins =
+      panel.clientHeight > panel.clientWidth
+        ? [point(0.32, 0.74), point(0.69, 0.51), point(0.32, 0.28)]
+        : [point(0.2, 0.58), point(0.5, 0.42), point(0.8, 0.59)]
+    const { clientWidth: w, clientHeight: h } = chart
+    const key = [w, h, devicePixelRatio].join('/')
+    if (painted !== key) {
+      chart.style.backgroundImage = 'url(' + drawChart(w, h, pins) + ')'
+      painted = key
+    }
+    flags.forEach((flag, i) => {
+      const p = pins[i]!
+      flag.style.left = p.x * 100 + '%'
+      flag.style.top = p.y * 100 + '%'
+    })
+    chart.style.transform = ''
+  }
+  new ResizeObserver(layout).observe(panel)
+  // Drag within the illustrated margins. A moved pointer cannot activate a flag.
+  let drag: { id: number; x: number; y: number } | undefined
+  chart.onpointerdown = (e) => {
+    if (!e.isPrimary) {
+      drag = undefined
+      return
+    }
+    const a = chart.getBoundingClientRect(),
+      b = panel.getBoundingClientRect()
+    drag = {
+      id: e.pointerId,
+      x: e.clientX - a.left + b.left - (b.width - a.width) / 2,
+      y: e.clientY - a.top + b.top - (b.height - a.height) / 2,
+    }
+  }
+  chart.onpointermove = (e) => {
+    if (!drag || e.pointerId !== drag.id) return
+    const clamp = (value: number, limit: number) => Math.max(-limit, Math.min(limit, value))
+    const x = clamp(e.clientX - drag.x, (chart.clientWidth - panel.clientWidth) / 2)
+    const y = clamp(e.clientY - drag.y, (chart.clientHeight - panel.clientHeight) / 2)
+    chart.style.transform = 'translate(' + x + 'px,' + y + 'px)'
+  }
+  chart.onpointerup =
+    chart.onpointercancel =
+    chart.onpointerleave =
+      () => {
+        drag = undefined
+      }
+  return {
+    show(current: StageId) {
+      const data = store.data
+      let total = 0
+      chapter.forEach((stage, i) => {
+        const stars = data.campaignStars[stage] ?? 0
+        total += stars
+        const flag = flags[i]!
+        const title = stages[stage]!.name
+        flag.disabled = !available({ ...first, stage }, data)
+        flag.className = stars ? 'cleared' : ''
+        flag.innerHTML = flag.disabled ? '<i></i>' : symbols
+        const caption = document.createElement('strong')
+        caption.textContent = title
+        flag.append(caption)
+        let label = title + (flag.disabled ? '，未解锁' : '，' + stars + ' 星')
+        if (stars) {
+          const progress = document.createElement('span')
+          progress.textContent = '★'.repeat(stars)
+          flag.append(progress)
+          for (const mode of ['heroic', 'iron'] as const)
+            if (data.challengeBadges[mode].includes(stage)) {
+              const badge = document
+                .querySelector('[data-mode="' + mode + '"] svg')!
+                .cloneNode(true) as SVGElement
+              badge.classList.add(mode)
+              flag.append(badge)
+              label += mode === 'heroic' ? '，银翼徽章' : '，钢铁徽章'
+            }
+        }
+        flag.setAttribute('aria-label', label)
+      })
+      byId('tally').textContent = '★ ' + total + ' / ' + chapter.length * 3
+      panel.hidden = false
+      layout()
+      flags.find((b) => b.dataset.stage === current)?.focus({ preventScroll: true })
+    },
+    hide() {
+      panel.hidden = true
+    },
+  }
+}

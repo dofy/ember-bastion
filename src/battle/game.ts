@@ -1,16 +1,17 @@
-import { distance, point, sites, type Point, type Site } from '../world.ts'
+import { distance, point, type Point, type Site } from '../world.ts'
 import { afflict, fire, impact, upgradeGuards } from './arsenal.ts'
 import { forms, nextForm, saleValue, type Upgrade, type Form } from './growth.ts'
 import { Warden, approach, heroId, type Power } from './hero.ts'
 import { applyPower, guards, updatePowers, type Lava, type Meteor, type Reinforcements } from './abilities.ts'
 import type { BattleEvent, BattleEventListener, DamageSource } from './events.ts'
-import { nearestRoad, onRoad, routeLength } from './path.ts'
 import { foes, towers, type FoeKind, type TowerKind } from './roster.ts'
 
 import { first, prepare, type Mission, type Orders, type Progress } from '../campaign/rules.ts'
 
 export type Enemy = {
   maxHp?: number
+  roar?: number
+  haste?: number
   id: number
   kind: FoeKind
   hp: number
@@ -124,13 +125,20 @@ export class Battle {
     this.mission = prepare(order, progress)
     this.lives = this.mission.lives
     this.gold = this.mission.gold
-    this.hero = new Warden(this.mission.heroXp, this.mission.levelCap)
+    this.hero = new Warden(
+      this.mission.heroXp,
+      this.mission.levelCap,
+      this.field.onRoad(this.field.routeLength * this.field.startFraction),
+    )
   }
 
   private emit(event: BattleEvent) {
     this.onEvent?.(event)
   }
 
+  get field() {
+    return this.mission.field
+  }
   get ended() {
     return this.phase === 'lost' || this.phase === 'won'
   }
@@ -144,9 +152,9 @@ export class Battle {
   build(id: Site['id'], kind: TowerKind) {
     if (!this.mission.towers.includes(kind)) return false
     const spec = forms[kind][0]!
-    const site = sites.find((s) => s.id === id)
+    const site = this.field.sites.find((s) => s.id === id)
     if (!site || this.ended || this.built.has(id) || this.gold < spec.cost) return false
-    const rally = nearestRoad(site)
+    const rally = this.field.nearestRoad(site)
     this.built.set(id, {
       site,
       kind,
@@ -205,7 +213,7 @@ export class Battle {
 
   moveRally(id: Site['id'], p: Point) {
     const tower = this.built.get(id)
-    const goal = nearestRoad(p)
+    const goal = this.field.nearestRoad(p)
     const offset = distance(p, goal)
     if (
       this.ended ||
@@ -228,7 +236,8 @@ export class Battle {
     this.wave++
     this.spawned = 0
     this.untilSpawn = 0
-    this.emit({ type: 'wave.start', wave: this.wave })
+    const boss = this.mission.waves[this.wave - 1]!.units.includes('boss_grulk')
+    this.emit({ type: 'wave.start', wave: this.wave, ...(boss ? { isBoss: true } : {}) })
     return true
   }
 
@@ -244,7 +253,7 @@ export class Battle {
       kind,
       id,
       lane,
-      pos: onRoad(0, lane),
+      pos: this.field.onRoad(0, lane),
       progress: 0,
       hp: maxHp,
       maxHp,
@@ -278,7 +287,12 @@ export class Battle {
       this.kills++
       if (this.hero.earn(kind === 'hero')) this.effect(this.hero.pos, 'level', this.hero.level)
       this.effect(e.pos, 'gold', foes[e.kind].gold)
-      this.emit({ type: 'enemy.death', enemyId: e.id, sourceKind: kind })
+      this.emit({
+        type: 'enemy.death',
+        enemyId: e.id,
+        sourceKind: kind,
+        ...(e.kind === 'boss_grulk' ? { bossId: e.kind } : {}),
+      })
     }
   }
 
@@ -353,6 +367,16 @@ export class Battle {
       if (e.hp <= 0) continue
       e.hit = Math.max(0, e.hit - dt)
       e.attack -= dt
+      if (e.haste) e.haste = Math.max(0, e.haste - dt)
+      if (e.kind === 'boss_grulk') {
+        e.roar = (e.roar ?? 2.6) - dt
+        if (e.roar <= 0) {
+          e.roar = 7
+          for (const friend of this.enemies) {
+            if (friend !== e && friend.hp > 0 && distance(friend.pos, e.pos) < 192) friend.haste = 4
+          }
+        }
+      }
       if (e.kind === 'shaman' && (e.heal -= dt) <= 0) {
         e.heal = 3
         for (const ally of this.enemies) {
@@ -364,9 +388,9 @@ export class Battle {
         }
       }
       if (blocked.has(e)) continue
-      e.progress += dt * foes[e.kind].speed * (e.poison ? 0.65 : 1)
-      e.pos = onRoad(e.progress, e.lane)
-      if (e.progress >= routeLength) {
+      e.progress += dt * foes[e.kind].speed * (e.haste ? 1.45 : 1) * (e.poison ? 0.65 : 1)
+      e.pos = this.field.onRoad(e.progress, e.lane)
+      if (e.progress >= this.field.routeLength) {
         this.lives = Math.max(0, this.lives - foes[e.kind].loss)
         this.effect(e.pos, 'leak', foes[e.kind].loss)
         this.emit({ type: 'enemy.leak', enemyId: e.id, loss: foes[e.kind].loss })
