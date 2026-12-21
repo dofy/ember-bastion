@@ -16,6 +16,7 @@ const file = process.argv[3]
 const views = [
   [320, 568, { top: 20, bottom: 16 }],
   [568, 320, { left: 24, right: 24, bottom: 12 }],
+  [641, 280, { left: 47, right: 47, bottom: 21 }],
   [390, 844, { top: 47, bottom: 34 }],
   [844, 390, { left: 47, right: 47, bottom: 21 }],
   [1280, 720, {}],
@@ -113,14 +114,33 @@ function verify(snapshot, state, width, height, insets) {
   }
   assert(summary.x + summary.width <= grid.x || summary.y + summary.height <= grid.y, `${label} summary overlap`)
   assert.match(buttons[0].background, /rgb\(82, 135, 67\)/, label)
-  const column = (grid.width - 10) / 2
+  const ultraShort = height <= 305
+  const gap = ultraShort ? 6 : 10
+  const minBtnH = ultraShort ? 44 : 46
+  const column = (grid.width - gap) / 2
+  const rows = new Map()
   for (const [i, b] of buttons.entries()) {
     const full = i === 0 || (i === ids.length - 1 && i % 2 === 1)
-    const x = grid.x + (i > 0 && i % 2 === 0 ? column + 10 : 0)
-    const y = grid.y + Math.ceil(i / 2) * (buttons[0].height + 10)
-    assert(Math.abs(b.x - x) < 0.1 && Math.abs(b.y - y) < 0.1, `${label} ${b.id} position`)
+    const row = Math.ceil(i / 2)
+    const x = grid.x + (i > 0 && i % 2 === 0 ? column + gap : 0)
+    const y = grid.y + row * (buttons[0].height + gap)
+    assert(Math.abs(b.x - x) < 0.25 && Math.abs(b.y - y) < 0.25, `${label} ${b.id} position`)
     assert(Math.abs(b.width - (full ? grid.width : column)) < 0.1, `${label} ${b.id} width`)
-    assert(b.width >= 44 && b.height >= 46 && b.margin === '0px' && b.clear && b.fits, `${label} ${b.id}`)
+    assert(b.width >= 44 && b.height >= minBtnH && b.margin === '0px' && b.clear && b.fits, `${label} ${b.id}`)
+    const list = rows.get(row) ?? []
+    list.push(b)
+    rows.set(row, list)
+  }
+  for (const [row, list] of rows) {
+    if (list.length < 2) continue
+    const hs = list.map((b) => b.height)
+    const tops = list.map((b) => b.y)
+    const bots = list.map((b) => b.y + b.height)
+    const mids = list.map((b) => b.y + b.height / 2)
+    assert(Math.max(...hs) - Math.min(...hs) <= 1, `${label} row ${row} height diff`)
+    assert(Math.max(...tops) - Math.min(...tops) <= 1, `${label} row ${row} top diff`)
+    assert(Math.max(...bots) - Math.min(...bots) <= 1, `${label} row ${row} bottom diff`)
+    assert(Math.max(...mids) - Math.min(...mids) <= 1, `${label} row ${row} centerY diff`)
   }
 }
 

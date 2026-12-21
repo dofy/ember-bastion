@@ -217,6 +217,7 @@ export function syncVisualViewport(env?: FullscreenEnv): void {
     clearVvVars()
     if (Math.abs(scale - 1) >= 0.02) {
       setFlag('data-vv-portrait-compact', false)
+      setFlag('data-vv-ultra-short', false)
       setFlag('data-vv-short', false)
       setFlag('data-vv-compact-h', false)
       return
@@ -224,6 +225,7 @@ export function syncVisualViewport(env?: FullscreenEnv): void {
     const effW = Math.max(rawW, rootRect?.width ?? 0)
     const effH = standaloneHeightPx ?? Math.max(rawH, rootRect?.height ?? 0)
     setFlag('data-vv-portrait-compact', effH > 0 && effH > effW && effH <= 705)
+    setFlag('data-vv-ultra-short', effH > 0 && effH <= 305)
     setFlag('data-vv-short', effH > 0 && effH <= 340)
     setFlag('data-vv-compact-h', effH > 0 && effH <= 480)
     return
@@ -232,6 +234,7 @@ export function syncVisualViewport(env?: FullscreenEnv): void {
   if (!vv || !vv.width || !vv.height || Math.abs(scale - 1) >= 0.02) {
     clearVvVars()
     setFlag('data-vv-portrait-compact', false)
+    setFlag('data-vv-ultra-short', false)
     setFlag('data-vv-short', false)
     setFlag('data-vv-compact-h', false)
     return
@@ -247,6 +250,7 @@ export function syncVisualViewport(env?: FullscreenEnv): void {
   const bottomGap =
     stageH > 0 ? Math.max(0, Math.round((stageH - (top + height)) * 100) / 100) : 0
   setFlag('data-vv-portrait-compact', height > width && height <= 705)
+  setFlag('data-vv-ultra-short', height <= 305)
   setFlag('data-vv-short', height <= 340)
   setFlag('data-vv-compact-h', height <= 480)
   const matchesStage =

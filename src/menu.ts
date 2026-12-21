@@ -1,4 +1,4 @@
-import { type Point, type View } from './world.ts'
+import { ringMenuLayout, type Point, type Rect, type RingButtonSlot, type View } from './world.ts'
 import { Battle, refund } from './battle/game.ts'
 import { forms, nextForm, type Upgrade, type Form } from './battle/growth.ts'
 import { powers, type Power, type Targeting } from './battle/hero.ts'
@@ -104,20 +104,73 @@ export class Menu {
     this.close()
     return true
   }
+  private collectObstacles(): Rect[] {
+    const obstacles: Rect[] = []
+    for (const sel of [
+      'header',
+      '#speed',
+      '#fullscreen-btn',
+      '#audio-toggle',
+      '#pause',
+      // The output normally hides both via visibility, not the hidden attribute.
+      '#incoming',
+      '#incoming-pill',
+      'output',
+      '#pwa-update-banner',
+    ]) {
+      const el = document.querySelector<HTMLElement>(sel)
+      if (!el) continue
+      const visible =
+        typeof el.checkVisibility === 'function'
+          ? el.checkVisibility({ visibilityProperty: true })
+          : !el.hidden && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden'
+      if (!visible) continue
+      const r = el.getBoundingClientRect()
+      if (r.width <= 0 || r.height <= 0) continue
+      const pad = el.tagName === 'BUTTON' ? 2 : 0
+      obstacles.push({
+        left: r.left - pad,
+        top: r.top - pad,
+        right: r.right + pad,
+        bottom: r.bottom + pad,
+      })
+    }
+    return obstacles
+  }
+
+  private collectSlots(compact: boolean): RingButtonSlot[] {
+    const buttons = [...ring.querySelectorAll<HTMLButtonElement>('button[data-action]')]
+    const hasBranch = buttons.some((b) => b.dataset.action === 'a')
+    return buttons.map((b) => {
+      const action = b.dataset.action
+      let leftPct = parseFloat(b.style.left) || 50
+      let topPct = parseFloat(b.style.top) || 50
+      if (compact && action === 'sell') {
+        leftPct = -3
+        topPct = 67
+      } else if ((compact || hasBranch) && action === 'rally') {
+        topPct = 67
+      }
+      return { leftPct, topPct, hasPriceTag: true }
+    })
+  }
+
   position(view: View, game: Battle) {
     const site = game.field.sites[this.active]
     if (!site) return
     const center = view.screen(site)
-    const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n))
     const { safe } = view
     this.compact = safe.height < 430 || center.y > safe.bottom - 160
-    const x = clamp(center.x, safe.left + 106, safe.right - 106)
-    const y = clamp(center.y, safe.top + Math.min(146, safe.height * 0.42), safe.bottom - (this.compact ? 132 : 166))
-    ring.style.left = x + 'px'
-    ring.style.top = y + 'px'
+    const placed = ringMenuLayout(view, center, {
+      compact: this.compact,
+      slots: this.collectSlots(this.compact),
+      obstacles: this.collectObstacles(),
+    })
+    ring.style.left = placed.x + 'px'
+    ring.style.top = placed.y + 'px'
     ring.classList.toggle('compact', this.compact)
-    const dx = center.x - x,
-      dy = center.y - y
+    const dx = center.x - placed.x,
+      dy = center.y - placed.y
     ring.style.setProperty('--anchor', Math.hypot(dx, dy) + 'px')
     ring.style.setProperty('--bearing', Math.atan2(dy, dx) + 'rad')
   }
@@ -133,7 +186,6 @@ export class Menu {
     info.replaceChildren()
     const site = game.field.sites[index]
     if (!site) return
-    this.position(view, game)
     ring.setAttribute('aria-label', site.name + '塔位')
     const tower = game.built.get(site.id)
     if (tower) {
@@ -161,6 +213,7 @@ export class Menu {
     close.onclick = () => this.close()
     ring.append(close)
     this.refresh(game)
+    this.position(view, game)
   }
 
   close() {

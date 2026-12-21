@@ -113,6 +113,58 @@
   filter: brightness(1.15);
 }
 
+#pwa-update-banner[data-layout] {
+  transform: none;
+  right: auto;
+  bottom: auto;
+  margin: 0;
+  width: auto;
+  flex-wrap: nowrap;
+}
+
+#pwa-update-banner[data-layout='compact-row'] {
+  gap: 6px;
+  padding: 2px 6px 2px 10px;
+}
+
+#pwa-update-banner[data-layout='compact-row'] .pwa-update-text {
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+#pwa-update-banner[data-layout='compact-row'] .pwa-update-actions {
+  gap: 6px;
+}
+
+#pwa-update-banner[data-layout='compact-row'] button {
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+#pwa-update-banner[data-layout='compact-stack'] {
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px;
+}
+
+#pwa-update-banner[data-layout='compact-stack'] .pwa-update-text {
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+  text-align: center;
+}
+
+#pwa-update-banner[data-layout='compact-stack'] .pwa-update-actions {
+  gap: 4px;
+}
+
+#pwa-update-banner[data-layout='compact-stack'] button {
+  padding: 0 6px;
+  font-size: 11px;
+}
+
 /* On viewports <= 850px (portrait mobile/tablet & compact screens), place banner below top bar
    so it never collides with header or top-right utility medallions, and stays well clear of
    bottom #summon ("迎战首波") and tower pads. */
@@ -177,6 +229,8 @@
   width: min(380px, 100%);
   max-height: 100%;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
   padding: 20px 22px 18px;
   text-align: center;
   color: #ffe5b2;

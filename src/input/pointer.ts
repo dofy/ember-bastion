@@ -88,7 +88,8 @@ export function bindPointerBridge(options: PointerBridgeOptions): PointerBridge 
     options.onSelect(p.x, p.y, pointerType)
   }
 
-  root.addEventListener('contextmenu', onContextMenu)
+  const contextTarget: EventTarget = root.ownerDocument ?? root
+  contextTarget.addEventListener('contextmenu', onContextMenu)
   root.addEventListener('pointerdown', onRootPointerDownCapture, true)
   root.addEventListener('pointerdown', onRootPointerDown)
   root.addEventListener('pointermove', onRootPointerMove)
@@ -101,7 +102,7 @@ export function bindPointerBridge(options: PointerBridgeOptions): PointerBridge 
   return {
     isSuppressed: () => suppressTap,
     dispose() {
-      root.removeEventListener('contextmenu', onContextMenu)
+      contextTarget.removeEventListener('contextmenu', onContextMenu)
       root.removeEventListener('pointerdown', onRootPointerDownCapture, true)
       root.removeEventListener('pointerdown', onRootPointerDown)
       root.removeEventListener('pointermove', onRootPointerMove)
