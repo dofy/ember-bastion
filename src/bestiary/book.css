@@ -87,6 +87,7 @@ main:has(#bestiary:not([hidden])) #input-hints[popover]:popover-open {
   padding: 0 12px 4px;
   font-weight: 800;
 }
+#bestiary #book-tabs { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 #book-tabs span { font-size: 0.86em; color: #ffda86; }
 #book-tabs [aria-pressed='true'] {
   background: linear-gradient(#49826d, #18463e);
@@ -244,4 +245,17 @@ main:is([data-input='keys'], [data-input='gamepad']) #bestiary button:focus {
 @media (max-height: 300px) {
   #book-list { grid-auto-rows: 90px; }
   #book-list .book-card { font-size: 12px; }
+}
+#book-list:has(.book-card:nth-child(3):last-child) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@media (max-width: 650px) and (orientation: portrait) {
+  #book-list:has(.book-card:nth-child(3):last-child) {
+    gap: 6px;
+    grid-auto-rows: 152px;
+  }
+  #book-list:has(.book-card:nth-child(3):last-child) strong {
+    font-size: 13px;
+    min-height: 2.3em;
+  }
 }

@@ -14,6 +14,7 @@ import { viewport } from '../src/world.ts'
 import { purchases } from '../test/obsidian-plans.ts'
 import { chapterFourBook, chapterThreeSave } from '../test/obsidian-save.ts'
 import { launchWave } from './wave-helpers.mjs'
+import { openCampaign, reloadCampaign } from './campaign-fixture.mjs'
 
 const folder = process.argv[2] ?? 'output/obsidian-campaign'
 const file = process.argv[3]
@@ -29,18 +30,7 @@ const server = file ? null : await preview({ preview: { host: '127.0.0.1', port:
 const url = file ? pathToFileURL(file).href : server.resolvedUrls.local[0]
 const browser = await chromium.launch({ headless: true, args: ['--mute-audio'] })
 
-function install({ seed, key }) {
-  if (!sessionStorage.getItem('seeded')) {
-    localStorage.setItem('ember-bastion:intro-seen:v1', '1')
-    localStorage.setItem(key, JSON.stringify(seed))
-    sessionStorage.setItem('seeded', '1')
-  }
-  window.writes = 0
-  const set = Storage.prototype.setItem
-  Storage.prototype.setItem = function (k, value) {
-    if (k.startsWith(key)) window.writes++
-    set.call(this, k, value)
-  }
+function install() {
   const queue = new Map()
   let id = 0, now = 0
   window.requestAnimationFrame = (cb) => {
@@ -91,7 +81,7 @@ async function campaign([width, height, dpr, insets]) {
     })
     page.on('request', (r) => { if (/^https?:/.test(r.url())) errors.push(r.url()) })
   }
-  await page.addInitScript(install, { seed, key: saveKey })
+  await page.addInitScript(install)
   const v = viewport(width, height, dpr, insets)
   const frames = (n) => page.evaluate((count) => window.advanceFrames(count), n)
   const pad = (i) => page.evaluate((index) => window.pad(index), i)
@@ -118,7 +108,7 @@ async function campaign([width, height, dpr, insets]) {
     assert(!(await visible('#cancel')))
   }
   try {
-    await page.goto(url)
+    await openCampaign(page, url, saveKey, { raw: JSON.stringify(seed) })
     await frames(4)
     assert.equal(await page.evaluate(() => navigator.onLine), !file)
     assert.deepEqual(await read(), seed)
@@ -357,7 +347,7 @@ async function campaign([width, height, dpr, insets]) {
     for (const id of ['egg.all', 'egg.secret_stages', 'prog.all_heroes'])
       assert(!final.unlocked[`ach.${id}`])
     for (const mode of ['heroic', 'iron']) assert.equal(new Set(final.challengeBadges[mode]).size, 12)
-    await page.reload()
+    await reloadCampaign(page, saveKey, frames)
     await frames(4)
     assert.equal(await page.evaluate(() => navigator.onLine), !file)
     assert.deepEqual(await read(), final)

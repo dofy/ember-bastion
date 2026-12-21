@@ -1,5 +1,6 @@
 import type { Warden, Targeting } from '../battle/hero.ts'
-import { powers } from '../battle/hero.ts'
+import { powers, selfCentered } from '../battle/hero.ts'
+import { borrik, elara } from './heroes.ts'
 import { type Point, type View } from '../world.ts'
 import { Brush, ink, shade } from './brush.ts'
 import type { Battle, Effect } from '../battle/game.ts'
@@ -8,10 +9,12 @@ export function swordMark(b: Brush, y: number) {
   b.path('M-6 ' + y + 'l9 -11 4 -1 -1 5 -10 9Z', '#fff3a3', ink, 1.6)
   b.path('M-7 ' + (y - 6) + 'l8 8', null, '#ffb516', 3)
 }
-export function warden(b: Brush, h: Warden, t: number, flip: boolean, selected: boolean) {
+export function warden(b: Brush, h: Warden, t: number, flip: boolean, selected: boolean, portrait = false) {
   b.oval(1, 1, 19, 7, shade)
-  b.oval(0, 0, 22, 10, '#ffca4340', '#ffdc53', 2.3)
-  b.oval(0, 0, 18, 7, null, '#fff595b9', 2)
+  if (!portrait) {
+    b.oval(0, 0, 22, 10, '#ffca4340', '#ffdc53', 2.3)
+    b.oval(0, 0, 18, 7, null, '#fff595b9', 2)
+  }
   if (selected)
     for (let i = 0; i < 4; i++) {
       const a = t * 2 + (i * Math.PI) / 2
@@ -24,6 +27,8 @@ export function warden(b: Brush, h: Warden, t: number, flip: boolean, selected: 
   }
   b.at(0, h.moving ? Math.sin(t * 15) * 1.8 : 0, 1, () => {
     if (flip) b.c.scale(-1, 1)
+    if (h.id === 'hero_elara') return elara(b, t, h.swing)
+    if (h.id === 'hero_borrik') return borrik(b, h.swing)
     b.path('M-11 -25L-21 -4L-11 -7L-12 1L10 -6L7 -24Z', '#246141', ink, 2.4)
     b.path('M-9 -24L-17 -7L-9 -11L2 -23Z', '#72bd52')
     for (const x of [-6, 5]) b.oval(x, -4, 5, 5, '#935433', ink, 2.1)
@@ -60,6 +65,11 @@ export function warden(b: Brush, h: Warden, t: number, flip: boolean, selected: 
       )
     b.oval(10, -12, 4, 4, '#724230', ink, 1.7)
   })
+  if (portrait) return
+  if (h.shield) {
+    b.path('M0 -51L31 -36V-3L0 13L-31 -3V-36Z', '#ff8f233e', '#ff9726', 4)
+    b.path('M0 -48L28 -34V-5L0 10L-28 -5V-34Z', null, '#fff6a2', 2)
+  }
   b.path('M-6 -55L-8 -62L-3 -59L0 -65L3 -59L8 -62L6 -55Z', '#ffcf36', ink, 1.5)
   b.path('M-16 -50H16', null, ink, 6)
   b.path('M-15 -50H' + (-15 + (30 * h.hp) / h.maxHp), null, '#68ec7e', 3)
@@ -87,9 +97,9 @@ export function groundEffects(
   }
   if (!aim || !cursor) return
   const h = view.project(game.hero.pos)
-  const center = view.project(aim === 'horn' ? game.hero.pos : cursor)
-  const size = aim === 'rally' ? 24 : powers[aim].radius
-  const color = aim === 'rain' || aim === 'slash' ? '#ff6627' : '#88eaff'
+  const center = view.project(selfCentered(aim) ? game.hero.pos : cursor)
+  const size = aim === 'rally' ? 24 : aim === 'move' ? game.hero.spec.range : powers[aim].radius
+  const color = aim === 'rain' || aim === 'slash' || aim === 'quake' ? '#ff6627' : '#88eaff'
   if (aim === 'slash') {
     const angle = Math.atan2(center.y - h.y, center.x - h.x)
     const arc = new Path2D()
@@ -119,6 +129,30 @@ export function specialEffect(b: Brush, e: Effect, view: View, f: number, unitSi
       line.lineTo(dx * (1 - i / 6) + (beam || i === 6 ? 0 : i % 2 ? 9 : -9), dy * (1 - i / 6) - i * 2)
     b.path(line, null, beam ? '#b66eff' : '#47c7ff', 7)
     b.path(line, null, '#f4ffff', 2.7)
+  } else if (e.kind === 'starfall') {
+    b.oval(0, 0, e.value, e.value * 0.72, '#6e2cb18a', '#ffcc68', 4)
+    b.path('M0 -73L87 36H-87ZM0 73L87 -36H-87Z', null, '#fff0a3', 3)
+    for (const x of [-48, 0, 48]) {
+      const y = x ? -12 : 25
+      const reach = (1 - f) * (x ? 200 : 310)
+      b.glow(x, y, 45, '#a659ff')
+      b.path(`M${x} ${y}v-${reach}`, null, '#9a67ff99', 22)
+      b.path(`M${x} ${y}v-${reach}`, null, '#fffce6', 6)
+      b.oval(x, y, 18, 6, '#ffe292')
+    }
+  } else if (e.kind === 'quake') {
+    for (let i = 0; i < 6; i++) {
+      b.c.rotate(Math.PI / 3)
+      b.at(0, 0, Math.min(1, 0.35 + f * 3), () => {
+        const crack = 'M18 0L51 -9L65 5L86 -4L115 0M65 5L80 20'
+        b.path(crack, null, '#3e211c', 9)
+        b.path(crack, null, '#ff8724', 4)
+        b.path(crack, null, '#ffe388', 1.5)
+      })
+    }
+  } else if (e.kind === 'roots' || e.kind === 'bulwark') {
+    const radius = e.value * (0.3 + f * 0.7)
+    b.oval(0, 0, radius, radius * 0.7, null, e.kind === 'roots' ? '#8bffff' : '#ffb526', 4)
   } else if (e.kind === 'slash') {
     const angle = e.value - (view.portrait ? Math.PI / 2 : 0)
     const arc = new Path2D()

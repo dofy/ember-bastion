@@ -654,6 +654,17 @@ test('all SfxId and BattleEvent mappings synthesize cleanly with distinct source
       equal(h.engine.playSfx({ type: 'enemy.hit', sourceKind, enemyId: 1 }), true)
     }
 
+    for (const skillId of ['starfall', 'roots', 'quake', 'bulwark']) {
+      const event = { type: 'hero.skill', skillId } as const
+      deepEqual(eventToSfx(event), { id: 'hero.skill', detail: { skillId } })
+      h.advanceMs(300)
+      const before = ctx.oscillators.length + ctx.bufferSources.length
+      equal(h.engine.playSfx(event), true)
+      ok(ctx.oscillators.length + ctx.bufferSources.length > before)
+    }
+    for (const skillId of ['slash', 'horn'])
+      deepEqual(eventToSfx({ type: 'hero.skill', skillId }), { id: 'hero.skill' })
+
     deepEqual(eventToSfx({ type: 'wave.start', wave: 1 }), { id: 'wave.start', detail: { wave: 1 } })
     deepEqual(eventToSfx({ type: 'wave.start', wave: 6, isBoss: true }), {
       id: 'wave.boss',

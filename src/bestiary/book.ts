@@ -1,4 +1,5 @@
 import { saveKey, type CampaignStore } from '../save/campaign.ts'
+import { heroIds, heroUnlocked } from '../battle/hero.ts'
 import { bookIds, bookProgress, bosses, regular, towers } from './roster.ts'
 import { entry, portrait } from './entries.ts'
 import './book.css'
@@ -7,6 +8,7 @@ const groups = [
   { label: '敌军', ids: regular },
   { label: '首领', ids: bosses },
   { label: '防御塔', ids: towers },
+  { label: '英雄', ids: heroIds },
 ]
 const number = (index: number) => String(index + 1).padStart(2, '0')
 
@@ -40,16 +42,22 @@ export function mountBook(store: CampaignStore, title: HTMLElement, enter: () =>
 
   function item(index: number) {
     const id = groups[group]!.ids[index]!
+    if (heroUnlocked(id)) return entry(id, store.data.heroXpById[id])
     return entry(store.data.sets.bestiarySeen.includes(id) ? id : undefined)
+  }
+
+  function revision() {
+    return [store.data.sets.bestiarySeen, ...heroIds.map((id) => store.data.heroXpById[id])].join()
   }
 
   function render() {
     const seen = store.data.sets.bestiarySeen
-    rendered = seen.join()
+    rendered = revision()
     count.textContent = `${bookProgress(seen)} / ${bookIds.length}`
     tabs.forEach((tab, i) => {
       const { label, ids } = groups[i]!
-      tab.innerHTML = `${label} <span>${ids.filter((id) => seen.includes(id)).length}/${ids.length}</span>`
+      const visible = ids.filter((id) => heroUnlocked(id) || seen.includes(id)).length
+      tab.innerHTML = `${label} <span>${visible}/${ids.length}</span>`
       tab.setAttribute('aria-pressed', String(i === group))
     })
     slots = groups[group]!.ids.map((_, i) => {
@@ -117,7 +125,7 @@ export function mountBook(store: CampaignStore, title: HTMLElement, enter: () =>
   window.addEventListener('storage', (event) => {
     if (panel.hidden || (event.key !== saveKey && event.key !== null)) return
     store.refresh()
-    if (store.data.sets.bestiarySeen.join() === rendered) return
+    if (revision() === rendered) return
     const i = slots.findIndex((card) => card === document.activeElement)
     render()
     if (!page.hidden) showPage(slot)

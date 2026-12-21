@@ -33,13 +33,14 @@ export function summarizeSaveProgress(save: Save): TitleProgressSummary {
   const totalStars = Object.values(save.campaignStars).reduce((sum, n) => sum + (Number.isFinite(n) ? n : 0), 0)
   const heroicCount = save.challengeBadges.heroic.length
   const ironCount = save.challengeBadges.iron.length
-  const hasProgress = totalStars > 0 || heroicCount > 0 || ironCount > 0 || save.heroXp > 0
+  const xp = Math.max(save.heroXp, ...Object.values(save.heroXpById))
+  const hasProgress = totalStars > 0 || heroicCount > 0 || ironCount > 0 || xp > 0
 
   const parts: string[] = []
   if (totalStars > 0) parts.push(`★ ${totalStars} / 36 星`)
   if (heroicCount > 0) parts.push(`银翼 ${heroicCount}`)
   if (ironCount > 0) parts.push(`钢铁 ${ironCount}`)
-  if (parts.length === 0 && save.heroXp > 0) parts.push(`守望经验 ${save.heroXp}`)
+  if (parts.length === 0 && xp > 0) parts.push(`守望经验 ${xp}`)
 
   return {
     hasProgress,

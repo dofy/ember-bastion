@@ -12,6 +12,8 @@ import {
   type Difficulty,
 } from './rules.ts'
 import { towers } from '../battle/roster.ts'
+import { heroes, heroIds, powers, type HeroId } from '../battle/hero.ts'
+import { heroBadge } from '../art/heroes.ts'
 import type { Battle } from '../battle/game.ts'
 import type { CampaignStore } from '../save/campaign.ts'
 import './briefing.css'
@@ -20,13 +22,34 @@ const byId = (id: string) => document.getElementById(id)!
 const panel = byId('briefing')
 const modeButtons = panel.querySelectorAll<HTMLButtonElement>('[data-mode]')
 const settings = panel.querySelectorAll<HTMLButtonElement>('[data-difficulty]')
+const descriptions = {
+  slash: '扇形斩击地面敌军',
+  horn: '身边友军增伤 7 秒',
+  starfall: '魔法轰击地空敌群',
+  roots: '地敌定身 4 秒，首领免疫',
+  quake: '重击周围地敌，眩晕 2 秒',
+  bulwark: '自身减伤 60% 持续 6 秒',
+}
 
 export function mountBriefing(
   store: CampaignStore,
   deploy: (orders: Orders) => void,
   feedback: (ok: boolean) => void,
 ) {
-  let draft: Orders
+  let draft: Orders & { hero: HeroId }
+  const choices = heroIds.map((id) => {
+    const button = document.createElement('button')
+    button.dataset.hero = id
+    button.innerHTML = heroBadge(id) + heroes[id].name
+    button.onclick = () => {
+      store.selectHero(id, draft.hero)
+      draft.hero = id
+      update()
+      feedback(true)
+    }
+    byId('hero-choices').append(button)
+    return { id, button }
+  })
   function update() {
     const { stage, mode, difficulty } = draft
     const save = store.data
@@ -92,8 +115,20 @@ export function mountBriefing(
         return span
       }),
     )
+    const hero = heroes[draft.hero]
+    const xp = save.heroXpById[draft.hero]
+    for (const { id, button } of choices) {
+      button.setAttribute('aria-pressed', String(id === draft.hero))
+      button.setAttribute('aria-label', `${heroes[id].name}，${1 + Math.floor(save.heroXpById[id] / 10)} 级`)
+    }
+    byId('hero-profile').innerHTML =
+      `<strong>${hero.name} · Lv.${1 + Math.floor(xp / 10)} · ${xp} 经验</strong> ${hero.role}` +
+      hero.skills.map((id) => {
+        const { name, cd } = powers[id]
+        return `<div><b>${name} <span>${cd}秒</span></b> ${descriptions[id]}</div>`
+      }).join('')
     byId('warden-cap').textContent =
-      '凯兰上限 ' +
+      hero.name + '上限 ' +
       spec.levelCap +
       ' 级' +
       (towerCap < 4 ? '　◆　防御塔上限 ' + towerCap + ' 级' : '') +
@@ -132,7 +167,7 @@ export function mountBriefing(
   }
   return {
     show(orders: Orders) {
-      draft = { stage: orders.stage, mode: orders.mode, difficulty: orders.difficulty }
+      draft = { stage: orders.stage, mode: orders.mode, difficulty: orders.difficulty, hero: store.data.selectedHero }
       update()
       panel.hidden = false
       panel.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus()
@@ -149,7 +184,8 @@ export function mountBriefing(
       const { mode, name, difficulty, stage } = game.mission
       const cleared = game.phase === 'won'
       byId('battle-caption').textContent =
-        name + '　◆　' + (mode === 'campaign' ? difficulties[difficulty] : modes[mode])
+        name + '　◆　' + (mode === 'campaign' ? difficulties[difficulty] : modes[mode]) +
+        ` · ${game.hero.spec.name} Lv.${game.hero.level}`
       const reward = byId('reward')
       reward.hidden = !cleared
       reward.replaceChildren()
@@ -162,13 +198,14 @@ export function mountBriefing(
         reward.prepend(panel.querySelector('[data-mode="' + mode + '"] svg')!.cloneNode(true))
       }
       const recorded = !isSecret(stage) || store.data.clears[stage]?.campaign?.includes(difficulty)
+      const earned = Math.max(0, game.hero.xp - game.mission.heroXp)
       byId('save-status').textContent =
         store.status === 'session'
           ? '本地存储不可用，进度仅在本页保留'
           : store.status === 'recovered'
             ? '已从备份恢复进度'
             : cleared
-              ? recorded ? '战绩和英雄经验已保存' : '当前战绩未保存'
+              ? recorded ? `战绩已保存 · ${game.hero.spec.name}经验 +${earned}` : '当前战绩未保存'
               : ''
     },
   }

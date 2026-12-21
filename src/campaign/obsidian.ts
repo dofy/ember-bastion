@@ -115,7 +115,7 @@ export const obsidianStages = {
   },
   'stage-12': {
     name: '余烬王座', field: throne, gold: 540, levelCap: 10,
-    briefing: '红圈锁定后移开凯兰',
+    briefing: '红圈锁定后移开英雄',
     campaign: [
       rank(0.57, 6, 'wolf', 'beetle', 'wraith', 'gargoyle', 'brute'),
       rank(0.55, 6, 'knight', 'ogre', 'shaman', 'beetle', 'wolf'),

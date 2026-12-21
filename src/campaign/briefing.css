@@ -194,12 +194,37 @@
 #briefing #stars {
   font-size: 22px;
 }
-#briefing.independent .actions {
+#hero-choices button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+}
+#hero-choices svg {
+  width: 32px;
+  height: 32px;
+  flex: none;
+}
+#hero-profile {
+  font-size: 13px;
+  line-height: 1.55;
+  color: #ffe6c3;
+}
+#briefing #hero-profile strong {
+  display: inline;
+  font-size: inherit;
+  color: #ffe17a;
+}
+#hero-profile b {
+  color: #9de5dc;
+}
+#briefing .actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
-#battle-dialog #briefing.independent .actions button {
+#battle-dialog #briefing button {
   min-width: 44px;
   margin: 0;
   height: 46px;
@@ -207,9 +232,25 @@
 #briefing.independent [data-mode='campaign'][aria-pressed='true'] {
   background: linear-gradient(#74468b, #3d2652);
 }
-main:is([data-input='keys'], [data-input='gamepad']) #battle-dialog:has(#briefing.independent:not([hidden])) {
-  bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 46px);
-  max-height: calc(var(--vv-height, 100dvh) - var(--safe-top) - var(--safe-bottom) - 56px);
+#battle-dialog:has(#briefing:not([hidden])) {
+  bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 48px);
+  max-height: calc(var(--vv-height, 100dvh) - var(--safe-top) - var(--safe-bottom) - 60px);
+}
+main:has(#briefing:not([hidden])) #input-hints[popover]:popover-open {
+  bottom: calc(var(--vv-bottom-gap) + var(--safe-bottom) + 7px);
+  max-width: calc(var(--vv-width, 100vw) - var(--safe-left) - var(--safe-right) - 16px);
+  padding: 3px 5px;
+  font-size: 11px;
+  gap: 3px;
+}
+main:has(#briefing:not([hidden])) #input-hints .hint-sep {
+  display: none;
+}
+main:has(#briefing:not([hidden])) #input-hints .hint-audio-unlock {
+  padding-inline: 2px;
+}
+#battle-dialog #battle-caption {
+  letter-spacing: 0;
 }
 @media (max-width: 490px), (max-height: 500px) {
   #battle-dialog {
@@ -234,20 +275,25 @@ main:is([data-input='keys'], [data-input='gamepad']) #battle-dialog:has(#briefin
     font-size: 14px;
   }
 }
-@media (max-height: 500px) and (orientation: landscape) {
+@media (max-height: 570px) and (orientation: landscape) {
   #battle-dialog:has(#briefing:not([hidden])) {
-    width: 640px;
+    width: 758px;
+    padding: 12px;
   }
   #briefing {
-    grid-template-columns: 34% 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
     align-items: center;
     column-gap: 12px;
   }
   #briefing .banner {
     grid-column: 1;
-    grid-row: 1 / span 2;
-    flex-flow: column;
-    gap: 1px;
+    grid-row: 1;
+    gap: 8px;
+  }
+  #briefing .banner > div {
+    display: flex;
+    gap: 8px;
+    align-items: center;
   }
   #briefing h2 {
     font-size: 21px;
@@ -273,19 +319,23 @@ main:is([data-input='keys'], [data-input='gamepad']) #battle-dialog:has(#briefin
   }
   #mode-hint {
     grid-column: 1;
-    grid-row: 3;
+    grid-row: 2;
     font-size: 12px;
     text-wrap: balance;
   }
-  #briefing .troops,
-  #briefing .parchment {
+  #briefing .troops, #briefing .actions {
     grid-column: 2;
   }
   #briefing .parchment {
     padding: 6px;
+    grid-column: 1;
+    grid-row: 3;
   }
-  #briefing .actions {
-    grid-column: 1 / -1;
+  #hero-profile {
+    grid-column: 1;
+    grid-row: 4;
+    font-size: 12px;
+    line-height: 1.4;
   }
   #reward svg {
     width: 32px;
@@ -362,49 +412,111 @@ main:is([data-input='keys'], [data-input='gamepad']) #battle-dialog:has(#briefin
     padding: 4px 9px;
   }
 }
-@media (max-height: 540px) and (orientation: portrait) {
-  #briefing.independent {
+@media (max-height: 650px) and (orientation: portrait), (max-width: 380px) {
+  #briefing {
     gap: 5px;
   }
-  #briefing.independent .banner svg {
+  #briefing .banner svg {
     width: 32px;
   }
-  #briefing.independent .banner small {
+  #briefing .banner > div {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  #briefing h2, #briefing #stars { font-size: 19px; }
+  #battle-dialog:has(#briefing:not([hidden])) { padding: 9px; }
+  #briefing .banner small {
     display: none;
   }
-  #briefing.independent .parchment {
+  #briefing .parchment {
     padding: 4px;
     line-height: 1.25;
   }
 }
-@media (max-height: 350px) and (orientation: landscape) {
-  #briefing.independent .banner {
+@media (max-width: 390px), (max-width: 690px) and (orientation: landscape) {
+  #battle-dialog #briefing .troops {
+    gap: 4px;
+  }
+  #battle-dialog #briefing .troops button {
+    padding: 0;
+    font-size: 13px;
+    gap: 1px;
+  }
+  #hero-choices svg { width: 21px; height: 24px; }
+  #hero-profile { font-size: 12px; line-height: 1.4; }
+}
+@media (max-width: 610px) and (orientation: landscape) {
+  #hero-choices button { flex-direction: column; }
+  #hero-choices svg { width: 19px; height: 19px; }
+}
+@media (max-width: 380px) {
+  #battle-dialog:has(#briefing:not([hidden])) {
+    bottom: calc(var(--vv-bottom-gap) + var(--safe-bottom) + 62px);
+    max-height: calc(var(--vv-height, 100dvh) - var(--safe-top) - var(--safe-bottom) - 70px);
+  }
+}
+@media (orientation: landscape) {
+  :root[data-vv-short] #battle-dialog:has(#briefing:not([hidden])) {
+    padding: 6px 9px;
+    bottom: calc(var(--vv-bottom-gap) + var(--safe-bottom) + 36px);
+    max-height: calc(var(--vv-height, 100dvh) - var(--safe-top) - var(--safe-bottom) - 44px);
+  }
+  :root[data-vv-short] #battle-dialog #briefing {
+    gap: 5px;
+    grid-template-rows: repeat(4, 44px);
+  }
+  :root[data-vv-short] #battle-dialog #briefing button {
+    height: 44px;
+  }
+  :root[data-vv-short] #briefing .banner {
+    align-self: start;
+  }
+  :root[data-vv-short] #briefing .banner svg { display: none; }
+  :root[data-vv-short] #mode-hint {
     grid-row: 1;
-    gap: 6px;
-    flex-direction: row;
+    align-self: end;
   }
-  #briefing.independent #mode-hint {
-    grid-row: 2;
-  }
-  #briefing.independent .parchment {
-    grid-column: 1 / -1;
+  :root[data-vv-short] #briefing .parchment {
+    grid-row: 2 / span 2;
     padding: 3px;
     font-size: 12px;
     line-height: 1.25;
   }
-  #briefing.independent .parchment strong {
-    display: inline;
+  :root[data-vv-short] #hero-profile {
+    align-self: end;
+    line-height: 1.25;
+  }
+  :root[data-vv-short] #hero-profile span { display: none; }
+  :root[data-vv-short] #briefing .parchment strong {
     font-size: 13px;
-    margin-right: 6px;
   }
-  #briefing.independent #objective {
-    display: inline;
+}
+@media (orientation: portrait) {
+  :root[data-vv-compact-h] #battle-dialog:has(#briefing:not([hidden])) {
+    padding: 5px 9px;
+    bottom: calc(var(--vv-bottom-gap) + var(--safe-bottom) + 38px);
+    max-height: calc(var(--vv-height, 100dvh) - var(--safe-top) - var(--safe-bottom) - 44px);
   }
-  #battle-dialog #briefing.independent .troops button {
-    margin: 0;
-  }
-  #briefing.independent {
+  :root[data-vv-compact-h] #briefing {
+    grid-template-columns: auto 1fr;
+    align-items: center;
     gap: 4px;
+  }
+  :root[data-vv-compact-h] #briefing > * { grid-column: 1 / -1; }
+  :root[data-vv-compact-h] #briefing .banner { grid-column: 1; }
+  :root[data-vv-compact-h] #briefing #mode-hint {
+    grid-area: 1 / 2;
+    font-size: 11px;
+  }
+  :root[data-vv-compact-h] #briefing .banner :is(svg, small) { display: none; }
+  :root[data-vv-compact-h] #briefing .banner > div { display: flex; gap: 4px; }
+  :root[data-vv-compact-h] #briefing :is(h2, #stars) { font-size: 16px; margin: 0; }
+  :root[data-vv-compact-h] #battle-dialog #briefing button { height: 45px; }
+  :root[data-vv-compact-h] #briefing .parchment { padding: 3px; }
+  :root[data-vv-compact-h] #briefing :is(.parchment, strong, #warden-cap, #hero-profile) {
+    font-size: 12px;
+    line-height: 1.2;
   }
 }
 :root[data-vv-ultra-short='true'] #battle-dialog {

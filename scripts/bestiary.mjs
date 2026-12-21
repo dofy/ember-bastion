@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
 import { preview } from 'vite'
 import { forms } from '../src/battle/growth.ts'
+import { heroes, heroIds } from '../src/battle/hero.ts'
 import { foes } from '../src/battle/roster.ts'
 import { saveKey } from '../src/save/campaign.ts'
 import { sites, viewport } from '../src/world.ts'
@@ -60,11 +61,10 @@ async function swipe(page, cdp, selector) {
   await page.waitForFunction((s) => document.querySelector(s).scrollTop > 0, selector, { polling: 30 })
 }
 
-function install({ key, seed }) {
-  if (!sessionStorage.getItem('seeded')) {
+function install({ key, first, seed }) {
+  if (first) {
     localStorage.setItem('ember-bastion:intro-seen:v1', '1')
     if (seed) localStorage.setItem(key, JSON.stringify(seed))
-    sessionStorage.setItem('seeded', '1')
   }
   window.writes = []
   const set = Storage.prototype.setItem
@@ -89,6 +89,13 @@ function install({ key, seed }) {
       for (const fn of batch) fn(now)
     }
   }
+}
+
+async function openBook(page, seed) {
+  const first = await page.addInitScript(install, { key: saveKey, first: true, seed })
+  await page.goto(url)
+  await first.dispose()
+  await page.addInitScript(install, { key: saveKey })
 }
 
 function geometry({ selector, insets }) {
@@ -126,11 +133,8 @@ async function compact([width, height, dpr, insets], visibleHeight) {
   })
   const cdp = await page.context().newCDPSession(page)
   await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets })
-  await page.addInitScript(install, {
-    key: saveKey, seed: { version: 2, campaignStars: { 'stage-01': 3 }, sets: { bestiarySeen: ['boss_skarg'] } },
-  })
   await page.addInitScript((h) => Object.defineProperty(visualViewport, 'height', { value: h }), visibleHeight)
-  await page.goto(url)
+  await openBook(page, { version: 2, campaignStars: { 'stage-01': 3 }, sets: { bestiarySeen: ['boss_skarg'] } })
   const shot = async (tag) => writeFile(join(folder, `${width}-vv${visibleHeight}-${tag}.png`),
     await page.screenshot({ animations: 'disabled' }), { flag: 'wx' })
   for (let i = 0; i < 4; i++) await pressPad(page, 15)
@@ -174,8 +178,7 @@ async function compact([width, height, dpr, insets], visibleHeight) {
 async function race() {
   const context = await browser.newContext({ hasTouch: true, offline: !!file, serviceWorkers: 'block' })
   const a = await context.newPage(), b = await context.newPage()
-  await a.addInitScript(install, { key: saveKey, seed: { version: 2, campaignStars: { 'stage-01': 1 } } })
-  await a.goto(url)
+  await openBook(a, { version: 2, campaignStars: { 'stage-01': 1 } })
   await b.goto(url)
   const read = (page) => page.evaluate((key) => JSON.parse(localStorage.getItem(key)), saveKey)
   const tap = async (s) => {
@@ -250,7 +253,6 @@ async function run([width, height, dpr, insets], missing) {
   const seed = missing && {
     version: 2, sets: { bestiarySeen: chapterFourBook.filter((id) => id !== missing) }, progress: { [award]: 33 },
   }
-  await page.addInitScript(install, { key: saveKey, seed })
   const tick = (n = 2) => page.evaluate((n) => window.advance(n), n)
   const pad = (i) => pressPad(page, i)
   const key = (k) => page.keyboard.press(k)
@@ -314,7 +316,7 @@ async function run([width, height, dpr, insets], missing) {
     }, null, { polling: 30 })
   }
   try {
-    await page.goto(url)
+    await openBook(page, seed)
     await tick()
     assert.equal(await page.evaluate(() => navigator.onLine), !file)
     if (!missing) {
@@ -324,10 +326,10 @@ async function run([width, height, dpr, insets], missing) {
       assert.deepEqual((await page.evaluate(titleBounds)).errors, [])
       await row(buttons, 4, 'gamepad')
       await pad(0)
-      await row('#book-tabs button', 3, 'gamepad')
+      await row('#book-tabs button', 4, 'gamepad')
       await row('#book-close', 1, 'gamepad')
       assert.equal(await text('#book-count'), '0 / 34')
-      assert.deepEqual(await page.locator('#book-tabs span').allTextContents(), ['0/10', '0/4', '0/20'])
+      assert.deepEqual(await page.locator('#book-tabs span').allTextContents(), ['0/10', '0/4', '0/20', '3/3'])
       assert.equal(await page.locator('#input-hints').getAttribute('data-context'), 'modal')
       await page.locator('#pwa-update-banner').evaluate((el) => { el.hidden = false })
       assert(await page.locator('#pwa-update-banner').isHidden())
@@ -345,6 +347,17 @@ async function run([width, height, dpr, insets], missing) {
         await pad(12)
         await pad(15)
       }
+      assert.deepEqual(await page.evaluate(inspectArt), [])
+      assert.equal(await page.evaluate(() => window.portraits.size), 3)
+      await pad(13)
+      await pad(0)
+      for (const id of heroIds) {
+        assert.equal(await text('#book-page h3'), `${heroes[id].title}·${heroes[id].name}`)
+        assert.equal(await text('#book-count'), '0 / 34')
+        await pad(15)
+      }
+      await pad(1)
+      assert.equal(await read(), null)
       await pad(1)
       assert.equal(await focus(), 'title-bestiary')
       await key('Shift+Tab')
@@ -352,7 +365,8 @@ async function run([width, height, dpr, insets], missing) {
       await key('Tab')
       await row(buttons, 4, 'keys')
       await key('Enter')
-      await row('#book-tabs button', 3, 'keys')
+      await row('#book-tabs button', 4, 'keys')
+      await key('ArrowLeft')
       await key('ArrowLeft')
       await key('ArrowDown')
       for (let i = 1; i < 20; i++) await key('ArrowRight')
@@ -371,8 +385,8 @@ async function run([width, height, dpr, insets], missing) {
       await page.mouse.click(1, 1)
       await row(buttons, 4, 'mouse')
       await tap('#title-bestiary', true)
-      await row('#book-tabs button', 3, 'mouse')
-      await tap('#book-tabs button:last-child', true)
+      await row('#book-tabs button', 4, 'mouse')
+      await tap('#book-tabs button:nth-child(3)', true)
       const list = await page.locator('#book-list').boundingBox()
       await page.mouse.move(list.x + list.width / 2, list.y + list.height / 2)
       await page.mouse.wheel(0, 320)
@@ -383,9 +397,9 @@ async function run([width, height, dpr, insets], missing) {
       await tap('#book-close', true)
       await tap('#book-close', true)
       await tap('#title-bestiary')
-      await row('#book-tabs button', 3, 'touch')
+      await row('#book-tabs button', 4, 'touch')
       await row('#book-close', 1, 'touch')
-      await tap('#book-tabs button:last-child')
+      await tap('#book-tabs button:nth-child(3)')
       await swipe(page, cdp, '#book-list')
       await tap('#book-tabs button:first-child')
       await tap('.book-card:first-child')
@@ -472,12 +486,12 @@ async function run([width, height, dpr, insets], missing) {
       assert.equal(await page.evaluate(() => window.__emberState.battleTime), time)
       assert.equal(await text('#book-count'), missing ? '34 / 34' : '4 / 34')
       assert.deepEqual(await page.locator('#book-tabs span').allTextContents(),
-        missing ? ['10/10', '4/4', '20/20'] : ['1/10', '0/4', '3/20'])
+        missing ? ['10/10', '4/4', '20/20', '3/3'] : ['1/10', '0/4', '3/20', '3/3'])
       await tap('.book-card:first-child')
       assert.equal(await text('#book-page h3'), foes.imp.name)
       await shot('enemy')
       await tap('#book-close')
-      await tap('#book-tabs button:last-child')
+      await tap('#book-tabs button:nth-child(3)')
       await tap('.book-card:nth-child(3)')
       assert.equal(await text('#book-page h3'), forms.bow[2].name)
       await shot('tower')

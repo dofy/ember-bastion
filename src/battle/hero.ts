@@ -45,7 +45,6 @@ export const heroes = {
   },
 } as const
 export const selfCentered = (key: Targeting) => key === 'horn' || key === 'quake' || key === 'bulwark'
-export const powersOrder = ['move', 'rain', 'aid', ...heroes[heroId].skills] as const
 export const respawnSeconds = 10
 
 export function approach(p: Point, q: Point, step: number) {
@@ -64,7 +63,7 @@ export class Warden {
   readonly levelCap: number
   constructor(xp = 0, levelCap = 10, start?: Point, id: HeroId = heroId) {
     this.id = id
-    this.order = id === heroId ? powersOrder : ['move', 'rain', 'aid', ...this.spec.skills]
+    this.order = ['move', 'rain', 'aid', ...this.spec.skills]
     for (const key of this.spec.skills) this.cooldown[key] = 0
     if (start) {
       this.pos = this.destination = start

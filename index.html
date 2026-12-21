@@ -21,7 +21,7 @@
       >
 
       <div id="instructions" class="sr">
-        选中木牌，在环形菜单点按两次建造。键盘方向键切换塔位，数字键 1 至 4 选塔，再按一次确认。U 升级，A 或 B 选专精。未选塔时按 1 选凯兰，2 和 3 选法术，Q 和 E 选英雄技能。方向键瞄准，Enter 确认，空格召唤，V 调速，F 切换技能，Alt+F 切换全屏，Esc 取消或暂停。
+        选中木牌，在环形菜单点按两次建造。键盘方向键切换塔位，数字键 1 至 4 选塔，再按一次确认。U 升级，A 或 B 选专精。未选塔时按 1 选英雄，2 和 3 选法术，Q 和 E 选英雄技能。方向键瞄准，Enter 确认，空格召唤，V 调速，F 切换技能，Alt+F 切换全屏，Esc 取消或暂停。
       </div>
       <header class="panel">
         <div>
@@ -186,6 +186,8 @@
             <button data-difficulty="normal">标准</button>
             <button data-difficulty="veteran">老兵</button>
           </div>
+          <div id="hero-choices" class="troops" role="group" aria-label="出战英雄"></div>
+          <div id="hero-profile" aria-live="polite" aria-atomic="true"></div>
           <div class="parchment" aria-live="polite">
             <strong id="conditions"></strong>
             <div id="objective"></div>
