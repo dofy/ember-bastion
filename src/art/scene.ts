@@ -2,9 +2,10 @@ import { point, spawn, waveMarker, type View, type Point } from '../world.ts'
 import type { Field } from '../campaign/fields.ts'
 import { landmarks, millFoot } from '../campaign/discoveries.ts'
 import { stoneSpan, grainField, tor } from './greenvale.ts'
-import { winter, frostGrove, snow, snowfield } from './frost.ts'
+import { winter, frostGrove, iceSpan, snow, snowfield } from './frost.ts'
 import { Brush, random, type Context } from './brush.ts'
 import { bridge, creek, flowerPatch, meadow, trail } from './ground.ts'
+import { frostCrossing, jadeCrossing, timberCrossing } from './bridges.ts'
 import { broadleaf, crag, pine, rock } from './woods.ts'
 import { flame, fort, pad, pennant } from './bastion.ts'
 import { butterfly, fence, marker, mill } from './accents.ts'
@@ -176,12 +177,18 @@ export function landscape(c: Context, view: View, field: Field) {
       fieldAt(638, 339, 50, 43)
     }
     trail(b, field.route, reach)
-    if (crossing) {
-      creek(b, field.stream)
-      b.at(crossing.x, crossing.y, 1, () => (theme === 'jade' ? stoneSpan(b) : bridge(b)))
-    }
+    if (crossing) creek(b, field.stream)
   }
   c.restore()
+  // Only the river rotates with the terrain. Bridge posts share the trees' vertical.
+  if (crossing) {
+    const p = view.project(crossing)
+    b.at(p.x, p.y, 1, () => {
+      if (theme === 'span') return view.portrait ? frostCrossing(b) : iceSpan(b)
+      if (theme === 'jade') return view.portrait ? jadeCrossing(b) : stoneSpan(b)
+      return view.portrait ? timberCrossing(b) : bridge(b)
+    })
+  }
   if (winter(field)) frostGrove(b, view, field)
   else grove(b, view, field)
   if (!view.portrait && theme === 'windmill') {

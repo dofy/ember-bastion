@@ -1,5 +1,6 @@
 import { deepEqual, equal, ok } from 'node:assert/strict'
 import { test } from 'node:test'
+import { stages } from '../src/campaign/rules.ts'
 import { Clock, step } from '../src/clock.ts'
 import {
   bridgeCenter,
@@ -62,6 +63,37 @@ test('the creek and its foam clear all four bridge corners, including the downst
     const bank = (66 + 6 * 0.9) * p.widthScale
     const foam = 65 * p.widthScale + 7
     ok(gap > Math.max(bank, foam) + 3, 'wet footing near y=' + p.y)
+  }
+})
+
+test('portrait bridge feet clear the banks and both outer lanes pass between the posts', () => {
+  const { project } = viewport(390, 844, 2)
+  // Conservative bounds of the four footings, folded into one quadrant.
+  for (const [id, inner, outer, near, end] of [
+    ['stage-01', 28, 67, 69, 95],
+    ['stage-02', 23, 54, 78, 108],
+    ['stage-05', 28, 58, 65, 87],
+  ] as const) {
+    const field = stages[id]?.field
+    ok(field?.bridge, id + ' missing bridge')
+    const center = project(field.bridge)
+    for (const node of field.stream) {
+      const p = project(node)
+      const x = Math.abs(p.x - center.x)
+      const y = Math.abs(p.y - center.y)
+      const gap = Math.hypot(Math.max(inner - x, x - outer, 0), Math.max(near - y, y - end, 0))
+      ok(gap > 80 * node.widthScale, id + ' wet footing')
+    }
+    for (const lane of [-10, 10]) {
+      const crossing = []
+      for (let i = 0; i < field.routeLength; i++) {
+        const p = project(field.onRoad(i, lane))
+        if (Math.abs(p.y - center.y) > end || Math.abs(p.x - center.x) > outer) continue
+        ok(Math.abs(p.x - center.x) + 7 < inner, id + ' lane meets a post')
+        crossing.push(p.y - center.y)
+      }
+      ok(crossing[0]! >= end - 2 && crossing.at(-1)! <= 2 - end, id + ' incomplete crossing')
+    }
   }
 })
 
