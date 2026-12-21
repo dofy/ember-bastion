@@ -377,21 +377,7 @@ export class Battle {
           this.effect(g.pos, 'heal')
         }
     }
-    // A reservation is local to this squad for one step. Only contact blocks movement.
-    const trained = form?.kind === 'camp' && !!this.talents.camp
-    const reserved = trained ? new Set(blocked) : blocked
-    const squad = trained ? [...tower.guards] : tower.guards
-    if (trained) {
-      const next = this.nearestGate(tower.rally, 42, blocked)
-      const priority = (guard: Guard) => {
-        const enemy = guard.target ?? next
-        const engaged = guard.target && guard.target.hp > 0 && distance(guard.pos, guard.target.pos) <= 21
-        return (engaged ? 10000 : 0) - (enemy ? distance(enemy.pos, guard.pos) : 0)
-      }
-      squad.sort((a, b) => priority(b) - priority(a))
-    }
-    squad.forEach((g, slot) => {
-      const i = trained ? tower.guards.indexOf(g) : slot
+    tower.guards.forEach((g, i) => {
       g.buff = Math.max(0, g.buff - dt)
       if (g.hp <= 0) {
         if (!('site' in tower)) return
@@ -407,12 +393,11 @@ export class Battle {
         !g.target ||
         g.target.hp <= 0 ||
         distance(g.target.pos, tower.rally) > 53 ||
-        reserved.has(g.target)
+        blocked.has(g.target)
       ) {
-        g.target = this.nearestGate(tower.rally, 42, reserved)
+        g.target = this.nearestGate(tower.rally, 42, blocked)
       }
       const enemy = g.target
-      if (trained && enemy) reserved.add(enemy)
       const goal = enemy
         ? point(enemy.pos.x + 10, enemy.pos.y + 5)
         : point(tower.rally.x + 16 * (i - (tower.guards.length - 1) / 2), tower.rally.y + (i % 2 ? 13 : -5))

@@ -11,6 +11,7 @@ import { CampaignStore, saveKey } from '../src/save/campaign.ts'
 import { decode, fresh } from '../src/save/schema.ts'
 import { point } from '../src/world.ts'
 import { step } from '../src/clock.ts'
+import { waitForContact } from './entry-steps.ts'
 
 const six = Object.fromEntries(storyIds.slice(0, 6).map((id) => [id, 3]))
 const progress = { heroXp: 80, campaignStars: six }
@@ -185,9 +186,12 @@ test('real meteor damage and militia HP scale once, iron and unavailable towers 
     const data = { ...progress, talents: { rain: rank, aid: rank, magic: rank } }
     for (const mode of ['campaign', 'heroic', 'iron'] as const) {
       const game = new Battle(undefined, { ...first, mode }, data)
+      ok(game.launch())
+      equal(game.cast('rain', game.field.onRoad(40)), false)
+      equal(game.hero.cooldown.rain, 0)
+      waitForContact(game)
       const e = enemy(game)
       game.enemies = [e]
-      ok(game.launch())
       equal(game.cast('rain', e.pos), mode !== 'iron')
       equal(game.cast('aid', e.pos), mode !== 'iron')
       equal(game.build('ford', 'magic'), mode === 'campaign')
@@ -236,29 +240,5 @@ test('outer ring waits only while closing, never beyond one interval or through 
     ok(game.time <= tower.form.interval + step)
     if (motion === 'blocked') equal(game.time, step)
     if (motion === 'slow') ok(game.time >= tower.form.interval)
-  }
-})
-
-test('a trained squad reserves by contact then distance, without blocking from afar or moving formation slots', () => {
-  for (const trained of [false, true]) {
-    const game = new Battle(undefined, first, { ...progress, talents: { camp: Number(trained) } })
-    ok(game.build('ford', 'camp'))
-    const tower = game.built.get('ford')!
-    const formation = [...tower.guards]
-    const e = enemy(game)
-    e.pos = tower.rally
-    game.enemies = [e]
-    tower.guards.forEach((g, i) => { g.pos = point(e.pos.x + 40 - i * 5, e.pos.y) })
-    const blocked = new Set<Enemy>()
-    game.skirmish(tower, step, blocked)
-    equal(blocked.size, 0)
-    deepEqual(tower.guards.map((g) => g.target?.id ?? 0), trained ? [0, 0, 1] : [1, 1, 1])
-    if (!trained) continue
-    tower.guards[0]!.pos = e.pos
-    tower.guards[2]!.pos = point(e.pos.x + 16, e.pos.y)
-    game.skirmish(tower, step, blocked)
-    equal(blocked.has(e), true)
-    deepEqual(tower.guards.map((g) => g.target?.id ?? 0), [0, 0, 1])
-    tower.guards.forEach((g, i) => equal(g, formation[i]))
   }
 })

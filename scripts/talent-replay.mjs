@@ -48,14 +48,14 @@ function play(order, talents, { kind, offset } = {}, delay = 0) {
   const audit = kind === undefined
   const events = createHash('sha256'), frames = createHash('sha256')
   let count = 0, firstFire = null, firstHit = null, firstKill = null
-  let frame = 0, wait = 0, furthest = 0, leak = null
-  const launches = [], actions = []
+  let frame = 0, tick = 0, last = -1, lead = 0, wait = 0, furthest = 0, leak = null
+  const waveSteps = [], ops = []
   const game = new Battle((e) => {
     if (e.type === 'wave.start') {
-      launches.push(frame)
+      waveSteps.push([frame, tick, e.wave, game.gold])
       wait = 0
     }
-    if (e.type === 'enemy.leak') leak = [frame + 1, e.enemyId]
+    if (e.type === 'enemy.leak') leak = [frame, tick, e.enemyId]
     if (!audit) return
     count++
     if (e.type === 'tower.fire') firstFire ??= frame
@@ -72,33 +72,48 @@ function play(order, talents, { kind, offset } = {}, delay = 0) {
     }
   }
   for (; frame < 18000 && !game.ended; frame++) {
-    const place = kind === 'build' ? frame >= offset && (frame - offset) % period === 0 :
-      kind === 'later' ? frame === 0 || (frame >= period + offset && (frame - offset) % period === 0) :
-      frame % period === 0
-    if (place && frame >= delay * 60) {
+    // The lead-in repeats combat tick zero; poll and launch only once per tick.
+    tick = Math.round(game.time * 60)
+    assert.equal(tick, frame - lead)
+    const fresh = tick !== last
+    last = tick
+    const place = fresh && (kind === 'build' ? tick >= offset && (tick - offset) % period === 0 :
+      kind === 'later' ? tick === 0 || (tick >= period + offset && (tick - offset) % period === 0) :
+      tick % period === 0)
+    if (place && tick >= delay * 60) {
       if (difficulty === 'veteran' && stage >= 'stage-04') {
-        for (const t of game.built.values()) if (t.frozen) assert(game.thaw(t.site.id))
+        for (const t of game.built.values()) if (t.frozen) {
+          assert(game.thaw(t.site.id))
+          ops.push([frame, tick, 'thaw', t.site.id])
+        }
         const target = game.enemies.find((e) => e.kind === 'boss_skarg') ?? game.enemies[0]
-        if (target) for (const power of ['aid', 'rain']) game.cast(power, target.pos)
+        if (target) for (const power of ['aid', 'rain']) {
+          if (game.cast(power, target.pos)) ops.push([frame, tick, 'cast', power, target.id])
+        }
       }
       while (plan.length && plan[0].cost <= game.gold) {
         const { build, action, index } = plan.shift()
         const id = game.field.sites[index].id
         assert(build ? game.build(id, action) : game.upgrade(id, action))
-        actions.push(frame)
-        if (mill && mode === 'campaign' && (frame || plan.length === 7)) break
+        ops.push([frame, tick, build ? 'build' : 'upgrade', id, action])
+        if (mill && mode === 'campaign' && (tick || plan.length === 7)) break
       }
     }
-    if (game.canLaunch) {
+    if (fresh && game.canLaunch) {
       const fire = !game.wave || (kind === 'early' ? wait === offset :
         kind === 'chain' ? wait === waits[game.wave - 1] + offset : place && !mill)
-      if (fire) assert(game.launch())
-      else wait++
+      if (fire) {
+        assert(game.launch())
+        ops.push([frame, tick, 'launch', game.wave])
+      } else wait++
     }
     game.update(1 / 60)
+    if (game.time === 0) lead++
     for (const e of game.enemies) furthest = Math.max(furthest, e.progress)
     if (audit) frames.update(JSON.stringify([
-      frame, game.phase, game.wave, game.lives, game.gold, game.kills, game.hero.hp, game.hero.cooldown, game.hero.xp,
+      frame, tick, game.time, game.awaitingFirstEnemy, game.entryElapsed, game.untilWave,
+      game.approaching.map((e) => [e.id, e.kind, e.progress]),
+      game.phase, game.wave, game.lives, game.gold, game.kills, game.hero.hp, game.hero.cooldown, game.hero.xp,
       game.enemies.map((e) => [e.id, e.hp, e.progress]),
       [...game.built.values()].map((t) => [t.site.id, t.form.name, t.target?.id, t.volleys, t.cool,
         t.guards.map((g) => [g.hp, g.cool, g.target?.id, g.pos.x, g.pos.y])]),
@@ -111,12 +126,21 @@ function play(order, talents, { kind, offset } = {}, delay = 0) {
   const margin = game.lives < (campaign ? 20 : 1) ? 0 : +(game.field.routeLength - furthest).toFixed(2)
   const result = { won, grade: campaign ? starsFor(game.lives) : Number(won), lives: game.lives, gold: game.gold, margin }
   if (audit) return { ...result, count, firstFire, firstHit, firstKill, frame,
-    events: events.digest('hex'), perFrame: frames.digest('hex') }
-  return campaign ? result : { ...result, launches, actions, leak }
+    ops, lead, waveSteps, events: events.digest('hex'), perFrame: frames.digest('hex') }
+  return { ...result, waveSteps, ops, leak }
+}
+
+function schedule({ waveSteps, ops }) {
+  // Ignore the order between the free first launch and prebuilding at tick zero.
+  return JSON.stringify([
+    waveSteps.map(([, tick, wave]) => [tick, wave]),
+    ops.filter(([, , action]) => action !== 'launch').map(([, ...op]) => op),
+    ops.filter(([, , action]) => action === 'launch').map(([, ...op]) => op),
+  ])
 }
 
 const verified = new Set()
-let samples = 0, pairs = 0
+let samples = 0, pairs = 0, restrictions = 0, campaign = 0, challenges = 0
 for (const row of expected) {
   const { stage, type, track } = row
   const mode = ['normal', 'veteran'].includes(type) ? 'campaign' : type
@@ -126,19 +150,34 @@ for (const row of expected) {
   const levels = {}
   for (let i = 0; i <= 9; i++) {
     if (i) levels[track[Math.floor((i - 1) / 3)]] = (i - 1) % 3 + 1
-    const detail = trials.map((trial) => play(order, levels, trial))
+    const distinct = new Map()
+    for (const trial of trials) {
+      const result = play(order, levels, trial)
+      const key = schedule(result)
+      if (distinct.has(key)) assert.equal(result.won, distinct.get(key).won)
+      else distinct.set(key, result)
+    }
+    const detail = [...distinct.values()]
     samples += detail.length
-    assert.equal(new Set(detail.map((t) => JSON.stringify([t.launches, t.actions]))).size, trials.length)
     cells.push({ cost: spentStars(levels), wins: detail.filter((t) => t.won).length, detail })
   }
   const scores = cells.map((cell) => mode === 'campaign' ? cell.detail[0].grade : cell.wins)
   console.log(stage, type, track.join('/'), trials.length, scores.join(','))
+  for (let i = 1; i < scores.length; i++) {
+    if (mode === 'campaign') {
+      assert(scores[i] >= scores[i - 1], `${stage} ${type} rank ${i} lost stars`)
+      campaign++
+    } else {
+      assert(scores[i] >= scores[0], `${stage} ${type} rank ${i} below zero investment`)
+      challenges++
+    }
+  }
   assert.deepEqual(scores, row.scores)
   assert.equal(hash(cells), row.hash, 'per-point results and timing')
   if (verified.has(stage + type)) continue
   verified.add(stage + type)
   const zero = play(order, {})
-  assert.equal(hash(zero), row.zero, '4fc02dc zero-investment event and state trace')
+  assert.equal(hash(zero), row.zero, 'fc68c1d zero-investment event and state trace')
   if (mode === 'campaign') continue
   const allowed = stages[stage][mode].towers
   const disabled = ['bow', 'magic', 'camp', 'mortar'].find((id) => !allowed.includes(id))
@@ -146,6 +185,7 @@ for (const row of expected) {
   const spells = mode === 'iron' ? { rain: 3, aid: 3 } : {}
   assert.deepEqual(play(order, { [disabled]: 3, ...spells }), zero)
   assert.deepEqual(play(order, { ...active, [disabled]: 3 }), play(order, active))
+  restrictions++
   if (mode === 'iron' && stage !== 'stage-06') {
     for (let delay = 0; delay <= 30; delay += 3) {
       assert.deepEqual(play(order, active, undefined, delay), play(order, { ...active, rain: 3 }, undefined, delay))
@@ -153,5 +193,5 @@ for (const row of expected) {
     }
   }
 }
-assert.deepEqual([samples, verified.size, pairs], [2040, 24, 55])
-console.log('2040 schedules, 24 zero traces, 12 restrictions and 55 delayed pairs passed')
+assert.deepEqual([samples, verified.size, restrictions, pairs, campaign, challenges], [2040, 24, 12, 55, 117, 117])
+console.log('2040 schedules, 24 zero traces, 12 restrictions, 55 delayed pairs and 117+117 rank checks passed')

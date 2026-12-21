@@ -619,7 +619,7 @@ dialog button {
 #battle-dialog .dialog-actions > :nth-last-child(1 of :not(#dialog-fullscreen-btn)) {
   grid-column: var(--dialog-tail-column, 1 / -1);
 }
-#battle-dialog[open]:has(#atlas[hidden]):has(#briefing[hidden]) ~ #input-hints[popover] {
+#battle-dialog[open]:has(#atlas[hidden]):has(#briefing[hidden]):has(#talents[hidden]) ~ #input-hints[popover] {
   width: max-content;
 }
 @media (min-width: 480px) and (max-height: 480px) {
@@ -630,7 +630,7 @@ dialog button {
     font-size: 13px;
   }
   main:is([data-input='keys'], [data-input='gamepad'])
-    #battle-dialog:has(#atlas[hidden]):has(#briefing[hidden]) {
+    #battle-dialog:has(#atlas[hidden]):has(#briefing[hidden]):has(#talents[hidden]) {
     bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 36px);
   }
 }
@@ -643,7 +643,7 @@ dialog button {
   }
   :root[data-vv-compact-h='true']
     main:is([data-input='keys'], [data-input='gamepad'])
-    #battle-dialog:has(#atlas[hidden]):has(#briefing[hidden]) {
+    #battle-dialog:has(#atlas[hidden]):has(#briefing[hidden]):has(#talents[hidden]) {
     bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 36px);
   }
 }
