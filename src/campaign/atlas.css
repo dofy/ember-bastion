@@ -94,8 +94,15 @@ html[data-standalone='true'] #battle-dialog:has(#atlas:not([hidden])) {
 #atlas #map-back {
   right: calc(var(--vv-right-gap, 0px) + var(--safe-right) + 16px);
   bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 16px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
   min-width: 68px;
-  min-height: 44px;
+  min-height: 46px;
+  height: 46px;
+}
+#battle-dialog #atlas #map-back {
+  bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + max(var(--map-back-base, 16px), var(--talents-open-clear, 0px)));
 }
 #atlas #tally {
   left: calc(var(--vv-left, 0px) + var(--safe-left) + 15px);
@@ -220,8 +227,8 @@ html[data-standalone='true'] #battle-dialog:has(#atlas:not([hidden])) {
     padding: 3px 8px;
     font-size: 14px;
   }
-  #atlas #map-back {
-    bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 10px);
+  #battle-dialog #atlas #map-back {
+    --map-back-base: 10px;
     right: calc(var(--vv-right-gap, 0px) + var(--safe-right) + 10px);
   }
   #battle-dialog #atlas [data-stage] {
@@ -232,11 +239,16 @@ html[data-standalone='true'] #battle-dialog:has(#atlas:not([hidden])) {
   }
 }
 
-#battle-dialog #chapter-turn {
+#battle-dialog #atlas #chapter-turn {
   position: absolute;
   top: calc(var(--vv-top, 0px) + var(--safe-top) + 12px);
   right: calc(var(--vv-right-gap, 0px) + var(--safe-right) + 14px);
-  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  min-height: 46px;
+  height: 46px;
   padding: 4px 13px;
   background: linear-gradient(#397293, #193647);
   border-color: #e8bc77;
@@ -257,19 +269,20 @@ html[data-standalone='true'] #battle-dialog:has(#atlas:not([hidden])) {
     gap: 3px;
   }
   #battle-dialog #atlas #map-back,
-  #battle-dialog #chapter-turn {
-    bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 50px);
-  }
-  #battle-dialog #chapter-turn {
-    top: auto;
-    left: calc(var(--vv-left, 0px) + var(--safe-left) + 13px);
-    right: auto;
+  #battle-dialog #atlas #chapter-turn {
+    bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + max(50px, var(--talents-open-clear, 0px)));
+    margin: 0;
     font-size: 14px;
     padding: 4px 9px;
   }
+  #battle-dialog #atlas #chapter-turn {
+    top: auto;
+    left: calc(var(--vv-left, 0px) + var(--safe-left) + 16px);
+    right: auto;
+  }
 }
 @media (max-height: 420px) {
-  #battle-dialog #chapter-turn {
+  #battle-dialog #atlas #chapter-turn {
     top: calc(var(--vv-top, 0px) + var(--safe-top) + 9px);
     bottom: auto;
     left: auto;

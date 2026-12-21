@@ -9,7 +9,7 @@ import { sites, viewport } from '../src/world.ts'
 import { Battle } from '../src/battle/game.ts'
 import { forms } from '../src/battle/growth.ts'
 import { first } from '../src/campaign/rules.ts'
-import { audit, mapAudit, pad, shortLandscape } from './talent-layout.mjs'
+import { audit, mapAudit, pad, portraitAtlasChecks, shortLandscape } from './talent-layout.mjs'
 import { watchMapTaps } from './map-taps.mjs'
 import { launchWave } from './wave-helpers.mjs'
 
@@ -71,6 +71,13 @@ async function concurrentTabs() {
   await Promise.all(tabs.map((page) => page.locator('#talent-buy').tap()))
   await a.waitForFunction(async (key) =>
     (await navigator.locks.query()).pending.filter((l) => l.name === key).length === 2, saveKey)
+  assert.equal(await a.locator('#talent-buy').getAttribute('aria-disabled'), 'true')
+  const busyBox = await a.locator('#talent-buy').boundingBox()
+  await a.touchscreen.tap(busyBox.x + busyBox.width / 2, busyBox.y + busyBox.height / 2)
+  assert.equal(
+    await a.evaluate(async (key) => (await navigator.locks.query()).pending.filter((l) => l.name === key).length, saveKey),
+    2,
+  )
   await a.evaluate(() => window.releaseLock())
   await waitBalance(1)
   const saved = await read(a)
@@ -228,8 +235,14 @@ async function run(width, height, dpr, insets) {
 
   await key('Enter')
   assert.equal(await focus(), 'stage-01')
+  await check()
+  await pad(page, 14)
+  await check()
+  await pad(page, 15)
+  assert.equal(await focus(), 'stage-01')
   await key('Shift+Tab')
   assert.equal(await focus(), 'map-back')
+  await check()
   await key('Shift+Tab')
   assert.equal(await focus(), 'talents-open')
   await check()
@@ -244,25 +257,49 @@ async function run(width, height, dpr, insets) {
   await pad(page, 0)
   await revision(1)
   assert.deepEqual((await read()).talents, { magic: 1 })
+  assert((await text('#talent-notice')).includes('升级成功'))
+  assert.equal(await text('#talent-buy'), '升级 ★ 2')
+  assert.equal(await page.locator('#talent-buy').getAttribute('aria-disabled'), 'false')
+  assert.equal(await focus(), 'talent-buy')
   await check()
   await shot('dial')
+  // Continuous upgrade 1->2->3 without reselecting the star node
   await tap('#talent-buy')
-  assert.equal((await read()).talentRevision, 1)
+  await revision(2)
+  assert.deepEqual((await read()).talents, { magic: 2 })
+  assert((await text('#talent-notice')).includes('升级成功'))
+  assert.equal(await text('#talent-buy'), '升级 ★ 3')
+  assert.equal(await page.locator('#talent-buy').getAttribute('aria-disabled'), 'false')
+  await tap('#talent-buy')
+  await revision(3)
+  assert.deepEqual((await read()).talents, { magic: 3 })
+  assert((await text('#talent-notice')).includes('升级成功'))
+  assert.equal(await text('#talent-buy'), '已满级')
+  assert.equal(await page.locator('#talent-buy').getAttribute('aria-disabled'), 'true')
+  assert.equal(await focus(), 'magic')
+  await tap('#talent-buy')
+  assert.equal((await read()).talentRevision, 3)
   await tap('#talent-reset')
   assert.equal(await text('#talent-buy'), '确认洗点')
   await check()
   await pad(page, 1)
-  assert.equal((await read()).talentRevision, 1)
+  assert.equal((await read()).talentRevision, 3)
   await key('Escape')
   assert.equal(await focus(), 'talents-open')
   await pad(page, 1)
   assert.equal(await focus(), 'title-start')
-  await reloadAndVerify('after-buy', { version: 2, talentRevision: 1, talents: { magic: 1 }, stars: 18 })
+  await reloadAndVerify('after-buy', { version: 2, talentRevision: 3, talents: { magic: 3 }, stars: 18 })
   await tap('#title-start')
+  await check()
+  await key('ArrowRight')
+  await check()
   await tap('#chapter-turn')
+  await check()
+  await key('ArrowRight')
+  await check()
   await watchFirstVisibleStars()
   await pad(page, 2)
-  await assertFirstVisibleStars('可用 ★ 17　已投 1 / 18')
+  await assertFirstVisibleStars('可用 ★ 12　已投 6 / 18')
   await check()
   if (width === 390) {
     assert.equal(await focus(), 'bow')
@@ -283,6 +320,17 @@ async function run(width, height, dpr, insets) {
   await check()
   await shot('map')
   await tap('#chapter-turn')
+  assert.equal(await text('#chapter-title'), '翠谷古道')
+  await check()
+  await page.mouse.click(4, 4)
+  await check()
+  await pad(page, 14)
+  await check()
+  await tap('#achievements-open')
+  assert(await page.locator('#achievements').isVisible())
+  await pad(page, 1)
+  assert.equal(await focus(), 'achievements-open')
+  await check()
   const flag = '[data-stage="stage-01"]'
   const b = await page.locator(flag).boundingBox()
   const finger = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints })
@@ -316,7 +364,7 @@ async function run(width, height, dpr, insets) {
     assert((await text('output')).includes('攻 ' + expected + ' /'), label + ' actual tower damage')
     await tap('#ring .close')
   }
-  await buildMagic(49)
+  await buildMagic(53)
   await launchWave(page, tap, { label })
   await tap('#pause')
   const frozen = () => page.locator('main > canvas').evaluate((c) => c.toDataURL())
@@ -325,7 +373,7 @@ async function run(width, height, dpr, insets) {
   await tap('#talents-open')
   await tap('#talent-reset')
   await tap('#talent-buy')
-  await revision(2)
+  await revision(4)
   await page.waitForFunction(() => document.querySelector('#talent-stars').textContent.includes('已投 0'))
   await pad(page, 1)
   await pad(page, 1)
@@ -335,7 +383,7 @@ async function run(width, height, dpr, insets) {
   assert(before === await frozen(), label + ' advanced under dial')
   await tap('#resume')
   await site()
-  assert((await text('output')).includes('攻 49 /'))
+  assert((await text('output')).includes('攻 53 /'))
   await tap('#ring .close')
   await tap('#pause')
   await tap('#retry')
@@ -344,13 +392,13 @@ async function run(width, height, dpr, insets) {
   assert.deepEqual(saved.talents, {})
   assert.deepEqual(saved.campaignStars, six.campaignStars)
   assert.deepEqual(saved.challengeBadges, six.challengeBadges)
-  assert.equal(saved.progress['ach.prog.upgrades_25'], 1)
+  assert.equal(saved.progress['ach.prog.upgrades_25'], 6)
   assert.equal(saved.unlocked['ach.prog.upgrades_25'], undefined)
   if (width === 320 || width === 568 || width === 844) {
     await tap('#pause')
     await tap('#map-open')
     await tap('#talents-open')
-    let version = 2
+    let version = 4
     for (const [id, stat, percent, behavior] of [
       ['bow', 'range', 3, '优先守住原射程，外圈伺机补射'],
       ['camp', 'hp', 6, ''],
@@ -392,20 +440,86 @@ async function run(width, height, dpr, insets) {
     await tap('#pause')
     await tap('#map-open')
     await tap('#talents-open')
-    let count = 2
-    for (const track of ['bow', 'magic', 'camp']) {
-      for (const cost of [1, 2, 3]) {
-        await tap('[data-talent=' + track + ']')
+    let count = 4
+    // Verify mid-track insufficient stars immediately after an upgrade (without reselecting).
+    await tap('[data-talent=bow]')
+    for (const [cost, spent] of [[1, 1], [2, 3], [3, 6]]) {
+      assert.equal(await text('#talent-buy'), '升级 ★ ' + cost)
+      assert.equal(await page.locator('#talent-buy').getAttribute('aria-disabled'), 'false')
+      await tap('#talent-buy')
+      await revision(++count)
+      assert((await text('#talent-notice')).includes('升级成功'))
+      assert.equal(await text('#talent-stars'), '可用 ★ ' + (18 - spent) + '　已投 ' + spent + ' / 18')
+    }
+    assert.equal(await text('#talent-buy'), '已满级')
+    assert.equal(await page.locator('#talent-buy').getAttribute('aria-disabled'), 'true')
+    await tap('#talent-buy')
+    assert.equal((await read()).talentRevision, count)
+
+    await tap('[data-talent=magic]')
+    for (const cost of [1, 2, 3]) {
+      assert.equal(await text('#talent-buy'), '升级 ★ ' + cost)
+      await tap('#talent-buy')
+      await revision(++count)
+    }
+    await tap('[data-talent=rain]')
+    await tap('#talent-buy')
+    await revision(++count) // spent 13, free 5
+    await tap('[data-talent=aid]')
+    await tap('#talent-buy')
+    await revision(++count) // spent 14, free 4
+    await tap('#talent-buy')
+    await revision(++count) // spent 16, free 2
+    await tap('[data-talent=camp]')
+    await tap('#talent-buy')
+    await revision(++count) // spent 17, free 1 < next cost 2
+    assert((await text('#talent-notice')).includes('升级成功'))
+    assert.equal(await text('#talent-buy'), '升级 ★ 2')
+    assert.equal(await page.locator('#talent-buy').getAttribute('aria-disabled'), 'true')
+    assert.equal(await text('#talent-stars'), '可用 ★ 1　已投 17 / 18')
+    await tap('#talent-buy')
+    assert.equal((await read()).talentRevision, count)
+
+    await tap('#talent-reset')
+    await tap('#talent-buy')
+    await revision(++count)
+    assert.equal(await text('#talent-stars'), '可用 ★ 18　已投 0 / 18')
+
+    // Continuous 0->1->2->3 without reselecting each track up to 18-star cap
+    let totalSpent = 0
+    for (const [track, title, target, pct] of [
+      ['bow', '鹰眼', '弓箭塔射程', 3],
+      ['magic', '星芒', '法师塔直接伤害', 4],
+      ['camp', '铁壁', '兵营士兵生命', 6],
+    ]) {
+      await tap('[data-talent=' + track + ']')
+      for (let rank = 1; rank <= 3; rank++) {
+        const cost = rank
         assert.equal(await text('#talent-buy'), '升级 ★ ' + cost)
+        assert.equal(await page.locator('#talent-buy').getAttribute('aria-disabled'), 'false')
         await tap('#talent-buy')
         await revision(++count)
-        await tap('#talent-buy')
-        assert.equal((await read()).talentRevision, count)
+        totalSpent += cost
+        const free = 18 - totalSpent
+        assert((await text('#talent-notice')).includes('升级成功'))
+        assert.equal(await text('#talent-stars'), '可用 ★ ' + free + '　已投 ' + totalSpent + ' / 18')
+        assert.equal(await text('#talent-name'), title + ' · ' + rank + ' 级')
+        const curPct = rank * pct
+        const expectBonus = target + ' +' + curPct + '%' + (rank < 3 ? ' → +' + (curPct + pct) + '%' : '')
+        assert.equal(await text('#talent-bonus'), expectBonus)
+        const snap = await read()
+        assert.equal(snap.talentRevision, count)
+        assert.equal(snap.talents[track], rank)
       }
       assert.equal(await text('#talent-buy'), '已满级')
+      assert.equal(await page.locator('#talent-buy').getAttribute('aria-disabled'), 'true')
+      await tap('#talent-buy')
+      assert.equal((await read()).talentRevision, count)
     }
     assert.equal(await text('#talent-stars'), '可用 ★ 0　已投 18 / 18')
     await tap('[data-talent=rain]')
+    assert.equal(await text('#talent-notice'), '还差 1 星，提升战役星级可获得')
+    assert.equal(await page.locator('#talent-buy').getAttribute('aria-disabled'), 'true')
     await tap('#talent-buy')
     const full = await read()
     assert.equal(full.talentRevision, count)
@@ -423,8 +537,23 @@ async function run(width, height, dpr, insets) {
     await tap('#talents-open')
     await assertFirstVisibleStars('可用 ★ 0　已投 18 / 18')
     await check()
+    if (!file) {
+      await page.waitForFunction(() => navigator.serviceWorker?.controller !== null, undefined, {
+        polling: 50,
+        timeout: 6000,
+      })
+      await context.setOffline(true)
+      const offlineReload = await page.reload()
+      assert(offlineReload?.fromServiceWorker(), label + ' expected SW cached reload')
+      await tap('#title-start')
+      await watchFirstVisibleStars()
+      await tap('#talents-open')
+      await assertFirstVisibleStars('可用 ★ 0　已投 18 / 18')
+      await check()
+      await context.setOffline(false)
+    }
     await shot('full')
-    console.log(label, 'rotation, 9 purchases, 9 repeated taps, 18-star cap and reload passed')
+    console.log(label, 'continuous 0->1->2->3 without reselect, mid-track poor, 18-star cap, online & offline reload passed')
   }
   assert.deepEqual(errors, [])
   console.log(label, '44px, input, first tap, focus, pause, refund, snapshot and retry passed')
@@ -432,6 +561,7 @@ async function run(width, height, dpr, insets) {
 }
 
 try {
+  await portraitAtlasChecks(browser, url, folder, six, saveKey)
   for (const [width, height, insets] of [
     [568, 320, { left: 24, right: 24, bottom: 12 }],
     [568, 320, { left: 47, right: 47, bottom: 21 }],

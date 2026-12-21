@@ -69,10 +69,11 @@
   gap: 10px;
   pointer-events: none;
 }
-#battle-dialog #atlas-left-actions button {
+#battle-dialog #atlas #atlas-left-actions button {
   position: relative;
   inset: auto;
   transform: none;
+  flex-shrink: 0;
   pointer-events: auto;
 }
 #battle-dialog #talents-open {
@@ -86,6 +87,7 @@
   gap: 4px;
   min-width: 44px;
   min-height: 46px;
+  height: 46px;
   margin: 0;
   padding: 4px 10px;
   white-space: nowrap;
@@ -313,6 +315,7 @@ main:has(#achievements:not([hidden])) #input-hints[popover]:popover-open {
     inset: auto;
     transform: none;
     min-height: 46px;
+    height: 46px;
     flex-shrink: 0;
     pointer-events: auto;
     white-space: nowrap;
@@ -335,9 +338,9 @@ main:has(#achievements:not([hidden])) #input-hints[popover]:popover-open {
   #atlas-bar {
     left: calc(var(--vv-left, 0px) + var(--safe-left) + 6px);
     right: calc(var(--vv-right-gap, 0px) + var(--safe-right) + 6px);
-    gap: 6px;
+    gap: 8px;
   }
-  #atlas-left-actions { gap: 6px; }
+  #atlas-left-actions { gap: 8px; }
   #battle-dialog #chapter-turn {
     font-size: 12px;
     padding: 4px 6px;

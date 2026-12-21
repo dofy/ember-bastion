@@ -114,6 +114,14 @@ export function audit() {
       if (Math.abs(leftDiff) > 1 || Math.abs(rightDiff) > 1) {
         issues.push('talent-actions edge mismatch ' + leftDiff + '/' + rightDiff)
       }
+      const span = (vals) => +(Math.max(...vals) - Math.min(...vals)).toFixed(2)
+      const hDiff = span(actions.map((b) => b.height))
+      const tDiff = span(actions.map((b) => b.top))
+      const bDiff = span(actions.map((b) => b.bottom))
+      const cyDiff = span(actions.map((b) => (b.top + b.bottom) / 2))
+      if (hDiff > 1 || tDiff > 1 || bDiff > 1 || cyDiff > 1) {
+        issues.push('talent-actions row mismatch h=' + hDiff + ' t=' + tDiff + ' b=' + bDiff + ' cy=' + cyDiff)
+      }
     }
   }
   return issues
@@ -124,11 +132,16 @@ export function mapAudit() {
   const br = document.getElementById('safe-probe-br')
   const sTL = tl ? getComputedStyle(tl) : null
   const sBR = br ? getComputedStyle(br) : null
-  const safeBottom = sBR ? parseFloat(sBR.height) || 0 : 0
+  const rootStyle = getComputedStyle(document.documentElement)
+  const vvTop = parseFloat(rootStyle.getPropertyValue('--vv-top')) || 0
+  const vvRight = parseFloat(rootStyle.getPropertyValue('--vv-right-gap')) || 0
+  const vvBottom = parseFloat(rootStyle.getPropertyValue('--vv-bottom-gap')) || 0
+  const vvLeft = parseFloat(rootStyle.getPropertyValue('--vv-left')) || 0
+  const safeBottom = (sBR ? parseFloat(sBR.height) || 0 : 0) + vvBottom
   const main = {
-    left: sTL ? parseFloat(sTL.width) || 0 : 0,
-    top: sTL ? parseFloat(sTL.height) || 0 : 0,
-    right: window.innerWidth - (sBR ? parseFloat(sBR.width) || 0 : 0),
+    left: (sTL ? parseFloat(sTL.width) || 0 : 0) + vvLeft,
+    top: (sTL ? parseFloat(sTL.height) || 0 : 0) + vvTop,
+    right: window.innerWidth - ((sBR ? parseFloat(sBR.width) || 0 : 0) + vvRight),
     bottom: window.innerHeight - safeBottom,
   }
   const atlas = document.getElementById('atlas').getBoundingClientRect()
@@ -152,22 +165,121 @@ export function mapAudit() {
     }
     if (hintsGap < 6) issues.push('talents-open focus hints gap ' + hintsGap + ' < 6')
   }
-  let minControlGap = Infinity
-  for (const id of ['chapter-turn', 'map-back', 'tally']) {
+  const chromeIds = ['chapter-turn', 'talents-open', 'achievements-open', 'map-back']
+  const chromeBoxes = []
+  const isPortraitRowLayout = atlas.width <= 540 && atlas.height >= 421
+  for (const id of chromeIds) {
     const el = document.getElementById(id)
     if (!el || !el.checkVisibility()) continue
-    const gap = gapBetween(rect, el.getBoundingClientRect())
-    minControlGap = Math.min(minControlGap, gap)
-    if (gap < 8) issues.push('talents-open too close to ' + id + ': ' + gap.toFixed(2))
+    const b = el.getBoundingClientRect()
+    const ecs = getComputedStyle(el)
+    const eOutline =
+      parseFloat(ecs.outlineWidth) > 0 ? parseFloat(ecs.outlineWidth) + parseFloat(ecs.outlineOffset) : 6
+    chromeBoxes.push({ id, rect: b, outline: eOutline })
+    if (b.width < 44 || b.height < 44) issues.push(id + ' too small')
+    if (b.left < main.left - 0.5 || b.top < main.top - 0.5 || b.right > main.right + 0.5 || b.bottom > main.bottom + 0.5) {
+      issues.push(id + ' outside safe area')
+    }
+    if (hasHints) {
+      if (
+        b.left - eOutline < main.left - 0.5 ||
+        b.top - eOutline < main.top - 0.5 ||
+        b.right + eOutline > main.right + 0.5 ||
+        b.bottom + eOutline > main.bottom + 0.5
+      ) {
+        issues.push(id + ' focus outline outside safe area')
+      }
+      if (b.left < hints.right && b.right > hints.left && b.top < hints.bottom && b.bottom > hints.top) {
+        issues.push(id + ' under input hints')
+      }
+      if (isPortraitRowLayout || id !== 'chapter-turn') {
+        const g = +(hints.top - (b.bottom + eOutline)).toFixed(2)
+        if (g < 6) issues.push(id + ' focus hints gap ' + g + ' < 6')
+      }
+    }
+    const bCy = (b.top + b.bottom) / 2
+    for (const child of el.children) {
+      if (!child.checkVisibility()) continue
+      const cb = child.getBoundingClientRect()
+      if (cb.width <= 0 || cb.height <= 0) continue
+      const cDiff = Math.abs((cb.top + cb.bottom) / 2 - bCy)
+      if (cDiff > 1) issues.push(id + ' child ' + child.tagName.toLowerCase() + ' centerY diff ' + cDiff.toFixed(2) + ' > 1')
+    }
+  }
+  for (const requiredId of ['talents-open', 'achievements-open', 'map-back']) {
+    if (!chromeBoxes.some((entry) => entry.id === requiredId)) {
+      issues.push(requiredId + ' missing')
+    }
+  }
+  const turnBox = chromeBoxes.find((entry) => entry.id === 'chapter-turn')
+  if (isPortraitRowLayout && turnBox && turnBox.rect.top <= atlas.top + atlas.height * 0.5) {
+    issues.push('chapter-turn moved to top bar in portrait')
+  }
+  if (!isPortraitRowLayout && turnBox && turnBox.rect.top > atlas.top + atlas.height * 0.5) {
+    issues.push('chapter-turn dropped into bottom row on wide/landscape')
+  }
+  const bottomRoleIds = isPortraitRowLayout
+    ? ['chapter-turn', 'talents-open', 'achievements-open', 'map-back']
+    : ['talents-open', 'achievements-open', 'map-back']
+  const bottomRow = chromeBoxes.filter((entry) => bottomRoleIds.includes(entry.id))
+  for (const entry of bottomRow) {
+    if (entry.rect.top <= atlas.top + atlas.height * 0.5) {
+      issues.push(entry.id + ' moved out of bottom row')
+    }
+  }
+  if (isPortraitRowLayout) {
+    const expectedCount = turnBox ? 4 : 3
+    if (bottomRow.length !== expectedCount) {
+      issues.push('portrait bottom row count ' + bottomRow.length + ' !== ' + expectedCount)
+    }
+  } else if (bottomRow.length !== 3) {
+    issues.push('bottom row count ' + bottomRow.length + ' !== 3')
+  }
+  const diffOf = (list, pick) => {
+    if (list.length < 2) return 0
+    const vals = list.map(pick)
+    return +(Math.max(...vals) - Math.min(...vals)).toFixed(2)
+  }
+  const allHeightDiff = diffOf(chromeBoxes, (c) => c.rect.height)
+  if (allHeightDiff > 1) issues.push('atlas button height diff ' + allHeightDiff + ' > 1')
+  const rowHeightDiff = diffOf(bottomRow, (c) => c.rect.height)
+  const rowTopDiff = diffOf(bottomRow, (c) => c.rect.top)
+  const rowBottomDiff = diffOf(bottomRow, (c) => c.rect.bottom)
+  const rowCenterYDiff = diffOf(bottomRow, (c) => (c.rect.top + c.rect.bottom) / 2)
+  if (rowHeightDiff > 1) issues.push('row height diff ' + rowHeightDiff + ' > 1')
+  if (rowTopDiff > 1) issues.push('row top diff ' + rowTopDiff + ' > 1')
+  if (rowBottomDiff > 1) issues.push('row bottom diff ' + rowBottomDiff + ' > 1')
+  if (rowCenterYDiff > 1) issues.push('row centerY diff ' + rowCenterYDiff + ' > 1')
+  let minControlGap = Infinity
+  for (let i = 0; i < chromeBoxes.length; i++) {
+    for (let j = i + 1; j < chromeBoxes.length; j++) {
+      const a = chromeBoxes[i]
+      const b = chromeBoxes[j]
+      const gap = gapBetween(a.rect, b.rect)
+      if (a.id === 'talents-open' || b.id === 'talents-open') minControlGap = Math.min(minControlGap, gap)
+      if (gap < 8) issues.push(a.id + ' too close to ' + b.id + ': ' + gap.toFixed(2))
+    }
+  }
+  const tally = document.getElementById('tally')
+  if (tally && tally.checkVisibility()) {
+    const tb = tally.getBoundingClientRect()
+    for (const c of chromeBoxes) {
+      const gap = gapBetween(c.rect, tb)
+      if (c.id === 'talents-open') minControlGap = Math.min(minControlGap, gap)
+      if (gap < 8) issues.push(c.id + ' too close to tally: ' + gap.toFixed(2))
+    }
   }
   let minStageGap = Infinity
   for (const stage of document.querySelectorAll('#atlas [data-stage]')) {
     if (!stage.checkVisibility()) continue
     for (const part of [stage, ...stage.querySelectorAll('strong, span, .heroic, .iron')]) {
       if (!part.checkVisibility()) continue
-      const gap = gapBetween(rect, part.getBoundingClientRect())
-      minStageGap = Math.min(minStageGap, gap)
-      if (gap < 8) issues.push('talents-open too close to ' + stage.dataset.stage + ': ' + gap.toFixed(2))
+      const pb = part.getBoundingClientRect()
+      for (const c of chromeBoxes) {
+        const gap = gapBetween(c.rect, pb)
+        if (c.id === 'talents-open') minStageGap = Math.min(minStageGap, gap)
+        if (gap < 8) issues.push(c.id + ' too close to ' + stage.dataset.stage + ': ' + gap.toFixed(2))
+      }
     }
   }
   return {
@@ -177,6 +289,14 @@ export function mapAudit() {
     size: [+rect.width.toFixed(2), +rect.height.toFixed(2)],
     bottomOffset: +(atlas.bottom - safeBottom - rect.bottom).toFixed(2),
     hintsGap,
+    rowAlignment: {
+      count: bottomRow.length,
+      heightDiff: rowHeightDiff,
+      topDiff: rowTopDiff,
+      bottomDiff: rowBottomDiff,
+      centerYDiff: rowCenterYDiff,
+      allHeightDiff,
+    },
     minControlGap: +minControlGap.toFixed(2),
     minStageGap: +minStageGap.toFixed(2),
   }
@@ -295,10 +415,18 @@ export async function shortLandscape(browser, url, folder, six, saveKey, width, 
     assert.deepEqual(await page.evaluate(audit), [], label + ' ' + tag + ' audit')
   }
   await checkMap('ch1-touch', 'touch', 10)
+  await page.mouse.click(4, 4)
+  await checkMap('ch1-mouse', 'mouse', 10)
+  await page.keyboard.press('ArrowRight')
+  await checkMap('ch1-keys', 'keys')
   await pad(page, 14)
   await checkMap('ch1-pad', 'gamepad')
   await tap('#chapter-turn')
   await checkMap('ch2-touch', 'touch', 10)
+  await page.mouse.click(4, 4)
+  await checkMap('ch2-mouse', 'mouse', 10)
+  await page.keyboard.press('ArrowRight')
+  await checkMap('ch2-keys', 'keys')
   await pad(page, 14)
   await checkMap('ch2-pad', 'gamepad')
   for (const [dx, dy, tag] of [[-120, -120, 'pan-nw'], [120, 120, 'pan-se']]) {
@@ -312,6 +440,11 @@ export async function shortLandscape(browser, url, folder, six, saveKey, width, 
     await pad(page, 14)
     await checkMap('ch1-' + tag + '-pad', 'gamepad')
   }
+  await tap('#achievements-open')
+  assert(await page.locator('#achievements').isVisible())
+  await pad(page, 1)
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'achievements-open')
+  await checkMap('returned-from-hall-pad', 'gamepad')
   await tap('#talents-open')
   await check('first')
   await pad(page, 14)
@@ -402,4 +535,130 @@ export async function shortLandscape(browser, url, folder, six, saveKey, width, 
   assert.deepEqual(await page.evaluate(audit), [], label + ' fs-tip-dial-closed')
   assert.deepEqual(errors, [])
   await context.close()
+}
+
+export async function portraitAtlasChecks(browser, url, folder, six, saveKey) {
+  const ch1Only = { version: 2, campaignStars: { 'stage-01': 3 }, challengeBadges: { heroic: [], iron: [] }, heroXp: 0 }
+  const cases = [
+    { label: '390x844-59-vv', width: 390, height: 844, insets: { top: 59, bottom: 34 }, vv: { offsetTop: 12, height: 760 }, save: six, twoChapters: true },
+    { label: '390x520-47', width: 390, height: 520, insets: { top: 47, bottom: 0 }, vv: null, save: six, twoChapters: true },
+    { label: '390x844-ch1-only', width: 390, height: 844, insets: { top: 47, bottom: 34 }, vv: null, save: ch1Only, twoChapters: false },
+    { label: '320x568-twoch', width: 320, height: 568, insets: { top: 20, bottom: 16 }, vv: null, save: six, twoChapters: true },
+    { label: '320x568-ch1-only', width: 320, height: 568, insets: { top: 20, bottom: 16 }, vv: null, save: ch1Only, twoChapters: false },
+  ]
+  for (const c of cases) {
+    const context = await browser.newContext({
+      viewport: { width: c.width, height: c.height },
+      deviceScaleFactor: 2,
+      hasTouch: true,
+      isMobile: true,
+      offline: url.startsWith('file:'),
+    })
+    const errors = []
+    context.on('weberror', (e) => errors.push(e.error().message))
+    const page = await context.newPage()
+    const cdp = await context.newCDPSession(page)
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: c.insets })
+    await page.addInitScript(({ save, saveKey, vv }) => {
+      localStorage.setItem('ember-bastion:intro-seen:v1', '1')
+      localStorage.setItem(saveKey, JSON.stringify(save))
+      if (vv) {
+        const listeners = { resize: [], scroll: [] }
+        const fakeVv = {
+          offsetTop: vv.offsetTop,
+          offsetLeft: 0,
+          width: window.innerWidth,
+          height: vv.height,
+          scale: 1,
+          addEventListener(type, fn) {
+            if (listeners[type]) listeners[type].push(fn)
+          },
+          removeEventListener(type, fn) {
+            if (listeners[type]) listeners[type] = listeners[type].filter((f) => f !== fn)
+          },
+          dispatchEvent(ev) {
+            for (const fn of listeners[ev.type] ?? []) fn(ev)
+            return true
+          },
+        }
+        Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => fakeVv })
+      }
+    }, { save: c.save, saveKey, vv: c.vv })
+    await page.goto(url)
+    const tap = async (selector) => {
+      const b = await page.locator(selector).boundingBox()
+      assert(b && b.width >= 44 && b.height >= 44, c.label + ' hit box ' + selector)
+      await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2)
+    }
+    const checkMap = async (tag, expectedInput) => {
+      const info = await page.evaluate(mapAudit)
+      console.log('portrait-map', c.label, tag, JSON.stringify(info))
+      assert.deepEqual(info.issues, [], c.label + ' ' + tag)
+      assert.equal(info.input, expectedInput, c.label + ' ' + tag + ' input')
+      assert.deepEqual(await page.evaluate(audit), [], c.label + ' ' + tag + ' audit')
+    }
+    const dragLimit = async (dx, dy) => {
+      const box = await page.locator('#atlas').boundingBox()
+      const x = box.x + box.width / 2
+      const y = box.y + box.height / 2
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + dx, y: y + dy }] })
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    }
+    await tap('#title-start')
+    if (!c.twoChapters) assert(await page.locator('#chapter-turn').isHidden(), c.label + ' expected chapter-turn hidden')
+    await checkMap('ch1-touch', 'touch')
+    await page.mouse.click(4, 4)
+    await checkMap('ch1-mouse', 'mouse')
+    await page.keyboard.press('ArrowRight')
+    await checkMap('ch1-keys', 'keys')
+    await pad(page, 14)
+    await checkMap('ch1-pad', 'gamepad')
+    if (c.twoChapters) {
+      // First tap on #chapter-turn from gamepad mode must switch chapter immediately.
+      await tap('#chapter-turn')
+      assert.equal(await page.locator('#chapter-title').textContent(), '霜脊隘口')
+      await checkMap('ch2-touch', 'touch')
+      await page.mouse.click(4, 4)
+      await checkMap('ch2-mouse', 'mouse')
+      await page.keyboard.press('ArrowRight')
+      await checkMap('ch2-keys', 'keys')
+      await pad(page, 14)
+      await checkMap('ch2-pad', 'gamepad')
+      for (const [dx, dy, tag] of [[-120, -120, 'pan-nw'], [120, 120, 'pan-se']]) {
+        await dragLimit(dx, dy)
+        await pad(page, 14)
+        await checkMap('ch2-' + tag + '-pad', 'gamepad')
+      }
+      if (c.label === '390x844-59-vv') {
+        await page.screenshot({ path: join(folder, '390x844-59-vv-gamepad-ch2.png') })
+      }
+    } else {
+      for (const [dx, dy, tag] of [[-120, -120, 'pan-nw'], [120, 120, 'pan-se']]) {
+        await dragLimit(dx, dy)
+        await pad(page, 14)
+        await checkMap('ch1-' + tag + '-pad', 'gamepad')
+      }
+    }
+    // First tap on #achievements-open from gamepad mode, then back returns focus to #achievements-open.
+    await tap('#achievements-open')
+    assert(await page.locator('#achievements').isVisible())
+    await pad(page, 1)
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'achievements-open')
+    await checkMap('returned-from-hall-pad', 'gamepad')
+    // First tap on #talents-open from gamepad mode, then back returns focus to #talents-open.
+    await tap('#talents-open')
+    assert(await page.locator('#talents').isVisible())
+    await pad(page, 1)
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'talents-open')
+    await checkMap('returned-from-dial-pad', 'gamepad')
+    // First tap on #map-back from keys mode returns to title and focuses #title-start.
+    await page.keyboard.press('ArrowRight')
+    await checkMap('before-back-keys', 'keys')
+    await tap('#map-back')
+    assert(await page.locator('#atlas').isHidden())
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'title-start')
+    assert.deepEqual(errors, [])
+    await context.close()
+  }
 }

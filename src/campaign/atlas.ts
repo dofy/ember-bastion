@@ -73,7 +73,7 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
   root?.addEventListener(
     'pointerdown',
     (e) => {
-      if ((e.target as Element | null)?.closest?.('#talents-open, #achievements-open')) {
+      if ((e.target as Element | null)?.closest?.('#talents-open, #achievements-open, #chapter-turn, #map-back')) {
         if (releaseTimer) {
           clearTimeout(releaseTimer)
           releaseTimer = 0
@@ -193,19 +193,15 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
       bottom: rect.bottom - insets.bottom,
     }
     const avoidBoxes: AtlasRect[] = []
-    for (const el of [byId('map-back'), turn]) {
-      const box = visibleBox(el)
-      if (box) avoidBoxes.push(box)
-    }
-    for (const el of [talentsOpen, document.getElementById('achievements-open')]) {
+    for (const el of [byId('map-back'), turn, talentsOpen, document.getElementById('achievements-open')]) {
       if (!el) continue
       const box = visibleBox(el)
       if (box) {
         avoidBoxes.push({
-          left: box.left - 4,
-          top: box.top - 4,
-          right: box.right + 4,
-          bottom: box.bottom + 4,
+          left: box.left - 8,
+          top: box.top - 8,
+          right: box.right + 8,
+          bottom: box.bottom + 8,
         })
       }
     }
@@ -251,13 +247,21 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     // The star dial remains on the bottom row even before chapter two unlocks.
     const panelRect = panel.getBoundingClientRect()
     const turnBox = visibleBox(turn)
-    const bottomReserve =
+    const openBox = visibleBox(talentsOpen)
+    const bottomRowBox =
       turnBox && turnBox.top > panelRect.top + insets.top + visibleHeight * 0.5
-        ? Math.ceil(panelRect.bottom - turnBox.top) + 86
-        : 173 + insets.bottom
+        ? turnBox
+        : panel.clientHeight > panel.clientWidth &&
+            openBox &&
+            openBox.top > panelRect.top + insets.top + visibleHeight * 0.5
+          ? openBox
+          : null
+    const bottomReserve = bottomRowBox
+      ? Math.ceil(panelRect.bottom - bottomRowBox.top) + 86
+      : 173 + insets.bottom
     const low = Math.max(0.48, Math.min(0.74, (panel.clientHeight - bottomReserve) / h))
     const leftY = Math.min(0.58, Math.max(0.34, (panel.clientHeight - insets.bottom - 182) / h))
-    const rightY = visibleHeight <= 360 ? 0.5 : h < 320 ? 0.5 : 0.59
+    const rightY = visibleHeight <= 330 ? 0.39 : visibleHeight <= 420 ? 0.44 : 0.59
     const pins =
       panel.clientHeight > panel.clientWidth
         ? [point(0.32, low), point(0.69, (low + 0.28) / 2), point(0.32, 0.28)]

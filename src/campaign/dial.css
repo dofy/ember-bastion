@@ -1,4 +1,4 @@
-#battle-dialog #talents-open {
+#battle-dialog #atlas #talents-open {
   position: absolute;
   left: calc(var(--vv-left, 0px) + var(--safe-left) + 16px);
   bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + max(var(--talents-open-base, 16px), var(--talents-open-clear, 0px)));
@@ -8,6 +8,7 @@
   gap: 4px;
   min-width: 44px;
   min-height: 46px;
+  height: 46px;
   padding: 4px 10px;
   margin: 0;
   background: linear-gradient(#2d5e79, #112f4b);
@@ -21,7 +22,7 @@ main[data-input='gamepad'] #talents-open span::before {
   color: #ffe983;
 }
 @media (max-width: 540px) and (min-height: 421px) {
-  #battle-dialog #talents-open {
+  #battle-dialog #atlas #talents-open {
     --talents-open-base: 50px;
     left: calc(50% + 10px + (var(--vv-left, 0px) + var(--safe-left) - var(--vv-right-gap, 0px) - var(--safe-right)) / 2);
     transform: translateX(-50%);
@@ -35,7 +36,7 @@ main[data-input='gamepad'] #talents-open span::before {
   }
 }
 @media (max-height: 420px) {
-  #battle-dialog #talents-open {
+  #battle-dialog #atlas #talents-open {
     --talents-open-base: 10px;
     left: calc(var(--vv-left, 0px) + var(--safe-left) + 10px);
     padding: 2px 6px;

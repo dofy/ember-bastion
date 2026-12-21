@@ -128,18 +128,38 @@ export function mountTalents(store: CampaignStore, close: () => void) {
     render()
   }
   buy.onclick = async () => {
-    if (buy.getAttribute('aria-disabled') === 'true') return
+    if (buy.getAttribute('aria-disabled') === 'true' || busy) return
+    const action = resetting ? 'reset' : selected
     busy = true
     buy.setAttribute('aria-disabled', 'true')
+    reset.setAttribute('aria-disabled', 'true')
     try {
-      const result = await store.changeTalents(resetting ? 'reset' : selected, revision)
-      const success = resetting ? '星星已全部返还，请选择星徽' : '升级成功，再选星徽可继续投入'
+      const result = await store.changeTalents(action, revision)
+      const wasReset = action === 'reset'
       resetting = false
-      armed = false
+      armed = result === 'ok' && !wasReset
       busy = false
-      render(result === 'ok' ? success : '星盘已变化，请重新选择星徽')
-      if (panel.closest('dialog')?.open)
-        nodes[talentIds.indexOf(selected)]!.focus({ preventScroll: true })
+      let message = '星盘已变化，请重新选择星徽'
+      if (result === 'ok') {
+        if (wasReset) {
+          message = '星星已全部返还，请选择星徽'
+        } else {
+          const nextRank = store.data.talents[selected] ?? 0
+          const nextPrice = prices[nextRank]
+          const { free } = balance(store.data)
+          if (!nextPrice) message = '升级成功，此天赋已满级'
+          else if (nextPrice > free) message = '升级成功，剩余星数不足下级'
+          else message = '升级成功，可继续升级或切换星徽'
+        }
+      }
+      render(message)
+      if (panel.closest('dialog')?.open) {
+        if (buy.getAttribute('aria-disabled') === 'false') {
+          buy.focus({ preventScroll: true })
+        } else {
+          nodes[talentIds.indexOf(selected)]!.focus({ preventScroll: true })
+        }
+      }
     } catch {
       busy = false
       render('无法保存，请稍后重试')
