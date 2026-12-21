@@ -1,0 +1,890 @@
+import { deepEqual, equal, notEqual, ok } from 'node:assert/strict'
+import { readFile, readdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { Battle } from '../src/battle/game.ts'
+import {
+  bindInput,
+  createGamepadDriver,
+  createSceneActionRouter,
+  DRAG_THRESHOLD_PX,
+  findRingNeighbor,
+  findSpatialNeighbor,
+  formatHintsText,
+  GAMEPAD_BUTTON,
+  getHintsFor,
+  getModalFocusables,
+  normalizeStickAxis,
+  REPEAT_INITIAL_MS,
+  REPEAT_INTERVAL_MS,
+  resolveTopmostModal,
+  stepModalFocus,
+  STICK_DEADZONE,
+  type GamepadButtonLike,
+  type GamepadLike,
+  type InputAction,
+  type InputMode,
+  type InputSceneKey,
+} from '../src/input/index.ts'
+import { point, sites, viewport } from '../src/world.ts'
+
+class FakeTarget {
+  private listeners = new Map<string, Set<{ fn: (e: unknown) => void; capture: boolean }>>()
+
+  addEventListener(
+    type: string,
+    fn: EventListenerOrEventListenerObject,
+    options?: boolean | AddEventListenerOptions,
+  ) {
+    const capture = typeof options === 'boolean' ? options : Boolean(options?.capture)
+    const handler = typeof fn === 'function' ? fn : (e: Event) => fn.handleEvent(e)
+    let set = this.listeners.get(type)
+    if (!set) {
+      set = new Set()
+      this.listeners.set(type, set)
+    }
+    set.add({ fn: handler as (e: unknown) => void, capture })
+  }
+
+  removeEventListener(
+    type: string,
+    fn: EventListenerOrEventListenerObject,
+    options?: boolean | AddEventListenerOptions,
+  ) {
+    const capture = typeof options === 'boolean' ? options : Boolean(options?.capture)
+    const set = this.listeners.get(type)
+    if (!set) return
+    for (const entry of set) {
+      if (entry.fn === (fn as unknown) && entry.capture === capture) {
+        set.delete(entry)
+      }
+    }
+  }
+
+  listenerCount(type?: string): number {
+    if (type) return this.listeners.get(type)?.size ?? 0
+    let sum = 0
+    for (const set of this.listeners.values()) sum += set.size
+    return sum
+  }
+
+  dispatch(type: string, event: unknown = {}, phase: 'capture' | 'bubble' | 'both' = 'both') {
+    const set = this.listeners.get(type)
+    if (!set) return
+    const entries = Array.from(set)
+    if (phase === 'capture' || phase === 'both') {
+      for (const entry of entries) if (entry.capture) entry.fn(event)
+    }
+    if (phase === 'bubble' || phase === 'both') {
+      for (const entry of entries) if (!entry.capture) entry.fn(event)
+    }
+  }
+}
+
+class FakeElement extends FakeTarget {
+  tagName: string
+  id = ''
+  className = ''
+  type = ''
+  value = ''
+  min = '0'
+  max = '100'
+  step = '1'
+  textContent = ''
+  hidden = false
+  disabled = false
+  focused = false
+  blurred = false
+  dataset: Record<string, string> = {}
+  style: Record<string, string> & { setProperty: (k: string, v: string) => void }
+  attrs = new Map<string, string>()
+  children: FakeElement[] = []
+  parent: FakeElement | null = null
+  rect = { left: 0, top: 0, width: 100, height: 100, right: 100, bottom: 100 }
+  dispatchedEvents: string[] = []
+
+  constructor(tag: string) {
+    super()
+    this.tagName = tag.toUpperCase()
+    const bag: Record<string, string> = {}
+    this.style = Object.assign(bag, {
+      setProperty(k: string, v: string) {
+        bag[k] = v
+      },
+    })
+  }
+
+  setAttribute(name: string, value: string) {
+    this.attrs.set(name, value)
+    if (name.startsWith('data-')) {
+      const key = name.slice(5).replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())
+      this.dataset[key] = value
+    }
+  }
+
+  getAttribute(name: string) {
+    return this.attrs.get(name) ?? null
+  }
+
+  removeAttribute(name: string) {
+    this.attrs.delete(name)
+    if (name.startsWith('data-')) {
+      const key = name.slice(5).replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())
+      delete this.dataset[key]
+    }
+  }
+
+  append(...nodes: FakeElement[]) {
+    for (const n of nodes) {
+      n.parent = this
+      this.children.push(n)
+    }
+  }
+
+  replaceChildren(...nodes: FakeElement[]) {
+    this.children = []
+    this.append(...nodes)
+  }
+
+  remove() {
+    if (!this.parent) return
+    this.parent.children = this.parent.children.filter((c) => c !== this)
+    this.parent = null
+  }
+
+  contains(target: unknown): boolean {
+    if (target === this) return true
+    return this.children.some((c) => c.contains(target))
+  }
+
+  focus() {
+    this.focused = true
+  }
+
+  blur() {
+    this.blurred = true
+  }
+
+  getBoundingClientRect() {
+    return this.rect
+  }
+
+  dispatchEvent(ev: Event) {
+    this.dispatchedEvents.push(ev.type)
+    this.dispatch(ev.type, ev)
+    return true
+  }
+
+  querySelectorAll(selector: string): FakeElement[] {
+    const out: FakeElement[] = []
+    const walk = (node: FakeElement) => {
+      for (const child of node.children) {
+        if (matchesSimpleSelector(child, selector)) out.push(child)
+        walk(child)
+      }
+    }
+    walk(this)
+    return out
+  }
+}
+
+function matchesSimpleSelector(el: FakeElement, selector: string): boolean {
+  return selector.split(',').some((raw) => {
+    const s = raw.trim()
+    if (s === '[data-input-focus]') return el.attrs.has('data-input-focus')
+    if (s === 'button[data-action]') return el.tagName === 'BUTTON' && el.dataset.action !== undefined
+    if (s === 'button') return el.tagName === 'BUTTON'
+    if (s.startsWith('button:not(')) return el.tagName === 'BUTTON' && !el.disabled && !el.hidden
+    if (s.startsWith('input:not(')) return el.tagName === 'INPUT' && !el.disabled && !el.hidden
+    if (s.startsWith('[tabindex]')) return el.attrs.has('tabindex') && el.attrs.get('tabindex') !== '-1'
+    return false
+  })
+}
+
+function makePad(
+  overrides: {
+    buttons?: Record<number, boolean | { pressed: boolean; value?: number }>
+    axes?: number[]
+    connected?: boolean
+    mapping?: string
+  } = {},
+): GamepadLike {
+  const buttons: GamepadButtonLike[] = Array.from({ length: 16 }, (_, i) => {
+    const raw = overrides.buttons?.[i]
+    if (typeof raw === 'boolean') return { pressed: raw, value: raw ? 1 : 0 }
+    if (raw) return raw
+    return { pressed: false, value: 0 }
+  })
+  return {
+    id: 'Virtual Standard Controller',
+    index: 0,
+    connected: overrides.connected ?? true,
+    mapping: overrides.mapping ?? 'standard',
+    buttons,
+    axes: overrides.axes ?? [0, 0, 0, 0],
+  }
+}
+
+function createFakeDom() {
+  const docTarget = new FakeTarget()
+  const winTarget = new FakeTarget()
+  const mainEl = new FakeElement('main')
+  const canvasEl = new FakeElement('canvas')
+  canvasEl.rect = { left: 20, top: 10, width: 1280, height: 720, right: 1300, bottom: 730 }
+  const ringEl = new FakeElement('div')
+  ringEl.id = 'ring'
+  ringEl.hidden = true
+  mainEl.append(canvasEl, ringEl)
+
+  let hidden = false
+  let activeElement: FakeElement | null = null
+
+  const fakeDoc = {
+    get hidden() {
+      return hidden
+    },
+    set hidden(v: boolean) {
+      hidden = v
+    },
+    get activeElement() {
+      return activeElement
+    },
+    set activeElement(el: FakeElement | null) {
+      activeElement = el
+    },
+    createElement: (tag: string) => new FakeElement(tag),
+    getElementById: (id: string) => {
+      if (id === 'ring') return ringEl
+      return mainEl.children.find((c) => c.id === id) ?? null
+    },
+    addEventListener: docTarget.addEventListener.bind(docTarget),
+    removeEventListener: docTarget.removeEventListener.bind(docTarget),
+    dispatch: docTarget.dispatch.bind(docTarget),
+    listenerCount: docTarget.listenerCount.bind(docTarget),
+  }
+
+  return { docTarget, winTarget, mainEl, canvasEl, ringEl, fakeDoc }
+}
+
+test('spatial navigation moves intuitively across all 8 tower sites in landscape and rotated portrait', () => {
+  const landscape = viewport(1280, 720, 1)
+  const pts = sites.map((s) => landscape.screen(s))
+
+  // From unset (-1): Right/Down starts at site 0 (ford)
+  equal(findSpatialNeighbor(pts, -1, 1, 0), 0)
+  equal(findSpatialNeighbor(pts, -1, 0, 1), 0)
+  equal(findSpatialNeighbor(pts, -1, -1, 0), sites.length - 1)
+
+  // ford(0) -> Right -> antler(1); ford(0) -> Down -> bank(3)
+  equal(findSpatialNeighbor(pts, 0, 1, 0), 1)
+  equal(findSpatialNeighbor(pts, 0, 0, 1), 3)
+  // antler(1) -> Left -> ford(0); Up -> pine(2); Down -> bank(3); Right -> ridge(5)
+  equal(findSpatialNeighbor(pts, 1, -1, 0), 0)
+  equal(findSpatialNeighbor(pts, 1, 0, -1), 2)
+  equal(findSpatialNeighbor(pts, 1, 0, 1), 3)
+  equal(findSpatialNeighbor(pts, 1, 1, 0), 5)
+  // gate(7) -> Down -> meadow(6); Left -> bend(4); Up -> ridge(5)
+  equal(findSpatialNeighbor(pts, 7, 0, 1), 6)
+  equal(findSpatialNeighbor(pts, 7, -1, 0), 4)
+  equal(findSpatialNeighbor(pts, 7, 0, -1), 5)
+
+  // Portrait (390x844) rotates world 90 deg: moving strictly right increases screen X
+  const portrait = viewport(390, 844, 2)
+  const pPts = sites.map((s) => portrait.screen(s))
+  const start = 0
+  const rightIdx = findSpatialNeighbor(pPts, start, 1, 0)
+  notEqual(rightIdx, start)
+  ok(pPts[rightIdx]!.x > pPts[start]!.x, 'portrait Right should increase screen X')
+})
+
+test('ring navigation moves spatially in 4-slot ring and falls back cyclically in vertical 2-slot ring', () => {
+  const buildRing = [
+    point(10, 10), // 0: bow (top-left)
+    point(90, 10), // 1: camp (top-right)
+    point(10, 90), // 2: magic (bottom-left)
+    point(90, 90), // 3: mortar (bottom-right)
+  ]
+  equal(findRingNeighbor(buildRing, 0, 1, 0), 1)
+  equal(findRingNeighbor(buildRing, 0, 0, 1), 2)
+  equal(findRingNeighbor(buildRing, 1, 0, 1), 3)
+  equal(findRingNeighbor(buildRing, 3, -1, 0), 2)
+  equal(findRingNeighbor(buildRing, 2, 0, -1), 0)
+
+  // Vertical-only ring (upgrade top, sell bottom): Left/Right still cycles cleanly
+  const verticalRing = [point(50, 10), point(50, 90)]
+  equal(findRingNeighbor(verticalRing, 0, 0, 1), 1)
+  equal(findRingNeighbor(verticalRing, 0, 1, 0), 1)
+  equal(findRingNeighbor(verticalRing, 1, -1, 0), 0)
+})
+
+test('modal focus stepping cycles buttons and adjusts range sliders on horizontal input', () => {
+  const modal = new FakeElement('div')
+  const closeBtn = new FakeElement('button')
+  closeBtn.id = 'audio-close'
+  const muteBtn = new FakeElement('button')
+  const slider = new FakeElement('input')
+  slider.type = 'range'
+  slider.value = '50'
+  slider.min = '0'
+  slider.max = '100'
+  slider.step = '1'
+  const hiddenBtn = new FakeElement('button')
+  hiddenBtn.hidden = true
+  modal.append(closeBtn, muteBtn, slider, hiddenBtn)
+
+  const first = stepModalFocus(modal as unknown as HTMLElement, 0, 1, null)
+  equal(first, closeBtn as unknown as HTMLElement)
+  equal(closeBtn.focused, true)
+
+  const second = stepModalFocus(modal as unknown as HTMLElement, 0, 1, closeBtn as unknown as Element)
+  equal(second, muteBtn as unknown as HTMLElement)
+
+  const third = stepModalFocus(modal as unknown as HTMLElement, 0, 1, muteBtn as unknown as Element)
+  equal(third, slider as unknown as HTMLElement)
+
+  // Horizontal input adjusts range slider value and dispatches input/change
+  stepModalFocus(modal as unknown as HTMLElement, 1, 0, slider as unknown as Element)
+  equal(slider.value, '55')
+  deepEqual(slider.dispatchedEvents, ['input', 'change'])
+
+  // Wraps around skipping hidden button
+  const wrapped = stepModalFocus(modal as unknown as HTMLElement, 0, 1, slider as unknown as Element)
+  equal(wrapped, closeBtn as unknown as HTMLElement)
+})
+
+test('topmost modal resolution and hidden ancestor isolation support nested overlays (e.g. briefing inside dialog)', () => {
+  const dialog = Object.assign(new FakeElement('dialog'), { open: true })
+  const resumeBtn = new FakeElement('button')
+  resumeBtn.id = 'resume'
+  const briefing = new FakeElement('section')
+  briefing.id = 'briefing'
+  briefing.hidden = true
+  const modeBtn = new FakeElement('button')
+  const diffGroup = new FakeElement('div')
+  diffGroup.id = 'difficulty'
+  diffGroup.hidden = true
+  const diffBtn = new FakeElement('button')
+  diffGroup.append(diffBtn)
+  const deployBtn = new FakeElement('button')
+  deployBtn.id = 'deploy'
+  briefing.append(modeBtn, diffGroup, deployBtn)
+  dialog.append(resumeBtn, briefing)
+
+  const audioPanel = new FakeElement('div')
+  audioPanel.hidden = true
+  const tipDialog = new FakeElement('div')
+  tipDialog.hidden = true
+
+  // Only dialog open (briefing hidden): topmost is dialog, and hidden briefing buttons are excluded
+  equal(
+    resolveTopmostModal([tipDialog, audioPanel, briefing, dialog] as unknown as HTMLElement[]),
+    dialog as unknown as HTMLElement,
+  )
+  deepEqual(getModalFocusables(dialog as unknown as HTMLElement), [resumeBtn as unknown as HTMLElement])
+
+  // Open briefing inside dialog: topmost is briefing, and hidden #difficulty children are excluded
+  briefing.hidden = false
+  equal(
+    resolveTopmostModal([tipDialog, audioPanel, briefing, dialog] as unknown as HTMLElement[]),
+    briefing as unknown as HTMLElement,
+  )
+  deepEqual(getModalFocusables(briefing as unknown as HTMLElement), [
+    modeBtn as unknown as HTMLElement,
+    deployBtn as unknown as HTMLElement,
+  ])
+
+  // Reveal #difficulty inside briefing: diffBtn becomes focusable
+  diffGroup.hidden = false
+  deepEqual(getModalFocusables(briefing as unknown as HTMLElement), [
+    modeBtn as unknown as HTMLElement,
+    diffBtn as unknown as HTMLElement,
+    deployBtn as unknown as HTMLElement,
+  ])
+
+  // Fullscreen tip on top takes priority over briefing and dialog
+  tipDialog.hidden = false
+  equal(
+    resolveTopmostModal([tipDialog, audioPanel, briefing, dialog] as unknown as HTMLElement[]),
+    tipDialog as unknown as HTMLElement,
+  )
+})
+
+test('scene action router isolates layers, runs global actions first, and supports dynamic screen registration (e.g. world map / title)', () => {
+  let activeScene: InputSceneKey = 'screen:battle'
+  const log: string[] = []
+
+  const router = createSceneActionRouter({
+    resolveScene: () => activeScene,
+    globalHandler(action) {
+      if (action.type === 'fullscreen.toggle') {
+        log.push('global:fullscreen')
+        return true
+      }
+      return false
+    },
+    handlers: {
+      'screen:battle': (action) => {
+        log.push('battle:' + action.type)
+        return true
+      },
+      'layer:briefing': (action) => {
+        log.push('briefing:' + action.type)
+        return true
+      },
+    },
+    fallbackHandler: (action) => {
+      log.push('fallback:' + action.type)
+      return true
+    },
+  })
+
+  // Global fullscreen toggle runs regardless of active scene
+  equal(router.dispatch({ type: 'fullscreen.toggle' }, 'keys'), true)
+  // Battle receives battle actions
+  equal(router.dispatch({ type: 'speed.toggle' }, 'gamepad'), true)
+  // Switching to briefing layer routes exclusively to briefing (not battle)
+  activeScene = 'layer:briefing'
+  equal(router.dispatch({ type: 'confirm', source: 'gamepad' }, 'gamepad'), true)
+  // Unregistered layer falls back cleanly
+  activeScene = 'layer:achievements'
+  equal(router.dispatch({ type: 'cancel', source: 'gamepad' }, 'gamepad'), true)
+  // Future World Map registers screen:map handler cleanly and unregisters via cleanup
+  const unregisterMap = router.register('screen:map', (action) => {
+    log.push('map:' + action.type)
+    return true
+  })
+  activeScene = 'screen:map'
+  equal(router.dispatch({ type: 'focus.move', dx: 1, dy: 0, source: 'gamepad' }, 'gamepad'), true)
+  unregisterMap()
+  equal(router.dispatch({ type: 'confirm', source: 'gamepad' }, 'gamepad'), true)
+
+  deepEqual(log, [
+    'global:fullscreen',
+    'battle:speed.toggle',
+    'briefing:confirm',
+    'fallback:cancel',
+    'map:focus.move',
+    'fallback:confirm',
+  ])
+})
+
+test('gamepad driver handles standard buttons, stick deadzone, repeat throttling, aim continuous stick, hidden pause, fallback, and dispose', () => {
+  // Deadzone helper
+  equal(normalizeStickAxis(0), 0)
+  equal(normalizeStickAxis(STICK_DEADZONE - 0.01), 0)
+  equal(normalizeStickAxis(-(STICK_DEADZONE - 0.01)), 0)
+  ok(normalizeStickAxis(0.8) > 0.6)
+  equal(normalizeStickAxis(1), 1)
+  equal(normalizeStickAxis(-1), -1)
+
+  // Graceful fallback when getGamepads is unavailable or throws
+  const noPadActions: InputAction[] = []
+  const brokenDriver = createGamepadDriver({
+    isAiming: () => false,
+    onAction: (a) => noPadActions.push(a),
+    env: {
+      getGamepads: () => {
+        throw new Error('blocked by permissions policy')
+      },
+      window: new FakeTarget(),
+      document: Object.assign(new FakeTarget(), { hidden: false }),
+    },
+  })
+  brokenDriver.poll(100)
+  equal(brokenDriver.isConnected(), false)
+  equal(noPadActions.length, 0)
+  brokenDriver.dispose()
+
+  // Full standard mapping + lifecycle
+  const win = new FakeTarget()
+  let docHidden = false
+  const docTarget = new FakeTarget()
+  const doc = {
+    get hidden() {
+      return docHidden
+    },
+    addEventListener: docTarget.addEventListener.bind(docTarget),
+    removeEventListener: docTarget.removeEventListener.bind(docTarget),
+    dispatch: docTarget.dispatch.bind(docTarget),
+    listenerCount: docTarget.listenerCount.bind(docTarget),
+  }
+  const rafQueue = new Map<number, (ts: number) => void>()
+  let rafSerial = 0
+  let currentPad: GamepadLike | null = null
+  let aiming = false
+  const actions: InputAction[] = []
+
+  const driver = createGamepadDriver({
+    isAiming: () => aiming,
+    onAction: (a) => actions.push(a),
+    env: {
+      getGamepads: () => (currentPad ? [currentPad] : []),
+      window: win,
+      document: doc,
+      requestAnimationFrame: (cb) => {
+        const id = ++rafSerial
+        rafQueue.set(id, cb)
+        return id
+      },
+      cancelAnimationFrame: (id) => {
+        rafQueue.delete(id)
+      },
+    },
+  })
+
+  // No gamepad connected -> not polling
+  equal(driver.isConnected(), false)
+  equal(driver.isPolling(), false)
+  equal(rafQueue.size, 0)
+
+  // Connect gamepad -> starts polling
+  currentPad = makePad()
+  win.dispatch('gamepadconnected')
+  equal(driver.isConnected(), true)
+  equal(driver.isPolling(), true)
+
+  // Press A, B, X, Y, LB, RB, BACK, START (each edge-triggered once)
+  currentPad = makePad({
+    buttons: {
+      [GAMEPAD_BUTTON.A]: true,
+      [GAMEPAD_BUTTON.B]: true,
+      [GAMEPAD_BUTTON.X]: true,
+      [GAMEPAD_BUTTON.Y]: true,
+      [GAMEPAD_BUTTON.LB]: true,
+      [GAMEPAD_BUTTON.RB]: true,
+      [GAMEPAD_BUTTON.BACK]: true,
+      [GAMEPAD_BUTTON.START]: true,
+    },
+  })
+  driver.poll(1000)
+  deepEqual(
+    actions.map((a) => a.type),
+    [
+      'confirm',
+      'cancel',
+      'context.secondary',
+      'wave.launch',
+      'speed.toggle',
+      'skill.cycle',
+      'fullscreen.toggle',
+      'pause.toggle',
+    ],
+  )
+
+  // Holding the same buttons on next frame must NOT re-fire
+  actions.length = 0
+  driver.poll(1016)
+  equal(actions.length, 0)
+
+  // Release then press A while aiming -> target.confirm
+  currentPad = makePad()
+  driver.poll(1032)
+  aiming = true
+  currentPad = makePad({ buttons: { [GAMEPAD_BUTTON.A]: true } })
+  driver.poll(1048)
+  deepEqual(actions, [{ type: 'target.confirm', source: 'gamepad' }])
+
+  // Left stick below deadzone produces zero movement
+  actions.length = 0
+  aiming = false
+  currentPad = makePad({ axes: [0.3, -0.2] })
+  driver.poll(1100)
+  equal(actions.length, 0)
+
+  // D-pad Right initial press fires immediately, then respects 300ms delay & 140ms repeat
+  currentPad = makePad({ buttons: { [GAMEPAD_BUTTON.DPAD_RIGHT]: true } })
+  driver.poll(1200)
+  equal(actions.length, 1)
+  equal(actions[0]!.type, 'focus.move')
+  if (actions[0]!.type === 'focus.move') {
+    equal(actions[0]!.dx, 1)
+    equal(actions[0]!.dy, 0)
+  }
+
+  // Before initial delay (1200 + 250 < 1500): no repeat
+  driver.poll(1450)
+  equal(actions.length, 1)
+  // At initial delay (1200 + 300 = 1500): 2nd move
+  driver.poll(1200 + REPEAT_INITIAL_MS)
+  equal(actions.length, 2)
+  // Before repeat interval (1500 + 100 < 1640): no repeat
+  driver.poll(1200 + REPEAT_INITIAL_MS + 100)
+  equal(actions.length, 2)
+  // At repeat interval (1500 + 140 = 1640): 3rd move
+  driver.poll(1200 + REPEAT_INITIAL_MS + REPEAT_INTERVAL_MS)
+  equal(actions.length, 3)
+
+  // Continuous smooth stick in aim mode fires every poll
+  actions.length = 0
+  aiming = true
+  currentPad = makePad({ axes: [0.8, -0.5] })
+  driver.poll(1700)
+  driver.poll(1716)
+  equal(actions.length, 2)
+  ok(actions[0]!.type === 'focus.move' && actions[0]!.continuous === true)
+
+  // document.hidden pauses polling; visible resumes polling
+  docHidden = true
+  doc.dispatch('visibilitychange')
+  equal(driver.isPolling(), false)
+  equal(rafQueue.size, 0)
+  docHidden = false
+  doc.dispatch('visibilitychange')
+  equal(driver.isPolling(), true)
+
+  // Disconnect stops polling
+  currentPad = null
+  win.dispatch('gamepaddisconnected')
+  equal(driver.isConnected(), false)
+  equal(driver.isPolling(), false)
+
+  // dispose() cleans up all listeners and cancels rAF
+  driver.dispose()
+  equal(win.listenerCount(), 0)
+  equal(doc.listenerCount(), 0)
+})
+
+test('bindInput switches all 4 input modes, syncs dataset.input & hints, filters drag/multitouch, deduplicates buttons, and cleans up', () => {
+  const prevDoc = globalThis.document
+  const prevHtmlBtn = globalThis.HTMLButtonElement
+  const { winTarget, mainEl, canvasEl, ringEl, fakeDoc } = createFakeDom()
+  Object.defineProperty(globalThis, 'document', { value: fakeDoc, configurable: true })
+
+  class FakeButton extends FakeElement {
+    constructor() {
+      super('button')
+    }
+  }
+  Object.defineProperty(globalThis, 'HTMLButtonElement', { value: FakeButton, configurable: true })
+
+  try {
+    const view = viewport(1280, 720, 1)
+    let game = new Battle()
+    let aiming = false
+    let openModal: HTMLElement | null = null
+    let suppressPointer = false
+    const modes: InputMode[] = []
+    const actions: { action: InputAction; mode: InputMode }[] = []
+    let currentPad: GamepadLike | null = null
+
+    const controller = bindInput({
+      root: mainEl as unknown as HTMLElement,
+      canvas: canvasEl as unknown as HTMLCanvasElement,
+      getView: () => view,
+      getGame: () => game,
+      isAiming: () => aiming,
+      isRingOpen: () => !ringEl.hidden,
+      getActiveSite: () => -1,
+      getOpenModal: () => openModal,
+      getRingElement: () => ringEl as unknown as HTMLElement,
+      onAction: (action, mode) => actions.push({ action, mode }),
+      onModeChange: (m) => modes.push(m),
+      shouldSuppressPointer: () => suppressPointer,
+      gamepadEnv: {
+        getGamepads: () => (currentPad ? [currentPad] : []),
+        window: winTarget,
+        document: fakeDoc,
+        requestAnimationFrame: () => 1,
+        cancelAnimationFrame: () => {},
+      },
+      initialMode: 'mouse',
+    })
+
+    const hintsEl = mainEl.children.find((c) => c.id === 'input-hints')!
+    const focusEl = mainEl.children.find((c) => c.id === 'input-focus')!
+    ok(hintsEl && focusEl, 'mounts #input-hints and #input-focus')
+    equal(mainEl.dataset.input, 'mouse')
+    equal(hintsEl.hidden, true)
+    equal(focusEl.hidden, true)
+
+    // 1. Touch mode hides hints & focus, suppresses drag > 10px and secondary finger
+    mainEl.dispatch('pointerdown', { pointerType: 'touch', isPrimary: true, clientX: 100, clientY: 100 })
+    equal(mainEl.dataset.input, 'touch')
+    equal(controller.getMode(), 'touch')
+    equal(hintsEl.hidden, true)
+    equal(focusEl.hidden, true)
+
+    // Drag beyond threshold suppresses capture click
+    mainEl.dispatch('pointermove', {
+      pointerType: 'touch',
+      clientX: 100 + DRAG_THRESHOLD_PX + 5,
+      clientY: 100,
+    })
+    let prevented = false
+    let stopped = false
+    mainEl.dispatch(
+      'click',
+      {
+        detail: 1,
+        target: canvasEl,
+        preventDefault: () => {
+          prevented = true
+        },
+        stopPropagation: () => {
+          stopped = true
+        },
+      },
+      'capture',
+    )
+    equal(prevented, true)
+    equal(stopped, true)
+
+    // Secondary finger also suppresses tap
+    mainEl.dispatch('pointerdown', { pointerType: 'touch', isPrimary: false, clientX: 200, clientY: 200 })
+    prevented = false
+    mainEl.dispatch(
+      'click',
+      {
+        detail: 1,
+        target: canvasEl,
+        preventDefault: () => {
+          prevented = true
+        },
+        stopPropagation: () => {},
+      },
+      'capture',
+    )
+    equal(prevented, true)
+
+    // Clean mouse click on canvas translates to canvas-relative coordinates
+    mainEl.dispatch('pointerdown', { pointerType: 'mouse', isPrimary: true, clientX: 120, clientY: 60 })
+    equal(mainEl.dataset.input, 'mouse')
+    canvasEl.dispatch('click', { clientX: 120, clientY: 60, pointerType: 'mouse' })
+    deepEqual(actions.at(-1), {
+      action: { type: 'pointer.select', x: 100, y: 50, pointerType: 'mouse' },
+      mode: 'mouse',
+    })
+
+    // 2. Keyboard mode switches dataset.input, shows hints, handles Alt+F, X, F, Esc, and deduplicates focused button
+    const makeKeyEvent = (key: string, extra: Record<string, unknown> = {}) => ({
+      key,
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      repeat: false,
+      defaultPrevented: false,
+      target: canvasEl,
+      preventDefault() {},
+      ...extra,
+    })
+
+    fakeDoc.dispatch('keydown', makeKeyEvent('ArrowRight'))
+    equal(mainEl.dataset.input, 'keys')
+    equal(hintsEl.hidden, false)
+    equal(actions.at(-1)?.action.type, 'focus.move')
+
+    // Moving focus onto site 0 shows #input-focus
+    controller.moveFocus(1, 0, 'keys')
+    equal(controller.getFocus().siteIndex, 0)
+    equal(focusEl.hidden, false)
+
+    // Alt+F triggers fullscreen.toggle, V triggers speed.toggle, M triggers audio.mute (X is unbound)
+    fakeDoc.dispatch('keydown', makeKeyEvent('f', { altKey: true }))
+    equal(actions.at(-1)?.action.type, 'fullscreen.toggle')
+    const countBeforeX = actions.length
+    fakeDoc.dispatch('keydown', makeKeyEvent('x'))
+    equal(actions.length, countBeforeX)
+    fakeDoc.dispatch('keydown', makeKeyEvent('v'))
+    equal(actions.at(-1)?.action.type, 'speed.toggle')
+    fakeDoc.dispatch('keydown', makeKeyEvent('m'))
+    equal(actions.at(-1)?.action.type, 'audio.mute')
+
+    // Focused <button> pressing Enter/Space must NOT emit duplicate confirm or wave.launch
+    const btn = new FakeButton()
+    const beforeCount = actions.length
+    fakeDoc.dispatch('keydown', makeKeyEvent('Enter', { target: btn }))
+    fakeDoc.dispatch('keydown', makeKeyEvent(' ', { target: btn }))
+    equal(actions.length, beforeCount)
+
+    // Topmost modal isolates battlefield keys, traps Tab, and prevents Enter double-dispatch on focused modal button
+    const modalBox = new FakeElement('section')
+    const modalBtn1 = new FakeButton()
+    const modalBtn2 = new FakeButton()
+    modalBox.append(modalBtn1, modalBtn2)
+    openModal = modalBox as unknown as HTMLElement
+    fakeDoc.activeElement = modalBtn1
+    const beforeModal = actions.length
+    fakeDoc.dispatch('keydown', makeKeyEvent('v'))
+    fakeDoc.dispatch('keydown', makeKeyEvent('f'))
+    fakeDoc.dispatch('keydown', makeKeyEvent('Enter', { target: modalBtn1 }))
+    equal(actions.length, beforeModal)
+    fakeDoc.dispatch('keydown', makeKeyEvent('Tab', { target: modalBtn1 }))
+    equal(modalBtn2.focused, true)
+    openModal = null
+
+    // 3. Gamepad mode switches dataset.input to 'gamepad' and updates hints
+    controller.setMode('gamepad')
+    equal(mainEl.dataset.input, 'gamepad')
+    equal(hintsEl.hidden, false)
+    ok(formatHintsText('gamepad', 'battlefield').includes('LB 倍速'))
+    ok(formatHintsText('gamepad', 'aim').includes('A 释放'))
+    ok(formatHintsText('keys', 'battlefield').includes('Alt+F 全屏'))
+    ok(formatHintsText('keys', 'battlefield').includes('V 倍速'))
+    equal(getHintsFor('touch', 'battlefield').length, 0)
+    equal(getHintsFor('mouse', 'battlefield').length, 0)
+
+    // Switching back to touch clears site focus and hides #input-focus & #input-hints
+    mainEl.dispatch('pointerdown', { pointerType: 'touch', isPrimary: true, clientX: 50, clientY: 50 })
+    equal(mainEl.dataset.input, 'touch')
+    equal(controller.getFocus().siteIndex, -1)
+    equal(focusEl.hidden, true)
+    equal(hintsEl.hidden, true)
+
+    // Verify onModeChange captured all transitions cleanly
+    deepEqual(modes, ['touch', 'mouse', 'keys', 'gamepad', 'touch'])
+
+    // Rebuilding Battle via getGame() closure keeps controller working
+    game = new Battle()
+    controller.setMode('keys')
+    equal(controller.getFocus().context, 'battlefield')
+
+    // Suppress pointer flag works when modal open
+    suppressPointer = true
+    openModal = null
+    aiming = false
+    mainEl.dispatch('pointerdown', { pointerType: 'mouse', isPrimary: true, clientX: 10, clientY: 10 })
+    prevented = false
+    mainEl.dispatch(
+      'click',
+      {
+        detail: 1,
+        target: canvasEl,
+        preventDefault: () => {
+          prevented = true
+        },
+        stopPropagation: () => {},
+      },
+      'capture',
+    )
+    equal(prevented, true)
+
+    // Callable cleanup interface works as a function as well as .dispose()
+    controller()
+    equal(fakeDoc.listenerCount('keydown'), 0)
+    equal(mainEl.listenerCount(), 0)
+    equal(canvasEl.listenerCount(), 0)
+    equal(mainEl.children.find((c) => c.id === 'input-focus'), undefined)
+    equal(mainEl.children.find((c) => c.id === 'input-hints'), undefined)
+  } finally {
+    Object.defineProperty(globalThis, 'document', { value: prevDoc, configurable: true })
+    Object.defineProperty(globalThis, 'HTMLButtonElement', { value: prevHtmlBtn, configurable: true })
+  }
+})
+
+test('contract: zero synthetic MouseEvent/PointerEvent dispatch in src/input and src/main.ts, and single main > canvas', async () => {
+  const inputFiles = await readdir('src/input')
+  for (const file of inputFiles) {
+    if (!file.endsWith('.ts')) continue
+    const content = await readFile(join('src/input', file), 'utf8')
+    equal(content.includes('new MouseEvent'), false, `${file} must not synthesize MouseEvent`)
+    equal(content.includes('new PointerEvent'), false, `${file} must not synthesize PointerEvent`)
+    equal(content.includes("createElement('canvas')"), false, `${file} must not create extra canvas`)
+  }
+  const mainTs = await readFile('src/main.ts', 'utf8')
+  equal(mainTs.includes('new MouseEvent'), false, 'src/main.ts must not synthesize MouseEvent')
+  equal(mainTs.includes('new PointerEvent'), false, 'src/main.ts must not synthesize PointerEvent')
+
+  const html = await readFile('index.html', 'utf8')
+  equal((html.match(/<canvas\b/g) ?? []).length, 1, 'index.html must keep exactly one canvas')
+})

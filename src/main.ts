@@ -1,14 +1,25 @@
 import './style.css'
 import './audio/audio.css'
 import './pwa/pwa.css'
-import { createAudioEngine, mountAudioControl } from './audio/index.ts'
+import './input/input.css'
+import { createAudioEngine, mountAudioControl, type AudioChannel } from './audio/index.ts'
 import { mountPwaControls } from './pwa/index.ts'
+import {
+  bindInput,
+  createSceneActionRouter,
+  getModalFocusables,
+  resolveTopmostModal,
+  type InputAction,
+  type InputMode,
+  type InputSceneKey,
+} from './input/index.ts'
 import { Clock, step } from './clock.ts'
 import { point, siteAt, sites, viewport, waveMarker, type View } from './world.ts'
 import { landscape, motion } from './art/scene.ts'
 import { combat } from './art/battle.ts'
 import { Battle } from './battle/game.ts'
-import { foes, towers, towerKinds } from './battle/roster.ts'
+import { nextForm, type Upgrade } from './battle/growth.ts'
+import { foes, towers, towerKinds, type TowerKind } from './battle/roster.ts'
 import { mountOrders, type BattleOrder } from './orders.ts'
 import { powersOrder } from './battle/hero.ts'
 import { Menu } from './menu.ts'
@@ -25,46 +36,9 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 const clock = new Clock()
 const menu = new Menu()
 const main = document.querySelector('main')!
-main.addEventListener('contextmenu', (e) => e.preventDefault())
-// Use the native click (including keyboard activation) exactly once. A drag
-// or a second finger must never turn into a confirmation on release.
-let touchStart: ReturnType<typeof point> | null = null
-let suppressTap = false
-main.addEventListener('pointerdown', (e) => {
-  const touch = e.pointerType === 'touch'
-  main.dataset.input = touch ? 'touch' : 'mouse'
-  suppressTap = audioControl.isOpen() || pwa.isTipOpen() || (touch && !e.isPrimary)
-  touchStart = touch ? point(e.clientX, e.clientY) : null
-  if (touch) highlight(-1)
-})
-main.addEventListener('pointermove', (e) => {
-  if (
-    e.pointerType === 'touch' &&
-    touchStart &&
-    Math.hypot(e.clientX - touchStart.x, e.clientY - touchStart.y) > 10
-  )
-    suppressTap = true
-})
-main.addEventListener('pointercancel', () => {
-  suppressTap = true
-})
-main.addEventListener(
-  'click',
-  (e) => {
-    if (
-      suppressTap &&
-      e.detail > 0 &&
-      !audioControl.root.contains(e.target as Node) &&
-      !pwa.tipDialog.contains(e.target as Node)
-    ) {
-      e.preventDefault()
-      e.stopPropagation()
-    }
-  },
-  true,
-)
 const byId = (id: string) => document.getElementById(id)!
 const dialog = document.querySelector('dialog')!
+const briefingPanel = byId('briefing')
 const summon = byId('summon')
 const incoming = byId('incoming')
 const ring = byId('ring')
@@ -102,6 +76,7 @@ const pwa = mountPwaControls({
     if (scenes.top) dialog.showModal()
     audio.setPaused(!scenes.fighting && scenes.top !== 'result')
     syncClock()
+    input.sync()
   },
 })
 
@@ -138,6 +113,24 @@ let shownWave = -1
 const updateOrders = mountOrders(sendOrder)
 let lastTime = -1
 
+type RingAction = TowerKind | Upgrade | 'sell' | 'rally'
+
+function getOpenModal(): HTMLElement | null {
+  return resolveTopmostModal([
+    pwa.isTipOpen() ? pwa.tipDialog : null,
+    audioControl.isOpen() ? audioControl.panel : null,
+    scenes.top === 'briefing' && !briefingPanel.hidden ? briefingPanel : null,
+    dialog.open ? dialog : null,
+  ])
+}
+
+function resolveActiveScene(): InputSceneKey {
+  if (pwa.isTipOpen()) return 'layer:fullscreen'
+  if (audioControl.isOpen()) return 'layer:audio'
+  if (scenes.top) return `layer:${scenes.top}`
+  return `screen:${scenes.screen}`
+}
+
 function sendOrder(order: BattleOrder) {
   if (audioControl.isOpen() || pwa.isTipOpen() || game.ended) return
   if (order.type === 'speed.toggle') {
@@ -157,7 +150,8 @@ function sendOrder(order: BattleOrder) {
   if (order.type === 'target.confirm') {
     if (!menu.aimAt(game, order.point)) audio.playSfx({ type: 'ui.deny' })
   } else if (order.type === 'tower.upgrade') {
-    if (!ring.hidden) ring.querySelector<HTMLButtonElement>('[data-action="' + order.choice + '"]')?.click()
+    commitRingAction(order.choice, input.getMode())
+    return
   } else {
     const choices = powersOrder.filter((key) => !restricted(game.mission.mode, key))
     const index = choices.findIndex((k) => k === menu.aim)
@@ -168,8 +162,12 @@ function sendOrder(order: BattleOrder) {
           ? order.skill
           : choices[((index < 0 ? 0 : index) + order.direction + choices.length) % choices.length]!
     audio.playSfx({ type: menu.arm(game, power) })
-    if (main.dataset.input === 'keys' && document.activeElement instanceof HTMLButtonElement)
+    if (
+      (main.dataset.input === 'keys' || main.dataset.input === 'gamepad') &&
+      document.activeElement instanceof HTMLButtonElement
+    ) {
       document.activeElement.blur()
+    }
   }
   render()
 }
@@ -206,6 +204,7 @@ function hud() {
   }
   menu.refresh(game)
   updateOrders(game, menu)
+  input.sync()
 }
 
 function transform(c: CanvasRenderingContext2D) {
@@ -302,7 +301,12 @@ function showDialog() {
   dialog.showModal()
   if (game.ended) pwa.notifyBattleStateChange()
   syncClock()
+  if (input.getMode() === 'gamepad' || input.getMode() === 'keys') {
+    getModalFocusables(dialog)[0]?.focus()
+  }
+  input.sync()
 }
+
 function resume() {
   if (game.ended) return
   scenes.enter('battle')
@@ -310,7 +314,9 @@ function resume() {
   dialog.close()
   audio.setPaused(false)
   syncClock()
+  input.sync()
 }
+
 dialog.addEventListener('cancel', (event) => {
   event.preventDefault()
   if (scenes.top === 'briefing') {
@@ -333,24 +339,30 @@ byId('resume').onclick = () => {
   audio.playSfx({ type: 'ui.click' })
   resume()
 }
+
 function openBriefing() {
   if (pwa.isTipOpen()) return
   if (!dialog.open) showDialog()
   scenes.open('briefing')
   briefing.show(game.mission)
   audio.playSfx({ type: 'ui.click' })
+  input.sync()
 }
+
 function closeBriefing() {
   scenes.back()
   briefing.hide()
   byId('brief-open').focus()
   audio.playSfx({ type: 'ui.cancel' })
+  input.sync()
 }
+
 byId('brief-back').onclick = closeBriefing
 byId('brief-open').onclick = openBriefing
 byId('level').onclick = openBriefing
 byId('speed').onclick = byId('pause-speed').onclick = () => sendOrder({ type: 'speed.toggle' })
 byId('retry').onclick = () => restart(game.mission)
+
 function restart(orders: Orders) {
   game = createBattle(orders)
   const { name, mode, difficulty } = game.mission
@@ -358,6 +370,7 @@ function restart(orders: Orders) {
   shownWave = -1
   lastTime = -1
   hover = -1
+  input.setFocus({ siteIndex: -1, ringIndex: -1 })
   audio.setPaused(false)
   audio.setMusicScene('battle')
   audio.playSfx({ type: 'ui.click' })
@@ -365,6 +378,7 @@ function restart(orders: Orders) {
   resume()
   render()
 }
+
 function launch() {
   if (!scenes.fighting || dialog.open || pwa.isTipOpen()) return
   if (game.launch()) {
@@ -380,16 +394,12 @@ incoming.onclick = () => {
   incoming.setAttribute('aria-expanded', String(incoming.getAttribute('aria-expanded') !== 'true'))
 }
 
-function position(e: MouseEvent) {
-  const box = canvas.getBoundingClientRect()
-  return point(e.clientX - box.left, e.clientY - box.top)
-}
-
 function highlight(index: number) {
   if (index === hover) return
   hover = index
   canvas.style.cursor = index < 0 ? 'default' : 'pointer'
 }
+
 function hitSite(p: ReturnType<typeof point>) {
   const base = siteAt(view, p)
   if (base >= 0) return base
@@ -399,127 +409,406 @@ function hitSite(p: ReturnType<typeof point>) {
     return Math.abs(p.x - foot.x) <= 30 * view.scale && p.y < foot.y && p.y >= foot.y - 65 * view.scale
   })
 }
-canvas.addEventListener('pointermove', (e) => {
-  if (!scenes.fighting || pwa.isTipOpen()) return
-  if (menu.aim && e.pointerType !== 'touch') menu.cursor = view.world(position(e))
-  else if (e.pointerType !== 'touch') highlight(hitSite(position(e)))
-})
-canvas.addEventListener('pointerleave', () => highlight(-1))
-canvas.addEventListener('click', (e) => {
-  if (!scenes.fighting || pwa.isTipOpen()) return
-  incoming.setAttribute('aria-expanded', 'false')
-  const p = position(e)
-  if (menu.aim) {
-    sendOrder({ type: 'target.confirm', point: view.world(p) })
-    return
-  }
-  const next = hitSite(p)
-  if (
-    next < 0 &&
-    Math.max(
-      Math.abs(p.x - view.screen(game.hero.pos).x),
-      Math.abs(p.y - view.screen(game.hero.pos).y + 14 * view.scale),
-    ) <= 22
-  ) {
-    sendOrder({ type: 'hero.select' })
-    return
-  }
-  const target = next === menu.active ? -1 : next
-  if (target >= 0) audio.playSfx({ type: 'ui.click' })
-  else if (menu.active >= 0) audio.playSfx({ type: 'ui.cancel' })
-  menu.select(game, view, target)
-})
-document.addEventListener('keydown', (e) => {
-  main.dataset.input = 'keys'
-  highlight(-1)
-  if (
-    !scenes.fighting ||
-    dialog.open ||
-    audioControl.isOpen() ||
-    pwa.isTipOpen() ||
-    e.defaultPrevented ||
-    e.ctrlKey ||
-    e.metaKey
-  )
-    return
-  const key = e.key.toLowerCase()
-  if (e.altKey) {
-    if (!e.repeat && key === 'f') {
-      audio.play('ui.click')
-      void pwa.toggleFullscreen()
-      e.preventDefault()
-    }
-    return
-  }
-  const i = menu.active
-  if (menu.aim && menu.cursor && key.startsWith('arrow')) {
-    if (e.target instanceof HTMLButtonElement) e.target.blur()
-    const cursor = view.screen(menu.cursor)
-    cursor.x += key === 'arrowleft' ? -16 : key === 'arrowright' ? 16 : 0
-    cursor.y += key === 'arrowup' ? -16 : key === 'arrowdown' ? 16 : 0
-    menu.cursor = view.world(
-      point(Math.max(0, Math.min(view.width, cursor.x)), Math.max(0, Math.min(view.height, cursor.y))),
-    )
-    render()
-    e.preventDefault()
-    return
-  }
-  if (e.repeat) return
-  if (key === 'v') {
-    sendOrder({ type: 'speed.toggle' })
-    e.preventDefault()
-    return
-  }
-  if (key === 'enter' && menu.aim && menu.cursor && !(e.target instanceof HTMLButtonElement)) {
-    sendOrder({ type: 'target.confirm', point: menu.cursor })
-  } else if (key === 'f') {
-    sendOrder({ type: 'skill.cycle', direction: e.shiftKey ? -1 : 1 })
-  } else if (i < 0 && ['1', '2', '3', 'q', 'e'].includes(key)) {
-    sendOrder({ type: 'skill.select', skill: powersOrder[['1', '2', '3', 'q', 'e'].indexOf(key)]! })
-  } else if (i >= 0 && !menu.aim && (key === 'u' || key === 'a' || key === 'b')) {
-    sendOrder({ type: 'tower.upgrade', choice: key === 'u' ? 'upgrade' : key })
-  } else if (menu.aim && key !== 'escape') return
-  else if (e.key === 'Enter' && i >= 0 && !(e.target instanceof HTMLButtonElement)) {
-    document.querySelector<HTMLButtonElement>('#ring .confirm')?.click()
-  } else if (e.key === 'Escape') {
-    if (incoming.getAttribute('aria-expanded') === 'true') {
-      incoming.setAttribute('aria-expanded', 'false')
-      audio.playSfx({ type: 'ui.cancel' })
-    } else if (i >= 0 || menu.inspecting) {
-      menu.close()
-      audio.playSfx({ type: 'ui.cancel' })
-    } else {
-      audio.playSfx({ type: 'ui.click' })
-      showDialog()
-    }
-  } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-    menu.select(game, view, (i + 1) % sites.length)
-    audio.playSfx({ type: 'ui.click' })
-  } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-    menu.select(game, view, i <= 0 ? sites.length - 1 : i - 1)
-    audio.playSfx({ type: 'ui.click' })
-  } else if (e.key === ' ' && !(e.target instanceof HTMLButtonElement)) launch()
-  else if (i >= 0 && e.key.toLowerCase() === 'r') {
-    menu.choose(game, 'rally')
-    if (menu.rally) audio.playSfx({ type: 'ui.click' })
-  } else if (i >= 0 && e.key.toLowerCase() === 's') {
-    menu.choose(game, 'sell')
-    if (menu.active >= 0) audio.playSfx({ type: 'ui.click' })
-  } else if (i >= 0 && towerKinds[Number(e.key) - 1]) {
-    const kind = towerKinds[Number(e.key) - 1]!
-    const site = sites[i]
-    if (!game.mission.towers.includes(kind)) {
+
+function ensureRingForFocus(): boolean {
+  if (!ring.hidden && menu.active >= 0) return true
+  const focused = input.getFocus().siteIndex
+  if (focused < 0 || focused >= sites.length || !view) return false
+  menu.select(game, view, focused)
+  return menu.active >= 0
+}
+
+function syncRingFocusToAction(action: RingAction) {
+  const buttons = Array.from(ring.querySelectorAll<HTMLButtonElement>('button[data-action]'))
+  const idx = buttons.findIndex((b) => b.dataset.action === action)
+  if (idx >= 0) input.setFocus({ ringIndex: idx })
+}
+
+function commitRingAction(action: RingAction, mode: InputMode) {
+  if (!ensureRingForFocus()) return
+  const site = sites[menu.active]
+  if (!site) return
+  const tower = game.built.get(site.id)
+  const closedSite = menu.active
+
+  let unaffordable = false
+  if (action === 'upgrade' || action === 'a' || action === 'b') {
+    const next = tower ? nextForm(tower.form, action) : null
+    if (!next) return
+    unaffordable = next.cost > game.gold
+  } else if (action !== 'sell' && action !== 'rally') {
+    if (tower) return
+    if (!game.mission.towers.includes(action)) {
       audio.playSfx({ type: 'ui.deny' })
-      e.preventDefault()
       return
     }
-    const unaffordable = !!site && !game.built.has(site.id) && towers[kind].cost > game.gold
-    menu.choose(game, kind)
-    if (unaffordable) audio.playSfx({ type: 'ui.deny' })
-    else if (menu.active >= 0) audio.playSfx({ type: 'ui.click' })
-  } else return
-  e.preventDefault()
+    unaffordable = towers[action].cost > game.gold
+  } else if (action === 'sell' && !tower) {
+    return
+  } else if (action === 'rally' && tower?.kind !== 'camp') {
+    return
+  }
+
+  menu.choose(game, action)
+
+  if (unaffordable) {
+    audio.playSfx({ type: 'ui.deny' })
+    syncRingFocusToAction(action)
+  } else if (menu.rally) {
+    audio.playSfx({ type: 'ui.click' })
+  } else if (menu.active >= 0) {
+    audio.playSfx({ type: 'ui.click' })
+    syncRingFocusToAction(action)
+  } else {
+    input.setFocus({ siteIndex: mode === 'gamepad' ? closedSite : -1, ringIndex: -1 })
+  }
   render()
+}
+
+function activateModalControl(modal: HTMLElement) {
+  const controls = getModalFocusables(modal)
+  if (!controls.length) return
+  const active = document.activeElement
+  const target =
+    active instanceof HTMLElement && modal.contains(active) && controls.includes(active)
+      ? active
+      : controls[0]!
+
+  if (target.id === 'resume') {
+    audio.playSfx({ type: 'ui.click' })
+    resume()
+  } else if (target.id === 'retry') {
+    restart(game.mission)
+  } else if (target.id === 'pause-speed') {
+    sendOrder({ type: 'speed.toggle' })
+  } else if (target.id === 'brief-open') {
+    openBriefing()
+  } else if (target.id === 'brief-back') {
+    closeBriefing()
+  } else if (target.id === 'dialog-fullscreen-btn') {
+    audio.playSfx({ type: 'ui.click' })
+    void pwa.toggleFullscreen()
+  } else if (target.id === 'fullscreen-tip-close') {
+    audio.playSfx({ type: 'ui.cancel' })
+    pwa.closeTip()
+  } else if (target.id === 'audio-close') {
+    audio.playSfx({ type: 'ui.click' })
+    audioControl.close()
+  } else if (target.dataset.mute) {
+    audio.unlock()
+    audio.toggleMute(target.dataset.mute as AudioChannel)
+    audio.playSfx({ type: 'ui.click' })
+  } else if (target instanceof HTMLButtonElement) {
+    target.click()
+  }
+}
+
+function handleModalLayer(modal: HTMLElement, action: InputAction, onCancel?: () => void) {
+  if (action.type === 'focus.move') {
+    if (input.moveFocus(action.dx, action.dy, action.source)) {
+      audio.playSfx({ type: 'ui.click' })
+    }
+    return true
+  }
+  if (action.type === 'confirm') {
+    activateModalControl(modal)
+    return true
+  }
+  if (action.type === 'cancel' && onCancel) {
+    onCancel()
+    return true
+  }
+  return false
+}
+
+function handleBattleAction(action: InputAction, mode: InputMode) {
+  if (!scenes.fighting) return false
+  switch (action.type) {
+    case 'pointer.select': {
+      if (pwa.isTipOpen()) return true
+      incoming.setAttribute('aria-expanded', 'false')
+      const p = point(action.x, action.y)
+      if (menu.aim) {
+        sendOrder({ type: 'target.confirm', point: view.world(p) })
+        return true
+      }
+      const next = hitSite(p)
+      if (
+        next < 0 &&
+        Math.max(
+          Math.abs(p.x - view.screen(game.hero.pos).x),
+          Math.abs(p.y - view.screen(game.hero.pos).y + 14 * view.scale),
+        ) <= 22
+      ) {
+        sendOrder({ type: 'hero.select' })
+        return true
+      }
+      const target = next === menu.active ? -1 : next
+      if (target >= 0) audio.playSfx({ type: 'ui.click' })
+      else if (menu.active >= 0) audio.playSfx({ type: 'ui.cancel' })
+      menu.select(game, view, target)
+      render()
+      return true
+    }
+
+    case 'focus.move': {
+      if (menu.aim && menu.cursor) {
+        const cursor = view.screen(menu.cursor)
+        if (action.continuous) {
+          const stepPx = 340 * (action.dt ?? 1 / 60)
+          cursor.x += (action.axisX ?? action.dx) * stepPx
+          cursor.y += (action.axisY ?? action.dy) * stepPx
+        } else {
+          cursor.x += action.dx * 16
+          cursor.y += action.dy * 16
+        }
+        menu.cursor = view.world(
+          point(Math.max(0, Math.min(view.width, cursor.x)), Math.max(0, Math.min(view.height, cursor.y))),
+        )
+        render()
+        return true
+      }
+      if (input.moveFocus(action.dx, action.dy, action.source)) {
+        audio.playSfx({ type: 'ui.click' })
+        render()
+      }
+      return true
+    }
+
+    case 'confirm': {
+      if (!ring.hidden) {
+        const focusedAction = input.getFocusedRingAction() as RingAction | null
+        if (focusedAction) {
+          commitRingAction(focusedAction, mode)
+        } else {
+          menu.close()
+          audio.playSfx({ type: 'ui.cancel' })
+          render()
+        }
+        return true
+      }
+      const focused = input.getFocus().siteIndex
+      const target = focused >= 0 ? focused : 0
+      input.setFocus({ siteIndex: target, ringIndex: 0 })
+      menu.select(game, view, target)
+      audio.playSfx({ type: 'ui.click' })
+      render()
+      return true
+    }
+
+    case 'cancel': {
+      if (incoming.getAttribute('aria-expanded') === 'true') {
+        incoming.setAttribute('aria-expanded', 'false')
+        audio.playSfx({ type: 'ui.cancel' })
+        render()
+        return true
+      }
+      if (menu.active >= 0 || menu.inspecting || menu.aim) {
+        const keepSite =
+          action.source === 'gamepad'
+            ? menu.active >= 0
+              ? menu.active
+              : input.getFocus().siteIndex
+            : -1
+        menu.close()
+        input.setFocus({ siteIndex: keepSite, ringIndex: -1 })
+        audio.playSfx({ type: 'ui.cancel' })
+        render()
+        return true
+      }
+      if (input.getFocus().siteIndex >= 0) {
+        input.setFocus({ siteIndex: -1, ringIndex: -1 })
+        audio.playSfx({ type: 'ui.cancel' })
+        render()
+      }
+      return true
+    }
+
+    case 'target.confirm': {
+      if (menu.aim && menu.cursor) {
+        sendOrder({ type: 'target.confirm', point: menu.cursor })
+      }
+      return true
+    }
+
+    case 'tower.choose': {
+      const kind = towerKinds[action.slot - 1]
+      if (kind) commitRingAction(kind, mode)
+      return true
+    }
+
+    case 'tower.upgrade': {
+      if (action.choice) {
+        commitRingAction(action.choice, mode)
+      } else if (ensureRingForFocus()) {
+        const btn = ring.querySelector<HTMLButtonElement>('button[data-action="upgrade"], button[data-action="a"]')
+        if (btn?.dataset.action) commitRingAction(btn.dataset.action as Upgrade, mode)
+      }
+      return true
+    }
+
+    case 'tower.sell': {
+      commitRingAction('sell', mode)
+      return true
+    }
+
+    case 'tower.rally': {
+      commitRingAction('rally', mode)
+      return true
+    }
+
+    case 'hero.select': {
+      sendOrder({ type: 'hero.select' })
+      return true
+    }
+
+    case 'skill.select': {
+      const skill = powersOrder[action.index]
+      if (skill) sendOrder(skill === 'move' ? { type: 'hero.select' } : { type: 'skill.select', skill })
+      return true
+    }
+
+    case 'skill.cycle': {
+      if (game.phase === 'ready' && menu.aim === null) {
+        sendOrder({ type: 'hero.select' })
+      } else {
+        sendOrder({ type: 'skill.cycle', direction: action.delta })
+      }
+      return true
+    }
+
+    case 'speed.toggle': {
+      sendOrder({ type: 'speed.toggle' })
+      return true
+    }
+
+    case 'wave.launch': {
+      launch()
+      return true
+    }
+
+    case 'pause.toggle': {
+      audio.playSfx({ type: 'ui.click' })
+      showDialog()
+      return true
+    }
+
+    case 'retry': {
+      restart(game.mission)
+      return true
+    }
+
+    case 'context.secondary': {
+      if (menu.aim && menu.cursor) {
+        sendOrder({ type: 'target.confirm', point: menu.cursor })
+        return true
+      }
+      const activeIdx = !ring.hidden ? menu.active : input.getFocus().siteIndex
+      const site = activeIdx >= 0 ? sites[activeIdx] : undefined
+      const tower = site ? game.built.get(site.id) : undefined
+      if (tower?.kind === 'camp') {
+        commitRingAction('rally', mode)
+      } else if (tower) {
+        commitRingAction('sell', mode)
+      } else if (!ring.hidden) {
+        const focusedAction = input.getFocusedRingAction() as RingAction | null
+        if (focusedAction) commitRingAction(focusedAction, mode)
+      } else {
+        handleBattleAction({ type: 'skill.cycle', delta: 1 }, mode)
+      }
+      return true
+    }
+
+    default:
+      return false
+  }
+}
+
+const sceneRouter = createSceneActionRouter({
+  resolveScene: resolveActiveScene,
+  globalHandler(action) {
+    if (action.type === 'fullscreen.toggle') {
+      audio.play('ui.click')
+      void pwa.toggleFullscreen()
+      return true
+    }
+    if (action.type === 'audio.mute') {
+      audio.unlock()
+      audio.toggleMute('master')
+      audio.play('ui.click')
+      return true
+    }
+    return false
+  },
+  handlers: {
+    'layer:fullscreen': (action) =>
+      handleModalLayer(pwa.tipDialog, action, () => {
+        audio.playSfx({ type: 'ui.cancel' })
+        pwa.closeTip()
+      }),
+    'layer:audio': (action) =>
+      handleModalLayer(audioControl.panel, action, () => {
+        audio.playSfx({ type: 'ui.cancel' })
+        audioControl.close()
+      }),
+    'layer:briefing': (action) => handleModalLayer(briefingPanel, action, closeBriefing),
+    'layer:pause': (action) => {
+      if (action.type === 'pause.toggle') {
+        audio.playSfx({ type: 'ui.click' })
+        resume()
+        return true
+      }
+      if (action.type === 'speed.toggle') {
+        sendOrder({ type: 'speed.toggle' })
+        return true
+      }
+      return handleModalLayer(dialog, action, () => {
+        audio.playSfx({ type: 'ui.cancel' })
+        resume()
+      })
+    },
+    'layer:result': (action) => {
+      if (action.type === 'retry') {
+        restart(game.mission)
+        return true
+      }
+      return handleModalLayer(dialog, action)
+    },
+    'screen:battle': handleBattleAction,
+  },
+  fallbackHandler(action) {
+    const modal = getOpenModal()
+    if (!modal) return false
+    return handleModalLayer(modal, action)
+  },
+})
+
+const input = bindInput({
+  root: main,
+  canvas,
+  getView: () => view,
+  getGame: () => game,
+  isAiming: () => menu.aim !== null,
+  isRingOpen: () => !ring.hidden,
+  getActiveSite: () => menu.active,
+  getOpenModal,
+  getRingElement: () => ring,
+  onAction: (action, mode) => {
+    sceneRouter.dispatch(action, mode)
+  },
+  onModeChange: (nextMode) => {
+    if (nextMode === 'touch' || nextMode === 'keys' || nextMode === 'gamepad') highlight(-1)
+  },
+  onPointerHover: (x, y, pointerType) => {
+    if (!scenes.fighting || pwa.isTipOpen() || pointerType === 'touch') return
+    const p = point(x, y)
+    if (menu.aim) menu.cursor = view.world(p)
+    else highlight(hitSite(p))
+  },
+  onPointerLeave: () => highlight(-1),
+  shouldSuppressPointer: () => audioControl.isOpen() || pwa.isTipOpen(),
+  isExcludedFromTapSuppression: (target) =>
+    audioControl.root.contains(target as Node) || pwa.tipDialog.contains(target as Node),
 })
 
 function watchDensity() {

@@ -1,0 +1,238 @@
+/* Unified input focus reticle, gamepad keycaps, adaptive hints, and speed badge */
+
+/* Never show keyboard/gamepad focus chrome in touch or mouse modes */
+main[data-input='touch'] #input-focus,
+main[data-input='mouse'] #input-focus,
+main:not([data-input='keys']):not([data-input='gamepad']) #input-focus,
+main[data-input='touch'] #input-hints,
+main[data-input='mouse'] #input-hints,
+main:not([data-input='keys']):not([data-input='gamepad']) #input-hints {
+  display: none !important;
+}
+
+/* Battlefield site focus reticle (#input-focus) — warm gold + obsidian ink */
+#input-focus {
+  position: absolute;
+  width: calc(96px * var(--focus-scale, 1));
+  height: calc(58px * var(--focus-scale, 1));
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 3px solid #ffe787;
+  box-shadow:
+    0 0 0 2.5px #1e1714,
+    inset 0 0 0 2px #1e1714,
+    0 0 18px 3px rgba(255, 224, 110, 0.52);
+  background: radial-gradient(circle, rgba(255, 231, 135, 0.14), rgba(255, 210, 90, 0.04) 68%, transparent 72%);
+  pointer-events: none;
+  z-index: 4;
+}
+
+#input-focus::before,
+#input-focus::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  width: 10px;
+  height: 10px;
+  background: #ffe787;
+  border: 2px solid #1e1714;
+  transform: translateX(-50%) rotate(45deg);
+  pointer-events: none;
+}
+
+#input-focus::before {
+  top: -7px;
+}
+
+#input-focus::after {
+  bottom: -7px;
+}
+
+#input-focus .input-focus-label {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 9px);
+  transform: translateX(-50%);
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(34, 25, 20, 0.94);
+  border: 2px solid #ffe787;
+  box-shadow: 0 0 0 2px #1e1714;
+  color: #ffe787;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  text-shadow: 0 1px 1px #160d0a;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #input-focus {
+    animation: ember-focus-pulse 1.3s ease-in-out infinite alternate;
+  }
+  @keyframes ember-focus-pulse {
+    from {
+      box-shadow:
+        0 0 0 2.5px #1e1714,
+        inset 0 0 0 2px #1e1714,
+        0 0 12px 2px rgba(255, 224, 110, 0.42);
+    }
+    to {
+      box-shadow:
+        0 0 0 2.5px #1e1714,
+        inset 0 0 0 2px #1e1714,
+        0 0 22px 5px rgba(255, 231, 135, 0.72);
+    }
+  }
+}
+
+/* Crisp high-contrast warm-gold focus ring inside dialogs, briefing, audio, and fullscreen modals */
+main:is([data-input='keys'], [data-input='gamepad'])
+  :is(#battle-dialog, #briefing, #audio-panel, #fullscreen-tip)
+  :is(button, input):focus {
+  outline: 3px solid #ffe787;
+  outline-offset: 3px;
+}
+
+/* Ring button focus highlight (keyboard & gamepad) */
+main[data-input='keys'] #ring button[data-input-focus='true'],
+main[data-input='gamepad'] #ring button[data-input-focus='true'] {
+  outline: 3px solid #ffe787;
+  outline-offset: 3px;
+  box-shadow:
+    inset 0 0 0 2px #33251b,
+    0 0 0 3px #1e1714,
+    0 0 16px 4px rgba(255, 231, 135, 0.65);
+  z-index: 3;
+}
+
+/* Gamepad button badges mirroring keyboard badges */
+main[data-input='gamepad'] #ring {
+  outline: 3px solid #ffe787;
+}
+
+main[data-input='gamepad'] #summon::before {
+  content: '[Y] ';
+  position: static;
+}
+
+main[data-input='gamepad'] #ring .close {
+  font-size: 0;
+}
+
+main[data-input='gamepad'] #ring .close::after {
+  content: 'B';
+  font-size: 15px;
+  font-weight: 800;
+}
+
+main[data-input='gamepad'] #cancel::before {
+  content: '[B] ';
+  position: static;
+  margin-right: 2px;
+}
+
+/* Hide decorative stage label while adaptive hints occupy the bottom safe zone */
+main:is([data-input='keys'], [data-input='gamepad']) #level {
+  display: none;
+}
+
+/* Adaptive bottom input hints bar (#input-hints) */
+#input-hints {
+  bottom: var(--bottom, 16px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: nowrap;
+  gap: 7px;
+  padding: 6px 13px;
+  max-width: calc(100% - 490px);
+  color: #ffefcf;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 16;
+}
+
+#input-hints .hint-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+#input-hints kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: #1e1714;
+  border: 1.5px solid #d4b369;
+  color: #ffe787;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.25;
+  text-shadow: none;
+}
+
+#input-hints .hint-sep {
+  color: #c4a874;
+  opacity: 0.7;
+}
+
+/* Relocate hints to open top-center gap whenever bottom output card is visible (ring/aim) */
+main:has(output:not(:empty)) #input-hints {
+  top: var(--top, 14px);
+  bottom: auto;
+  max-width: calc(100% - 560px);
+}
+
+/* Compact landscape mobile (e.g. 844x390): sit cleanly between #speed (header right) and top-right medallions */
+@media (max-width: 1050px), (max-height: 480px) {
+  #input-hints,
+  main:has(output:not(:empty)) #input-hints {
+    top: var(--top, 9px);
+    bottom: auto;
+    left: 222px;
+    right: 164px;
+    transform: none;
+    width: fit-content;
+    max-width: calc(100% - 386px);
+    margin-inline: auto;
+    padding: 4px 10px;
+    gap: 5px;
+    font-size: 11px;
+  }
+  #input-hints kbd {
+    padding: 1px 5px;
+    font-size: 10px;
+  }
+}
+
+/* Narrow portrait viewports: tuck hints cleanly below header so powers/summon stay clear */
+@media (max-width: 720px) {
+  #input-hints,
+  main:has(output:not(:empty)) #input-hints {
+    top: calc(var(--top, 9px) + 46px);
+    bottom: auto;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    max-width: calc(100% - var(--left, 10px) - var(--right, 10px));
+    flex-wrap: wrap;
+    row-gap: 3px;
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+  #input-hints kbd {
+    font-size: 10px;
+    padding: 0 4px;
+  }
+}
