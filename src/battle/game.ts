@@ -1,5 +1,9 @@
 import { distance, point, sites, type Point, type Site } from '../world.ts'
-import type { BattleEvent, BattleEventListener } from './events.ts'
+import { afflict, fire, impact, upgradeGuards } from './arsenal.ts'
+import { forms, nextForm, saleValue, type Upgrade, type Form } from './growth.ts'
+import { Warden, approach, heroId, type Power } from './hero.ts'
+import { applyPower, guards, updatePowers, type Lava, type Meteor, type Reinforcements } from './abilities.ts'
+import type { BattleEvent, BattleEventListener, DamageSource } from './events.ts'
 import { nearestRoad, onRoad, routeLength } from './path.ts'
 import { foes, towers, waves, type FoeKind, type TowerKind } from './roster.ts'
 
@@ -13,10 +17,26 @@ export type Enemy = {
   attack: number
   heal: number
   hit: number
+  poison?: number
+  poisonTick?: number
+  hex?: number
 }
-export type Guard = { pos: Point; hp: number; target: Enemy | null; cool: number; respawn: number }
+export type Guard = {
+  maxHp: number
+  buff: number
+  pos: Point
+  hp: number
+  target: Enemy | null
+  cool: number
+  respawn: number
+}
 export type Tower = {
   site: Site
+  form: Form
+  spent: number
+  volleys: number
+  buff: number
+  ward: number
   kind: TowerKind
   cool: number
   age: number
@@ -24,28 +44,57 @@ export type Tower = {
   rally: Point
   guards: Guard[]
 }
-export type Shot = { from: Point; to: Point; target: Enemy; kind: TowerKind; age: number; duration: number }
+export type Shot = {
+  form: Form
+  damage: number
+  from: Point
+  to: Point
+  target: Enemy
+  kind: TowerKind
+  age: number
+  duration: number
+}
 export type Effect = {
   pos: Point
-  kind: 'gold' | 'burst' | 'heal' | 'build' | 'hit' | 'leak'
+  kind:
+    | 'gold'
+    | 'burst'
+    | 'heal'
+    | 'build'
+    | 'hit'
+    | 'leak'
+    | 'move'
+    | 'slash'
+    | 'horn'
+    | 'level'
+    | 'beam'
+    | 'bolt'
+    | 'warp'
+    | 'vine'
+    | 'spin'
+  from?: Point
   age: number
   value: number
 }
 type Phase = 'ready' | 'running' | 'won' | 'lost'
-export const refund = (kind: TowerKind) => Math.floor(towers[kind].cost * 0.7)
-export const guardHp = 64
+export const refund = (tower: Tower) => saleValue(tower.spent)
 
-export function attackDamage(kind: TowerKind, foe: FoeKind) {
-  const target = foes[foe]
-  return Math.round(towers[kind].damage * (1 - (kind === 'magic' ? target.resist : target.armor)))
+function damageAfterArmor(kind: DamageSource, foe: FoeKind, damage: number, penetration = 0, hex = false) {
+  const stats = foes[foe]
+  const protection =
+    kind === 'spell' ? 0 : kind === 'magic' ? stats.resist : stats.armor * (hex ? 0.3 : 1) * (1 - penetration)
+  return Math.round(damage * (1 - protection))
 }
 
-function approach(p: Point, q: Point, step: number) {
-  const t = Math.min(1, step / Math.max(0.001, distance(p, q)))
-  return point(p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t)
+export function attackDamage(kind: TowerKind, foe: FoeKind) {
+  return damageAfterArmor(kind, foe, towers[kind].damage)
 }
 
 export class Battle {
+  readonly hero = new Warden()
+  aid: Reinforcements[] = []
+  meteors: Meteor[] = []
+  lava: Lava[] = []
   phase: Phase = 'ready'
   time = 0
   lives = 20
@@ -81,25 +130,59 @@ export class Battle {
   }
 
   build(id: Site['id'], kind: TowerKind) {
-    const spec = towers[kind]
+    const spec = forms[kind][0]!
     const site = sites.find((s) => s.id === id)
     if (!site || this.ended || this.built.has(id) || this.gold < spec.cost) return false
     const rally = nearestRoad(site)
-    const guards: Guard[] =
-      kind === 'camp'
-        ? Array.from({ length: 3 }, () => ({ pos: site, hp: guardHp, target: null, cool: 0, respawn: 0 }))
-        : []
-    this.built.set(id, { site, kind, age: 0, cool: 0, target: null, rally, guards })
+    this.built.set(id, {
+      site,
+      kind,
+      form: spec,
+      spent: spec.cost,
+      age: 0,
+      cool: 0,
+      volleys: 0,
+      buff: 0,
+      ward: 0,
+      target: null,
+      rally,
+      guards: guards(site, spec.hp, kind === 'camp' ? 3 : 0),
+    })
     this.gold -= spec.cost
     this.effect(site, 'build')
     this.emit({ type: 'tower.build', towerKind: kind, siteId: id })
     return true
   }
 
+  upgrade(id: Site['id'], action: Upgrade = 'upgrade') {
+    const tower = this.built.get(id)
+    if (!tower || this.ended) return false
+    const form = nextForm(tower.form, action)
+    if (!form || form.cost > this.gold) return false
+    this.gold -= form.cost
+    tower.spent += form.cost
+    tower.form = form
+    tower.volleys = 0
+    tower.age = 0
+    if (form.kind === 'camp') upgradeGuards(tower, form)
+    if (form.kind === 'magic' && form.branch === 'b') tower.guards = guards(tower.site, form.hp, 1)
+    this.effect(tower.site, 'build')
+    this.emit({ type: 'tower.upgrade', towerKind: tower.kind, level: form.level, siteId: id })
+    return true
+  }
+
+  cast(power: Power, pos: Point) {
+    if (!applyPower(this, power, pos)) return false
+    if (power === 'move') this.emit({ type: 'hero.move', heroId })
+    else if (power === 'horn' || power === 'slash') this.emit({ type: 'hero.skill', heroId, skillId: power })
+    else this.emit({ type: 'spell.cast', spellId: power })
+    return true
+  }
+
   sell(id: Site['id']) {
     const tower = this.built.get(id)
     if (!tower || this.ended) return false
-    const amount = refund(tower.kind)
+    const amount = refund(tower)
     this.gold += amount
     this.built.delete(id)
     this.effect(tower.site, 'gold', amount)
@@ -110,11 +193,12 @@ export class Battle {
   moveRally(id: Site['id'], p: Point) {
     const tower = this.built.get(id)
     const goal = nearestRoad(p)
+    const offset = distance(p, goal)
     if (
       this.ended ||
       tower?.kind !== 'camp' ||
-      distance(p, goal) > 40 ||
-      distance(tower.site, goal) > towers.camp.range
+      !(offset <= 40) ||
+      distance(tower.site, goal) > tower.form.range
     )
       return false
     tower.rally = goal
@@ -135,8 +219,8 @@ export class Battle {
     return true
   }
 
-  private effect(pos: Point, kind: Effect['kind'], value = 0) {
-    this.effects.push({ pos, kind, age: 0, value })
+  effect(pos: Point, kind: Effect['kind'], value = 0, from?: Point) {
+    this.effects.push({ pos, kind, age: 0, value, ...(from ? { from } : {}) })
   }
 
   private spawn(kind: FoeKind) {
@@ -155,7 +239,7 @@ export class Battle {
     })
   }
 
-  private nearestGate(pos: Point, radius: number, blocked?: Set<Enemy>) {
+  nearestGate(pos: Point, radius: number, blocked?: Set<Enemy>) {
     let target: Enemy | null = null
     for (const e of this.enemies) {
       if (
@@ -169,30 +253,18 @@ export class Battle {
     return target
   }
 
-  private hurt(e: Enemy, kind: TowerKind) {
+  hurt(e: Enemy, kind: DamageSource, damage: number, penetration = 0) {
     if (e.hp <= 0) return
-    e.hp -= attackDamage(kind, e.kind)
+    e.hp -= damageAfterArmor(kind, e.kind, damage, penetration, !!e.hex)
     e.hit = 0.07
     this.emit({ type: 'enemy.hit', sourceKind: kind, enemyId: e.id })
     if (e.hp <= 0) {
       this.gold += foes[e.kind].gold
       this.kills++
+      if (this.hero.earn(kind === 'hero')) this.effect(this.hero.pos, 'level', this.hero.level)
       this.effect(e.pos, 'gold', foes[e.kind].gold)
       this.emit({ type: 'enemy.death', enemyId: e.id, sourceKind: kind })
     }
-  }
-
-  private fire(tower: Tower, dt: number) {
-    const spec = towers[tower.kind]
-    tower.cool = Math.max(0, tower.cool - dt)
-    tower.target = this.nearestGate(tower.site, spec.range)
-    const target = tower.target
-    if (!target || tower.cool > 0) return
-    const duration =
-      tower.kind === 'mortar' ? 0.46 : distance(tower.site, target.pos) / (tower.kind === 'bow' ? 620 : 380)
-    this.shots.push({ kind: tower.kind, from: tower.site, to: target.pos, target, age: 0, duration })
-    tower.cool = spec.interval
-    this.emit({ type: 'tower.fire', towerKind: tower.kind, siteId: tower.site.id })
   }
 
   private projectiles(dt: number) {
@@ -200,20 +272,28 @@ export class Battle {
       s.age += dt
       if (s.target.hp > 0) s.to = s.target.pos
       if (s.age < s.duration) return true
-      if (s.kind === 'mortar') {
-        this.effect(s.to, 'burst')
-        for (const e of this.enemies) if (distance(e.pos, s.to) <= 68) this.hurt(e, s.kind)
-      } else this.hurt(s.target, s.kind)
+      impact(this, s)
       return false
     })
   }
 
-  private skirmish(tower: Tower, dt: number, blocked: Set<Enemy>) {
+  skirmish(tower: Tower | Reinforcements, dt: number, blocked: Set<Enemy>) {
+    const form = 'form' in tower ? tower.form : null
+    if ('ward' in tower && form?.kind === 'camp' && form.branch === 'a' && (tower.ward -= dt) <= 0) {
+      tower.ward = 3
+      for (const g of tower.guards)
+        if (g.hp > 0 && g.hp < g.maxHp) {
+          g.hp = Math.min(g.maxHp, g.hp + 32)
+          this.effect(g.pos, 'heal')
+        }
+    }
     tower.guards.forEach((g, i) => {
+      g.buff = Math.max(0, g.buff - dt)
       if (g.hp <= 0) {
+        if (!('site' in tower)) return
         g.respawn -= dt
         if (g.respawn > 0) return
-        g.hp = guardHp
+        g.hp = g.maxHp
         g.pos = tower.site
       }
       g.cool = Math.max(0, g.cool - dt)
@@ -228,14 +308,18 @@ export class Battle {
       const enemy = g.target
       const goal = enemy
         ? point(enemy.pos.x + 10, enemy.pos.y + 5)
-        : point(tower.rally.x + 16 * (i - 1), tower.rally.y + (i % 2 ? 13 : -5))
+        : point(tower.rally.x + 16 * (i - (tower.guards.length - 1) / 2), tower.rally.y + (i % 2 ? 13 : -5))
       g.pos = approach(g.pos, goal, dt * 122)
       if (!enemy || distance(enemy.pos, g.pos) > 21) return
       blocked.add(enemy)
       if (g.cool <= 0) {
-        this.emit({ type: 'tower.fire', towerKind: 'camp', siteId: tower.site.id })
-        this.hurt(enemy, 'camp')
-        g.cool = towers.camp.interval
+        if ('site' in tower) this.emit({ type: 'tower.fire', towerKind: tower.kind, siteId: tower.site.id })
+        const damage = Math.round((form?.kind === 'magic' ? 15 : (form?.damage ?? 10)) * (g.buff ? 1.45 : 1))
+        if (form?.kind === 'camp' && form.branch === 'b') {
+          this.effect(g.pos, 'spin')
+          for (const foe of this.enemies) if (distance(g.pos, foe.pos) <= 51) this.hurt(foe, 'camp', damage)
+        } else this.hurt(enemy, form?.kind ?? 'spell', damage)
+        g.cool = form?.interval ?? 0.85
       }
       if (enemy.hp > 0 && enemy.attack <= 0) {
         g.hp -= foes[enemy.kind].damage
@@ -264,7 +348,7 @@ export class Battle {
         }
       }
       if (blocked.has(e)) continue
-      e.progress += dt * foes[e.kind].speed
+      e.progress += dt * foes[e.kind].speed * (e.poison ? 0.65 : 1)
       e.pos = onRoad(e.progress, e.lane)
       if (e.progress >= routeLength) {
         this.lives = Math.max(0, this.lives - foes[e.kind].loss)
@@ -291,18 +375,27 @@ export class Battle {
       this.untilSpawn += wave.gap
       if (this.spawned === wave.units.length && this.wave < waves.length) this.untilWave = 12
     }
+    for (const e of this.enemies) afflict(this, e, dt)
     this.projectiles(dt)
     const blocked = new Set<Enemy>()
     for (const tower of this.built.values()) {
       tower.age += dt
-      if (tower.kind === 'camp') this.skirmish(tower, dt, blocked)
-      else this.fire(tower, dt)
+      tower.buff = Math.max(0, tower.buff - dt)
+      if (tower.guards.length) this.skirmish(tower, dt, blocked)
+      if (tower.kind !== 'camp' && fire(this, tower, dt))
+        this.emit({ type: 'tower.fire', towerKind: tower.kind, siteId: tower.site.id })
     }
+    updatePowers(this, dt, blocked)
     this.march(dt, blocked)
     if (this.lives === 0) {
       this.phase = 'lost'
       this.emit({ type: 'battle.lose', wave: this.wave })
-    } else if (wave && this.wave === waves.length && this.spawned === wave.units.length && !this.enemies.length) {
+    } else if (
+      wave &&
+      this.wave === waves.length &&
+      this.spawned === wave.units.length &&
+      !this.enemies.length
+    ) {
       this.phase = 'won'
       this.emit({ type: 'battle.win', wave: this.wave })
     }

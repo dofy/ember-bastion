@@ -5,9 +5,12 @@ import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
 import { preview } from 'vite'
 import { distance, sites, spawn, stream, viewport } from '../src/world.ts'
-import { nearestRoad } from '../src/battle/path.ts'
+import { nearestRoad, onRoad } from '../src/battle/path.ts'
+import { powers } from '../src/battle/hero.ts'
 import { towers } from '../src/battle/roster.ts'
 
+const smoke = process.env.EMBER_SMOKE === '1'
+const safeOnly = process.env.EMBER_SAFE_ONLY === '1'
 const folder = process.argv[2] ?? 'output/touch'
 const localFile = process.argv[3]
 await mkdir(folder, { recursive: true })
@@ -82,7 +85,9 @@ async function run(width, height, dpr, insets) {
       const limit = document.querySelector('main').getBoundingClientRect()
       const issues = []
       const modal = document.querySelector('dialog[open]')
-      for (const el of (modal ?? document).querySelectorAll('button,#ring small,output,header,#scout,#level')) {
+      for (const el of (modal ?? document).querySelectorAll(
+        'button,#ring small,output,header,#scout,#level',
+      )) {
         if (!el.checkVisibility({ visibilityProperty: true })) continue
         const b = el.getBoundingClientRect()
         const name = el.id || el.getAttribute('aria-label') || el.textContent
@@ -110,7 +115,7 @@ async function run(width, height, dpr, insets) {
     const p = view.screen(sites[index])
     await page.touchscreen.tap(field.x + p.x + dx, field.y + p.y + dy)
     assert.equal(await page.locator('#ring').getAttribute('aria-label'), sites[index].name + '塔位', label)
-    assert(await page.locator('#ring').isVisible())
+    assert(await page.locator('#ring').isVisible(), [label, sites[index].id, dx, dy].join(' '))
   }
   const action = (kind) => touch('[data-action="' + kind + '"]')
   const build = async (index, kind) => {
@@ -122,6 +127,54 @@ async function run(width, height, dpr, insets) {
     await action(kind)
     assert.equal(await gold(), before - towers[kind].cost)
     assert(await page.locator('#ring').isHidden())
+  }
+  const power = (key) => '[data-power="' + key + '"]'
+  const tapField = async (p) => {
+    const q = view.screen(p)
+    await page.touchscreen.tap(field.x + q.x, field.y + q.y)
+  }
+  const select = async (key) => {
+    if ((key === 'slash' || key === 'horn') && (await page.locator(power(key)).isHidden()))
+      await touch(power('move'))
+    await touch(power(key))
+    assert.equal(await page.locator(power(key)).getAttribute('aria-pressed'), 'true', label + key)
+    await checkButtons()
+  }
+  const cast = async (key, goal) => {
+    await select(key)
+    if (key === 'rain') await capture('rain-aim')
+    await tapField(goal)
+    assert(await page.locator('#cancel').isHidden(), label + ' ' + key)
+    assert.equal(await text(power(key) + ' i'), String(powers[key].cd || ''))
+  }
+  const upgrade = async (index, choice, cost) => {
+    const before = await gold()
+    await choose(index)
+    await checkButtons()
+    await action(choice)
+    assert.equal(await gold(), before)
+    if (choice !== 'upgrade') {
+      assert((await text('output')).includes(choice === 'a' ? '银叶神射手' : '疾风连弩楼'))
+      await capture('branches')
+    }
+    await action(choice)
+    assert.equal(await gold(), before - cost)
+    assert(await page.locator('#ring').isHidden())
+    if (choice !== 'upgrade') {
+      await frames(4)
+      await capture('specialist')
+      await choose(index)
+      assert((await text('output')).includes('4级'))
+      assert.equal(await page.locator('#ring [data-action]').count(), 1)
+      await touch('#ring .close')
+    }
+  }
+  const retry = async () => {
+    await touch('#pause')
+    await touch('#retry')
+    await frames(1)
+    assert.equal(await gold(), 250)
+    assert.equal(await text(power('move') + ' b'), 'Lv.1')
   }
   await frames(1)
   assert.equal(await gold(), 250)
@@ -135,6 +188,17 @@ async function run(width, height, dpr, insets) {
   )
   assert.equal(requests.length, localFile ? 1 : 3)
   await checkButtons()
+  const idleWrites = await page.evaluate(() => {
+    const observer = new MutationObserver(() => {})
+    for (const node of document.querySelectorAll('header,#powers,#summon,#incoming,#scout')) {
+      observer.observe(node, { attributes: true, characterData: true, childList: true, subtree: true })
+    }
+    window.advanceFrames(5)
+    const count = observer.takeRecords().length
+    observer.disconnect()
+    return count
+  })
+  assert.equal(idleWrites, 0, label + ' unnecessary HUD mutations')
   await capture('start')
   const badge = await box('#incoming')
   const center = { x: badge.x + badge.width / 2 - field.x, y: badge.y + badge.height / 2 - field.y }
@@ -155,7 +219,63 @@ async function run(width, height, dpr, insets) {
     label + ' wave preview covers marker',
   )
   await checkButtons()
+  if (width < height && width <= 850) assert.equal(field.y + field.height - scout.y - scout.height, 8)
+  if (width === 768) await capture('preview')
   await touch('#incoming')
+  await select('move')
+  await touch('#cancel')
+  assert.equal(await page.locator(power('move')).getAttribute('aria-pressed'), 'false')
+  await touch(power('rain'))
+  assert((await text('output')).includes('迎战后可用'))
+  await touch('#cancel')
+  await build(6, 'bow')
+  await choose(6)
+  await action('upgrade')
+  await touch('#ring .close')
+  assert.equal(await gold(), 180)
+  await upgrade(6, 'upgrade', 55)
+  await upgrade(6, 'upgrade', 75)
+  await choose(6)
+  await action('a')
+  await action('b')
+  assert((await text('output')).includes('还差'))
+  assert.equal(await gold(), 50)
+  await action('sell')
+  await action('sell')
+  assert.equal(await gold(), 190)
+  await retry()
+  await touch('#summon')
+  await frames(15)
+  await select('rain')
+  await touch(power('rain'))
+  assert(await page.locator('#cancel').isHidden())
+  await select('aid')
+  await tapField({ x: 1080, y: 610 })
+  assert(await page.locator('#cancel').isHidden())
+  assert.equal(await text(power('aid') + ' i'), '')
+  await select('rain')
+  await touch('#audio-toggle')
+  assert(await page.locator('#audio-panel').isVisible())
+  await tapField(onRoad(320))
+  assert(await page.locator('#audio-panel').isHidden())
+  assert.equal(await page.locator(power('rain')).getAttribute('aria-pressed'), 'true')
+  await touch('#cancel')
+  await cast('move', onRoad(350))
+  await cast('aid', onRoad(290))
+  await cast('rain', onRoad(115))
+  await cast('slash', onRoad(130))
+  await cast('horn', onRoad(130))
+  await frames(5)
+  await capture('powers')
+  await frames(4)
+  assert((await gold()) > 250)
+  if (smoke) {
+    assert.deepEqual(errors, [])
+    console.log(label, 'touch smoke passed')
+    await context.close()
+    return
+  }
+  await retry()
   for (let i = 0; i < sites.length; i++) {
     await choose(i)
     await checkButtons()
@@ -193,7 +313,10 @@ async function run(width, height, dpr, insets) {
     await build(i, 'camp')
     await choose(i)
     await checkButtons()
-    if (sites[i].id === 'meadow') await capture('menu-camp')
+    if (sites[i].id === 'meadow') {
+      await frames(9)
+      await capture('menu-camp')
+    }
     await action('sell')
     await checkButtons()
     await action('sell')
@@ -214,7 +337,7 @@ async function run(width, height, dpr, insets) {
   if (!insets) {
     // Start with an undefended loss, then play the full campaign wave sequence.
     await touch('#summon')
-    await frames(510)
+    for (let n = 0; n < 8 && !(await page.locator('dialog').isVisible()); n++) await frames(100)
     assert.equal(await text('dialog h1'), '城门失守')
     assert.equal(await text('#lives'), '0')
     await checkButtons()
@@ -233,6 +356,10 @@ async function run(width, height, dpr, insets) {
     assert(await page.locator('output').isHidden())
     await choose(0)
     await action('rally')
+    await tapField(nearestRoad(sites[7]))
+    await capture('invalid-rally')
+    assert((await text('output')).includes('集结点无效'))
+    assert(await page.locator('#cancel').isVisible())
     const goal = view.screen(nearestRoad(sites[0]))
     await page.touchscreen.tap(field.x + goal.x, field.y + goal.y)
     assert(await page.locator('output').isHidden())
@@ -265,10 +392,24 @@ async function run(width, height, dpr, insets) {
     assert.equal(await text('header'), hud)
     await touch('#resume')
     await frames(1)
+    const road = nearestRoad(sites[1])
+    await cast('move', road)
+    await cast('aid', onRoad(410))
+    await cast('rain', onRoad(260))
+    await frames(3)
+    await capture('rain')
+    await frames(45)
+    await cast('slash', onRoad(310))
+    await cast('horn', road)
+    await frames(2)
+    await capture('hero')
     const orders = [
       [5, 'mortar'],
       [2, 'magic'],
       [3, 'bow'],
+      [1, 'upgrade', 55],
+      [1, 'upgrade', 75],
+      width === 1280 && dpr === 2 ? [1, 'b', 120] : [1, 'a', 110],
       [7, 'bow'],
       [6, 'magic'],
     ]
@@ -279,8 +420,9 @@ async function run(width, height, dpr, insets) {
       const wave = await text('#wave')
       played.add(wave)
       const order = orders[next]
-      if (order && (await gold()) >= towers[order[1]].cost) {
-        await build(...order)
+      if (order && (await gold()) >= (order[2] ?? towers[order[1]].cost)) {
+        if (order[2]) await upgrade(...order)
+        else await build(...order)
         next++
       }
       await frames(10)
@@ -289,6 +431,7 @@ async function run(width, height, dpr, insets) {
     assert.equal(played.size, 6)
     assert.equal(next, orders.length)
     assert.equal(await text('dialog h1'), '守卫成功')
+    assert.equal(await text(power('move') + ' b'), 'Lv.10')
     await capture('won')
     console.log(label, await text('dialog p'))
     await touch('#retry')
@@ -316,23 +459,55 @@ async function run(width, height, dpr, insets) {
     await page.keyboard.press('s')
     await page.keyboard.press('Enter')
     assert.equal(await gold(), 229)
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('1')
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('u')
+    await page.keyboard.press('Enter')
+    assert.equal(await gold(), 104)
+    await touch('#summon')
+    await page.keyboard.press('1')
+    await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press('Enter')
+    assert(await page.locator('#cancel').isHidden())
+    await page.keyboard.press('f')
+    assert.equal(await page.locator('#powers').getAttribute('data-active'), 'rain')
+    await page.keyboard.press('f')
+    assert.equal(await page.locator('#powers').getAttribute('data-active'), 'aid')
+    await page.keyboard.press('Escape')
+    assert.equal(await text(power('aid') + ' i'), '')
+    await touch('#audio-toggle')
+    await page.keyboard.press('q')
+    assert(await page.locator('#cancel').isHidden())
+    await page.keyboard.press('Escape')
+    assert(await page.locator('#audio-panel').isHidden())
+    assert(await page.locator('dialog').isHidden())
+    await page.keyboard.press('q')
+    await page.keyboard.press('Enter')
+    assert.equal(await text(power('slash') + ' i'), '12')
     console.log(label, 'mixed input passed')
   }
   assert.deepEqual(errors, [])
   await context.close()
 }
 try {
-  for (const args of [
-    [390, 844, 2],
-    [844, 390, 2],
-    [768, 1024, 2],
-    [1280, 720, 1],
-    [1280, 720, 2],
-    [390, 844, 2, { top: 47, bottom: 34 }],
-    [320, 568, 2, { top: 20, bottom: 16 }],
-    [844, 390, 2, { left: 47, right: 47, bottom: 21 }],
-  ]) {
-    await run(...args)
+  for (const args of smoke
+    ? [[390, 844, 2, { top: 47, bottom: 34 }]]
+    : [
+        [390, 844, 2],
+        [844, 390, 2],
+        [768, 1024, 2],
+        [1280, 720, 1],
+        [1280, 720, 2],
+
+        [568, 320, 2, { left: 24, right: 24, bottom: 12 }],
+        [320, 568, 2, { top: 20, bottom: 16 }],
+        [390, 844, 2, { top: 47, bottom: 34 }],
+        [768, 1024, 2, { top: 24, bottom: 34 }],
+        [844, 390, 2, { left: 47, right: 47, bottom: 21 }],
+      ]) {
+    if (!safeOnly || args[3]) await run(...args)
   }
 } finally {
   await browser.close()

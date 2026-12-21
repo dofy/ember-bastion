@@ -1,3 +1,4 @@
+import { upgraded } from './upgrades.ts'
 import { Brush, ink, shade } from './brush.ts'
 import type { Tower } from '../battle/game.ts'
 import { towers } from '../battle/roster.ts'
@@ -91,8 +92,13 @@ function cannon(b: Brush, recoil: number) {
 export function drawTower(b: Brush, tower: Tower, t: number, reduced: boolean, flip: boolean) {
   b.oval(3, 3, 35, 13, shade)
   const pop = reduced ? 0 : Math.max(0, 1 - tower.age * 5)
-  b.c.scale(1 + pop * 0.18, 1 - pop * 0.22)
+  b.c.scale(1 + pop * 0.04, 1 - pop * 0.18)
   if (flip && tower.kind !== 'camp') b.c.scale(-1, 1)
+  if (tower.form.level > 1) {
+    upgraded(b, tower, reduced ? 0 : t)
+    return
+  }
+  b.c.scale(0.94, tower.kind === 'mortar' ? 0.85 : 0.75)
   switch (tower.kind) {
     case 'bow':
       scout(b)

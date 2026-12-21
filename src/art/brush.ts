@@ -44,7 +44,16 @@ export class Brush {
     }
   }
 
-  oval(x: number, y: number, rx: number, ry: number, fill: Paint, edge?: string, width = 2, angle = 0) {
+  oval(
+    x: number,
+    y: number,
+    rx: number,
+    ry: number,
+    fill: Paint | null,
+    edge?: string,
+    width = 2,
+    angle = 0,
+  ) {
     const shape = new Path2D()
     shape.ellipse(x, y, rx, ry, angle, 0, tau)
     this.path(shape, fill, edge, width)

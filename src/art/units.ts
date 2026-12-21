@@ -1,6 +1,7 @@
+import type { Form } from '../battle/growth.ts'
+import { swordMark } from './warden.ts'
 import { Brush, ink, shade } from './brush.ts'
 import type { Enemy, Guard } from '../battle/game.ts'
-import { guardHp } from '../battle/game.ts'
 import { foes } from '../battle/roster.ts'
 
 function health(b: Brush, y: number, fraction: number, enemy = true) {
@@ -101,10 +102,16 @@ export function drawEnemy(b: Brush, e: Enemy, t: number, flip: boolean) {
     }
     if (e.hit > 0) b.glow(1, -15, 25, '#fffbeccc')
   })
+  if (e.poison || e.hex) b.oval(0, 1, 14, 5, null, e.hex ? '#bf61f5' : '#9fff45', 3)
+  if (e.hex)
+    b.at(16, large ? -44 : -30, 0.7, () => {
+      b.path('M-10 -8L0 -12L10 -8L9 3L0 12L-9 3Z', '#a485bc', ink, 2)
+      b.path('M-2 -11L4 -3L-3 1L3 11', null, ink, 3)
+    })
   health(b, large ? -48 : -32, e.hp / foes[e.kind].hp)
 }
 
-export function drawGuard(b: Brush, g: Guard, t: number) {
+export function drawGuard(b: Brush, g: Guard, t: number, form?: Form) {
   b.oval(1, 0, 10, 4, shade)
   feet(b, g.target ? 0 : Math.sin(t * 3))
   b.path('M-8 -5L-7 -16 6 -15 9 -4Z', '#3869B0', ink, 2)
@@ -114,5 +121,28 @@ export function drawGuard(b: Brush, g: Guard, t: number) {
   b.path('M-10 -11L-3 -14 3 -11 2 -3 -3 0 -10 -4Z', '#3774c3', ink, 2)
   b.path('M-6 -8H0M-3 -11V-4', null, '#ffdb78', 1.5)
   b.at(8, -6, 1, () => b.path('M-2 3L-2 -13 0 -17 3 -13 2 3Z', '#e7f3ff', ink, 1.8), g.cool > 0.7 ? 1.1 : 0.3)
-  health(b, -32, g.hp / guardHp, false)
+  if (form?.kind === 'magic') {
+    b.path('M-14 -4L-12 -24L0 -29L13 -22L15 -3L3 1Z', '#76758a', ink, 3)
+    b.path('M-9 -18L-2 -16M3 -16L9 -19', null, '#61ffa3', 3)
+  } else if (form && form.level >= 2) {
+    const color = form.branch === 'a' ? '#f6ca64' : form.branch === 'b' ? '#f15731' : '#91a8bd'
+    b.path('M-12 -11L-6 -15L1 -12V-4L-5 2L-11 -3Z', color, ink, 2)
+    if (form.level >= 3) b.path('M-8 -24Q0 -36 9 -24L2 -23L0 -15L-2 -23Z', color, ink, 1.8)
+  }
+  if (form?.kind === 'camp' && form.branch === 'b') {
+    b.path('M-5 -19L3 -15', null, '#fc502b', 2)
+    for (const side of [-1, 1])
+      b.at(
+        side * 10,
+        -7,
+        1,
+        () => {
+          b.path('M0 2V-16', null, ink, 3)
+          b.path('M-6 -20Q0 -17 6 -20V-12Q0 -15 -6 -12Z', '#e9f5ff', ink, 1.6)
+        },
+        side * (0.32 + g.cool),
+      )
+  }
+  if (g.buff) swordMark(b, -38)
+  health(b, -32, g.hp / g.maxHp, false)
 }

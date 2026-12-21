@@ -1,6 +1,8 @@
 import { gate, sites, type View, type Point } from '../world.ts'
 import type { Battle, Effect, Shot } from '../battle/game.ts'
-import { towers, type TowerKind } from '../battle/roster.ts'
+import type { Form } from '../battle/growth.ts'
+import type { Targeting } from '../battle/hero.ts'
+import { groundEffects, specialEffect, swordMark, warden } from './warden.ts'
 import { onRoad, routeLength } from '../battle/path.ts'
 import { Brush, ink, type Context } from './brush.ts'
 import { sign } from './bastion.ts'
@@ -8,6 +10,7 @@ import { drawTower } from './towers.ts'
 import { drawGuard, drawEnemy } from './units.ts'
 
 function projectile(b: Brush, view: View, s: Shot) {
+  if (s.age < 0) return
   const a = view.project(s.from)
   const end = view.project(s.to)
   const p = s.age / s.duration
@@ -23,23 +26,27 @@ function projectile(b: Brush, view: View, s: Shot) {
       1,
       () => {
         b.path('M-9 0H8M-11 -3L-6 0 -11 3', null, ink, 3)
-        b.path('M-8 0H7', null, '#f8de85', 1.6)
+        b.path('M-8 0H7', null, s.form.branch === 'a' ? '#69ff98' : '#f8de85', 1.6)
         b.path('M5 -4L13 0 5 4Z', '#f0fff3', ink, 1.4)
       },
       Math.atan2(dy - arc * 4 * (1 - 2 * p), dx),
     )
   } else if (s.kind === 'mortar') {
-    b.oval(x, y, 6, 6, '#48454e', ink, 2)
+    const lava = s.form.branch === 'a'
+    if (lava) b.glow(x, y, 24, '#ff7f2cff')
+    b.oval(x, y, 6, 6, lava ? '#ed491b' : s.form.level === 3 ? '#dc843b' : '#48454e', ink, 2)
+    if (s.form.level > 1) b.path('M' + (x - 5) + ' ' + (y - 3) + 'l9 6', null, '#ffd883', 2)
     b.oval(x - 2, y - 2, 2, 2, '#dfd5ce')
     b.glow(x - 5, y - 5, 10, '#ff680cda')
   } else {
-    b.glow(x, y, 20, '#9740ff')
-    b.oval(x, y, 6, 6, '#79eeff', '#5a1cb7', 2)
+    b.glow(x, y, 20, s.form.branch === 'b' ? '#68ff87' : '#9740ff')
+    b.oval(x, y, 6, 6, s.form.branch === 'b' ? '#94ff6e' : '#79eeff', '#5a1cb7', 2)
+    if (s.form.level >= 3) b.oval(x, y, 10, 4, null, s.form.branch === 'b' ? '#5fff81' : '#e5b0ff', 2, p * 6)
     b.oval(x, y, 3, 3, '#f9f8ff')
   }
 }
 
-function effect(b: Brush, e: Effect, scale: number) {
+function effect(b: Brush, e: Effect, scale: number, view: View) {
   const f = e.age / 0.65
   b.c.globalAlpha = 1 - f * f
   if (e.kind === 'gold' || e.kind === 'leak') {
@@ -57,8 +64,9 @@ function effect(b: Brush, e: Effect, scale: number) {
     b.path('M-5 -16H5M0 -21V-11', null, ink, 6)
     b.path('M-5 -16H5M0 -21V-11', null, '#62f988', 3.5)
   } else if (e.kind === 'burst') {
-    b.glow(0, -7, 66, '#ff7a16eb')
-    b.oval(0, 0, 64 * Math.sqrt(f), 40 * Math.sqrt(f), '#ff9c1f39', '#ffdf58', 3)
+    const reach = e.value || 62
+    b.glow(0, -7, reach, '#ff7a16eb')
+    b.oval(0, 0, reach * Math.sqrt(f), reach * 0.66 * Math.sqrt(f), '#ff9c1f39', '#ffdf58', 3)
     for (let i = 0; i < 9; i++)
       b.oval(
         Math.cos(i * 4) * f * 49,
@@ -67,7 +75,8 @@ function effect(b: Brush, e: Effect, scale: number) {
         10 * (1 - f),
         i % 2 ? '#ff832c' : '#ffe688',
       )
-  } else {
+  } else if (e.kind !== 'hit' && e.kind !== 'build') specialEffect(b, e, view, f)
+  else {
     for (let i = 0; i < 9; i++)
       b.oval(
         Math.cos(i * 4) * f * 40,
@@ -93,8 +102,10 @@ export function combat(
   t: number,
   selected: number,
   hover: number,
-  preview: TowerKind | null,
+  preview: Form | null,
   reduced: boolean,
+  aim: Targeting | null,
+  cursor: Point | null,
 ) {
   const b = new Brush(c)
   if (game.enemies.some((enemy) => enemy.progress >= routeLength * 0.85)) {
@@ -106,12 +117,13 @@ export function combat(
   }
   const entities: { pos: Point; size: number; draw: () => void }[] = []
   const unitSize = Math.max(1, Math.min(1.44, 0.73 / view.scale))
+  groundEffects(b, view, game, aim, cursor, t)
   const current = sites[selected]
   if (current) {
     const tower = game.built.get(current.id)
-    const kind = tower?.kind ?? preview
+    const kind = preview ?? tower?.form
     const p = view.project(current)
-    if (kind) range(b, p, towers[kind].range)
+    if (kind) range(b, p, kind.range)
     if (tower?.kind === 'camp') {
       const flag = view.project(tower.rally)
       c.save()
@@ -121,7 +133,12 @@ export function combat(
       b.at(flag.x, flag.y, 0.72, () => {
         b.path('M0 0V-58', null, ink, 5)
         b.path('M0 0V-58', null, '#e5af47', 2.5)
-        b.path('M0 -58L32 -49 0 -37Z', '#4786ee', ink, 2)
+        b.path(
+          'M0 -58L32 -49 0 -37Z',
+          tower.form.branch === 'a' ? '#ffc84e' : tower.form.branch === 'b' ? '#ff5654' : '#4786ee',
+          ink,
+          2,
+        )
       })
     }
   }
@@ -137,13 +154,30 @@ export function combat(
     const tower = game.built.get(site.id)
     if (tower) {
       const flip = tower.target !== null && view.project(tower.target.pos).x < pos.x
-      entities.push({ pos, size: 1, draw: () => drawTower(b, tower, t, reduced, flip) })
+      entities.push({
+        pos,
+        size: 1,
+        draw: () => {
+          drawTower(b, tower, t, reduced, flip)
+          if (tower.buff) swordMark(b, -77)
+        },
+      })
       for (const g of tower.guards) {
         if (g.hp > 0)
-          entities.push({ pos: view.project(g.pos), size: unitSize, draw: () => drawGuard(b, g, t) })
+          entities.push({
+            pos: view.project(g.pos),
+            size: unitSize,
+            draw: () => drawGuard(b, g, t, tower.form),
+          })
       }
     } else b.at(pos.x, pos.y, 1, () => sign(b, lit))
   })
+  const hero = game.hero
+  const pos = view.project(hero.pos)
+  for (const squad of game.aid)
+    for (const g of squad.guards)
+      if (g.hp > 0)
+        entities.push({ pos: view.project(g.pos), size: unitSize, draw: () => drawGuard(b, g, t) })
   for (const enemy of game.enemies) {
     const pos = view.project(enemy.pos)
     const ahead = view.project(onRoad(enemy.progress + 5, enemy.lane))
@@ -151,10 +185,33 @@ export function combat(
   }
   entities.sort((a, b) => a.pos.y - b.pos.y)
   for (const obj of entities) b.at(obj.pos.x, obj.pos.y, obj.size, obj.draw)
+  // Keep the hero visible even while a squad surrounds the rally point.
+  b.at(pos.x, pos.y, unitSize, () => warden(b, hero, t, view.project(hero.look).x < pos.x, aim === 'move'))
+  for (const m of game.meteors) {
+    const p = view.project(m.pos)
+    b.oval(p.x, p.y, 28, 14, '#ff522548', '#ff9425', 2)
+    if (m.remaining < 0.52)
+      b.at(p.x - m.remaining * 132, p.y - m.remaining * 572, 1, () => {
+        b.path('M-9 2L-25 -67L12 -3Z', '#ffb638', '#ee4c21', 3)
+        b.glow(0, 0, 28, '#ff611cee')
+        b.oval(0, 0, 10, 12, '#943021', '#ffdd62', 3)
+      })
+  }
+  if (hero.ranged && hero.swing > 0) {
+    const goal = view.project(hero.look)
+    const f = 1 - hero.swing / 0.26
+    b.at(
+      pos.x + (goal.x - pos.x) * f,
+      pos.y - 22 + (goal.y - pos.y + 10) * f,
+      1,
+      () => b.path('M-11 0H7L3 3M7 0L3 -3', null, '#ffdd6b', 3),
+      Math.atan2(goal.y - pos.y, goal.x - pos.x),
+    )
+  }
   for (const s of game.shots) projectile(b, view, s)
   for (const e of game.effects) {
     if (reduced && e.kind === 'build') continue
     const p = view.project(e.pos)
-    b.at(p.x, p.y, 1, () => effect(b, e, view.scale))
+    b.at(p.x, p.y, 1, () => effect(b, e, view.scale, view))
   }
 }

@@ -25,6 +25,11 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run offline -- "$RUNNER_TEMP/ember-bastion.html"
+      - run: npm exec -- playwright-core install chromium --only-shell --with-deps
+      - name: Run touch smoke in isolated Chromium
+        env:
+          EMBER_SMOKE: '1'
+        run: npm run test:touch -- "$RUNNER_TEMP/touch-smoke"
       - name: Stage approved main build
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
