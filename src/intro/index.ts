@@ -10,6 +10,7 @@ export {
 export {
   createSplashController,
   createSplashGestureGuard,
+  createSplashKeyGuard,
   isShortLandscapeViewport,
   isSplashActivatingKey,
   mountIntroSplash,
@@ -18,6 +19,7 @@ export {
   SPLASH_CLICK_COORD_RADIUS_PX,
   SPLASH_CLICK_SWALLOW_MS,
   SPLASH_FADE_MS,
+  SPLASH_ID_SWALLOW_MS,
   SPLASH_NON_ACTIVATING_KEYS,
   type IntroSplashHandle,
   type IntroSplashOptions,
@@ -27,9 +29,12 @@ export {
   type SplashGestureClickEventLike,
   type SplashGestureGuard,
   type SplashGestureGuardOptions,
+  type SplashGestureMouseEventLike,
   type SplashGesturePointerEventLike,
   type SplashGestureState,
   type SplashKeyEventLike,
+  type SplashKeyGuard,
+  type SplashKeyGuardState,
   type SplashPointerEventLike,
 } from './splash.ts'
 export {

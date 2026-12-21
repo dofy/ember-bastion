@@ -12,6 +12,7 @@ import {
   createSceneGate,
   createSplashController,
   createSplashGestureGuard,
+  createSplashKeyGuard,
   getIntroBeat,
   hasSeenIntro,
   INTRO_ACTS,
@@ -24,6 +25,7 @@ import {
   SHORT_LANDSCAPE_CASTLE_SHIFT_PX,
   SPLASH_CLICK_SWALLOW_MS,
   SPLASH_FADE_MS,
+  SPLASH_ID_SWALLOW_MS,
   summarizeSaveProgress,
   type IntroStorageLike,
 } from '../src/intro/index.ts'
@@ -803,7 +805,7 @@ test('splash gesture guard blocks cross-boundary fade/mute-hold clicks, handles 
   equal(guard.getActivePointerCount(), 0)
   equal(guard.getPendingSwallowCount(), 0)
 
-  // 2. Cross-boundary fade touch: pointerdown during exiting -> splash hides -> pointerup + synthesized click swallowed
+  // 2. Cross-boundary fade touch: pointerdown during exiting -> splash hides -> pointerup -> compat mousedown/mouseup/click ALL swallowed
   guard.onPointerDown(
     { pointerId: 3, clientX: 760, clientY: 30 },
     { visible: true, exiting: true, targetIsMute: false },
@@ -818,13 +820,18 @@ test('splash gesture guard blocks cross-boundary fade/mute-hold clicks, handles 
     ),
     true,
   )
+  // Compat mousedown -> mouseup -> click sequence is intercepted before focusin can steal focus!
+  equal(guard.shouldSwallowCompatMouse({ clientX: 760, clientY: 30, detail: 1 }, 'mousedown'), true)
+  // Second mousedown at same coords is not double-consumed by same entry
+  equal(guard.shouldSwallowCompatMouse({ clientX: 760, clientY: 30, detail: 1 }, 'mousedown'), false)
+  equal(guard.shouldSwallowCompatMouse({ clientX: 760, clientY: 30, detail: 1 }, 'mouseup'), true)
   equal(guard.shouldSwallowClick({ pointerId: 3, clientX: 760, clientY: 30, detail: 1 }), true)
   // Already consumed -> duplicate click not swallowed & timers cleaned up
   equal(guard.shouldSwallowClick({ pointerId: 3, clientX: 760, clientY: 30, detail: 1 }), false)
   equal(guard.getPendingSwallowCount(), 0)
   equal(timers.size, 0)
 
-  // 3. Hold mute button + Start/Enter embark -> splash hides -> lift finger -> synthesized click swallowed
+  // 3. Hold mute button + Start/Enter embark -> splash hides -> lift finger -> compat mousedown/mouseup/click swallowed
   guard.onPointerDown(
     { pointerId: 4, clientX: 810, clientY: 30 },
     { visible: true, exiting: false, targetIsMute: true },
@@ -838,6 +845,13 @@ test('splash gesture guard blocks cross-boundary fade/mute-hold clicks, handles 
     ),
     true,
   )
+  // Distant fresh finger press at (120, 220) must NOT wipe pointer 4's compat entry at (810, 30)
+  guard.onPointerDown(
+    { pointerId: 40, clientX: 120, clientY: 220 },
+    { visible: false, exiting: false, targetIsMute: false },
+  )
+  equal(guard.shouldSwallowCompatMouse({ clientX: 810, clientY: 30, detail: 1 }, 'mousedown'), true)
+  equal(guard.shouldSwallowCompatMouse({ clientX: 810, clientY: 30, detail: 1 }, 'mouseup'), true)
   equal(guard.shouldSwallowClick({ pointerId: 4, clientX: 810, clientY: 30, detail: 1 }), true)
   equal(guard.getPendingSwallowCount(), 0)
 
@@ -878,7 +892,7 @@ test('splash gesture guard blocks cross-boundary fade/mute-hold clicks, handles 
   equal(guard.getPendingSwallowCount(), 0)
   equal(guard.shouldSwallowClick({ pointerId: 7, clientX: 760, clientY: 30, detail: 1 }), false)
 
-  // 6. No-click gesture termination expires automatically after SPLASH_CLICK_SWALLOW_MS (450ms)
+  // 6. Coord fallback expires at 450ms while reliable pointerId survives a 535ms main-thread stall and expires cleanly at SPLASH_ID_SWALLOW_MS
   guard.onPointerDown(
     { pointerId: 8, clientX: 760, clientY: 30 },
     { visible: true, exiting: true, targetIsMute: false },
@@ -891,7 +905,28 @@ test('splash gesture guard blocks cross-boundary fade/mute-hold clicks, handles 
     true,
   )
   ok(timers.size > 0)
-  nowMs += SPLASH_CLICK_SWALLOW_MS + 10
+  nowMs += SPLASH_CLICK_SWALLOW_MS + 85 // +535ms
+  for (const [id, entry] of Array.from(timers.entries())) {
+    if (entry.at <= nowMs) {
+      timers.delete(id)
+      entry.fn()
+    }
+  }
+  // Coord compat window expired at 450ms, but reliable same-ID click at +535ms is still caught!
+  equal(guard.shouldSwallowCompatMouse({ clientX: 760, clientY: 30, detail: 1 }, 'mousedown'), false)
+  equal(guard.shouldSwallowClick({ pointerId: 8, clientX: 760, clientY: 30, detail: 1 }), true)
+  equal(guard.getPendingSwallowCount(), 0)
+
+  // And without click, even reliable ID expires cleanly after SPLASH_ID_SWALLOW_MS
+  guard.onPointerDown(
+    { pointerId: 88, clientX: 760, clientY: 30 },
+    { visible: true, exiting: true, targetIsMute: false },
+  )
+  guard.onPointerUp(
+    { pointerId: 88, clientX: 760, clientY: 30 },
+    { visible: false, exiting: false, targetIsMute: false },
+  )
+  nowMs += SPLASH_ID_SWALLOW_MS + 10
   for (const [id, entry] of Array.from(timers.entries())) {
     if (entry.at <= nowMs) {
       timers.delete(id)
@@ -899,9 +934,9 @@ test('splash gesture guard blocks cross-boundary fade/mute-hold clicks, handles 
     }
   }
   equal(guard.getPendingSwallowCount(), 0)
-  equal(guard.shouldSwallowClick({ pointerId: 8, clientX: 760, clientY: 30, detail: 1 }), false)
+  equal(guard.shouldSwallowClick({ pointerId: 88, clientX: 760, clientY: 30, detail: 1 }), false)
 
-  // 7. pointerId reuse right after splash hides: new pointerdown clears stale swallow so new click passes through immediately!
+  // 7. pointerId reuse right after splash hides: new pointerdown clears stale swallow so new click & mousedown pass through immediately!
   guard.onPointerDown(
     { pointerId: 1, clientX: 760, clientY: 30 },
     { visible: true, exiting: true, targetIsMute: false },
@@ -920,6 +955,7 @@ test('splash gesture guard blocks cross-boundary fade/mute-hold clicks, handles 
     { visible: false, exiting: false, targetIsMute: false },
   )
   equal(guard.getPendingSwallowCount(), 0)
+  equal(guard.shouldSwallowCompatMouse({ clientX: 760, clientY: 30, detail: 1 }, 'mousedown'), false)
   equal(
     guard.onPointerUp(
       { pointerId: 1, clientX: 760, clientY: 30 },
@@ -964,6 +1000,56 @@ test('splash gesture guard blocks cross-boundary fade/mute-hold clicks, handles 
     g.dispose()
   }
   equal(timers.size, 0)
+})
+
+test('splash key guard quarantines splash/exiting keys across repeat keydown & post-hide keyup and resets on blur/hidden', () => {
+  const keyGuard = createSplashKeyGuard()
+
+  // 1. Key pressed while splash is visible (e.g. Space to embark) is quarantined
+  equal(keyGuard.onKeyDown({ code: 'Space', key: ' ', isTrusted: true, repeat: false }, { visible: true, exiting: false }), 'pass')
+  equal(keyGuard.getQuarantinedCount(), 1)
+
+  // Repeat keydowns during exiting AND after splash hides are ALL swallowed
+  equal(keyGuard.onKeyDown({ code: 'Space', key: ' ', isTrusted: true, repeat: true }, { visible: true, exiting: true }), 'swallow')
+  equal(keyGuard.onKeyDown({ code: 'Space', key: ' ', isTrusted: true, repeat: true }, { visible: false, exiting: false }), 'swallow')
+
+  // Keyup after splash hides releases quarantine AND is swallowed (prevents native Space button activation)
+  equal(keyGuard.onKeyUp({ code: 'Space', key: ' ', isTrusted: true }, { visible: false, exiting: false }), 'swallow')
+  equal(keyGuard.getQuarantinedCount(), 0)
+
+  // Fresh independent Space keydown after release passes straight through!
+  equal(keyGuard.onKeyDown({ code: 'Space', key: ' ', isTrusted: true, repeat: false }, { visible: false, exiting: false }), 'pass')
+  equal(keyGuard.onKeyUp({ code: 'Space', key: ' ', isTrusted: true }, { visible: false, exiting: false }), 'pass')
+
+  // 2. Held Enter on splash (with repeated keydowns after hide) is swallowed until keyup
+  equal(keyGuard.onKeyDown({ code: 'Enter', key: 'Enter', isTrusted: true, repeat: false }, { visible: true, exiting: false }), 'pass')
+  equal(keyGuard.onKeyDown({ code: 'Enter', key: 'Enter', isTrusted: true, repeat: true }, { visible: false, exiting: false }), 'swallow')
+  equal(keyGuard.onKeyDown({ code: 'Enter', key: 'Enter', isTrusted: true, repeat: true }, { visible: false, exiting: false }), 'swallow')
+  equal(keyGuard.onKeyUp({ code: 'Enter', key: 'Enter', isTrusted: true }, { visible: false, exiting: false }), 'swallow')
+  equal(keyGuard.onKeyDown({ code: 'Enter', key: 'Enter', isTrusted: true, repeat: false }, { visible: false, exiting: false }), 'pass')
+
+  // 3. Key pressed during exiting is also quarantined until released after hide
+  equal(keyGuard.onKeyDown({ code: 'KeyA', key: 'a', isTrusted: true, repeat: false }, { visible: true, exiting: true }), 'swallow')
+  equal(keyGuard.getQuarantinedCount(), 1)
+  equal(keyGuard.onKeyDown({ code: 'KeyA', key: 'a', isTrusted: true, repeat: true }, { visible: false, exiting: false }), 'swallow')
+  equal(keyGuard.onKeyUp({ code: 'KeyA', key: 'a', isTrusted: true }, { visible: false, exiting: false }), 'swallow')
+  equal(keyGuard.getQuarantinedCount(), 0)
+
+  // 4. Space pressed & released while splash is STILL active (not exiting, e.g. toggling #splash-mute) passes keyup cleanly
+  equal(keyGuard.onKeyDown({ code: 'Space', key: ' ', isTrusted: true, repeat: false }, { visible: true, exiting: false }), 'pass')
+  equal(keyGuard.onKeyUp({ code: 'Space', key: ' ', isTrusted: true }, { visible: true, exiting: false }), 'pass')
+  equal(keyGuard.getQuarantinedCount(), 0)
+
+  // 5. Window blur / document.hidden clears quarantine so keys can never get stuck
+  keyGuard.onKeyDown({ code: 'Enter', key: 'Enter', isTrusted: true, repeat: false }, { visible: true, exiting: false })
+  equal(keyGuard.getQuarantinedCount(), 1)
+  keyGuard.clear()
+  equal(keyGuard.getQuarantinedCount(), 0)
+  equal(keyGuard.onKeyDown({ code: 'Enter', key: 'Enter', isTrusted: true, repeat: false }, { visible: false, exiting: false }), 'pass')
+
+  // 6. Untrusted synthetic events never mutate quarantine
+  equal(keyGuard.onKeyDown({ code: 'Enter', key: 'Enter', isTrusted: false }, { visible: true, exiting: false }), 'pass')
+  equal(keyGuard.getQuarantinedCount(), 0)
 })
 
 test('originality guard: src/intro contains zero Tolkien names or external media requests', async () => {

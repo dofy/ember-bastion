@@ -4,6 +4,7 @@ import { buildCrestSvg } from './title.ts'
 
 export const SPLASH_FADE_MS = 260
 export const SPLASH_CLICK_SWALLOW_MS = 450
+export const SPLASH_ID_SWALLOW_MS = 4000
 export const SPLASH_CLICK_COORD_RADIUS_PX = 24
 export const SHORT_LANDSCAPE_MAX_HEIGHT = 460
 export const SHORT_LANDSCAPE_CASTLE_SHIFT_PX = -12
@@ -29,6 +30,7 @@ export const SPLASH_NON_ACTIVATING_KEYS = new Set([
 ])
 
 export type SplashKeyEventLike = {
+  readonly code?: string
   readonly key?: string
   readonly isTrusted?: boolean
   readonly repeat?: boolean
@@ -47,6 +49,12 @@ export type SplashGesturePointerEventLike = {
   readonly clientY?: number
 }
 
+export type SplashGestureMouseEventLike = {
+  readonly clientX?: number
+  readonly clientY?: number
+  readonly detail?: number
+}
+
 export type SplashGestureClickEventLike = {
   readonly pointerId?: number
   readonly clientX?: number
@@ -62,7 +70,9 @@ export type SplashGestureState = {
 
 export type SplashGestureGuardOptions = {
   swallowTimeoutMs?: number
+  idSwallowTimeoutMs?: number
   coordRadiusPx?: number
+  maxEntries?: number
   now?: () => number
   setTimer?: (fn: () => void, ms: number) => number
   clearTimer?: (id: number) => void
@@ -72,33 +82,118 @@ export type SplashGestureGuard = {
   onPointerDown(event: SplashGesturePointerEventLike, state: SplashGestureState): void
   onPointerUp(event: SplashGesturePointerEventLike, state: SplashGestureState): boolean
   onPointerCancel(event: SplashGesturePointerEventLike): void
+  shouldSwallowCompatMouse(event: SplashGestureMouseEventLike, phase: 'mousedown' | 'mouseup'): boolean
   shouldSwallowClick(event: SplashGestureClickEventLike): boolean
   getActivePointerCount(): number
   getPendingSwallowCount(): number
   dispose(): void
 }
 
+export type SplashKeyGuardState = {
+  readonly visible: boolean
+  readonly exiting: boolean
+}
+
+export type SplashKeyGuard = {
+  onKeyDown(event: SplashKeyEventLike, state: SplashKeyGuardState): 'swallow' | 'pass'
+  onKeyUp(event: SplashKeyEventLike, state: SplashKeyGuardState): 'swallow' | 'pass'
+  clear(): void
+  getQuarantinedCount(): number
+}
+
 function normalizePointerId(raw: unknown): number | null {
   return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : null
 }
 
+function normalizeKeyId(event: { readonly code?: string; readonly key?: string }): string | null {
+  if (event.code && event.code !== 'Unidentified') return event.code
+  if (event.key && event.key !== 'Unidentified') return event.key.toLowerCase()
+  return null
+}
+
+/**
+ * Window-capture keyboard quarantine for #intro-splash.
+ * Any key held down while the splash is visible or exiting is quarantined until its keyup:
+ * - While exiting or after splash hides, all repeat keydowns of quarantined keys are swallowed
+ *   (preventing held Enter from cascading through skip -> title -> map -> briefing).
+ * - On keyup while exiting or after hide, the key is released from quarantine and swallowed
+ *   (preventing Space keyup from triggering native detail=0 button activation).
+ * - On window blur or document.hidden, quarantine is cleared so keys can never get stuck.
+ */
+export function createSplashKeyGuard(): SplashKeyGuard {
+  const quarantinedKeys = new Set<string>()
+
+  return {
+    onKeyDown(event, state) {
+      if (event.isTrusted === false) return 'pass'
+      const keyId = normalizeKeyId(event)
+
+      if (state.exiting) {
+        if (keyId !== null) quarantinedKeys.add(keyId)
+        return 'swallow'
+      }
+
+      if (!state.visible) {
+        if (keyId !== null && quarantinedKeys.has(keyId)) {
+          return 'swallow'
+        }
+        return 'pass'
+      }
+
+      // Splash visible and not exiting: record key ownership so if splash exits before keyup
+      // (via this key itself or mixed input), subsequent repeats & release are voided.
+      if (keyId !== null) quarantinedKeys.add(keyId)
+      return 'pass'
+    },
+
+    onKeyUp(event, state) {
+      if (event.isTrusted === false) return 'pass'
+      const keyId = normalizeKeyId(event)
+      if (keyId === null || !quarantinedKeys.has(keyId)) return 'pass'
+      quarantinedKeys.delete(keyId)
+      // While splash is still active (not exiting), allow normal button Space activation on #splash-mute.
+      if (state.visible && !state.exiting) return 'pass'
+      return 'swallow'
+    },
+
+    clear() {
+      quarantinedKeys.clear()
+    },
+
+    getQuarantinedCount: () => quarantinedKeys.size,
+  }
+}
+
+type CompatMouseEntry = {
+  pointerId: number | null
+  x: number
+  y: number
+  expiresAt: number
+  mouseDownConsumed: boolean
+  mouseUpConsumed: boolean
+}
+
 /**
  * Document-capture gesture ownership state machine for #intro-splash.
- * Preserves pointer ownership across beginExit()/finishExit() so a touch or mouse press
- * started on the splash (or during its 260ms fade-out) cannot leak its browser-synthesized
- * click into #intro-skip after the splash hides, while a fresh pointerdown after hide
- * immediately clears any recycled pointerId / coordinate fallback and passes through.
+ * - Preserves pointer ownership across beginExit()/finishExit().
+ * - On pointerup during exiting/after-hide (or mute drag-out), arms both a reliable pointerId
+ *   click swallow and a bounded compat mouse window that intercepts mousedown -> mouseup -> click
+ *   BEFORE the browser's default mousedown focus transfer can steal focus to #intro-skip or #title-replay.
+ * - On a fresh post-hide pointerdown, clears only matching pointerId / nearby fallback entries so
+ *   recycled IDs and fresh taps pass through immediately without disturbing unrelated held fingers.
  */
 export function createSplashGestureGuard(options: SplashGestureGuardOptions = {}): SplashGestureGuard {
   const swallowTimeoutMs = options.swallowTimeoutMs ?? SPLASH_CLICK_SWALLOW_MS
+  const idSwallowTimeoutMs = options.idSwallowTimeoutMs ?? SPLASH_ID_SWALLOW_MS
   const coordRadiusPx = options.coordRadiusPx ?? SPLASH_CLICK_COORD_RADIUS_PX
+  const maxEntries = options.maxEntries ?? 16
   const nowFn = options.now ?? (() => Date.now())
   const setTimer = options.setTimer ?? ((fn, ms) => Number(setTimeout(fn, ms)))
   const clearTimer = options.clearTimer ?? ((id) => clearTimeout(id))
 
   const activeSplashPointers = new Map<number, { startedOnMute: boolean }>()
   const swallowClickPointers = new Map<number, number>()
-  const swallowClickCoords: { pointerId: number | null; x: number; y: number; expiresAt: number }[] = []
+  const compatEntries: CompatMouseEntry[] = []
   let pruneTimerId: number | null = null
 
   function clearPruneTimer() {
@@ -108,11 +203,31 @@ export function createSplashGestureGuard(options: SplashGestureGuardOptions = {}
     }
   }
 
-  function removeCoordsForPointer(pid: number) {
-    for (let i = swallowClickCoords.length - 1; i >= 0; i--) {
-      if (swallowClickCoords[i]!.pointerId === pid) {
-        swallowClickCoords.splice(i, 1)
+  function removeCompatForPointer(pid: number) {
+    for (let i = compatEntries.length - 1; i >= 0; i--) {
+      if (compatEntries[i]!.pointerId === pid) {
+        compatEntries.splice(i, 1)
       }
+    }
+  }
+
+  function removeCompatNear(x: number, y: number) {
+    for (let i = compatEntries.length - 1; i >= 0; i--) {
+      const entry = compatEntries[i]!
+      if (Math.hypot(x - entry.x, y - entry.y) <= coordRadiusPx) {
+        compatEntries.splice(i, 1)
+      }
+    }
+  }
+
+  function trimCaps() {
+    while (swallowClickPointers.size > maxEntries) {
+      const oldest = swallowClickPointers.keys().next().value
+      if (oldest === undefined) break
+      swallowClickPointers.delete(oldest)
+    }
+    if (compatEntries.length > maxEntries) {
+      compatEntries.splice(0, compatEntries.length - maxEntries)
     }
   }
 
@@ -120,20 +235,20 @@ export function createSplashGestureGuard(options: SplashGestureGuardOptions = {}
     for (const [pid, expiresAt] of swallowClickPointers) {
       if (expiresAt <= now) swallowClickPointers.delete(pid)
     }
-    for (let i = swallowClickCoords.length - 1; i >= 0; i--) {
-      if (swallowClickCoords[i]!.expiresAt <= now) swallowClickCoords.splice(i, 1)
+    for (let i = compatEntries.length - 1; i >= 0; i--) {
+      if (compatEntries[i]!.expiresAt <= now) compatEntries.splice(i, 1)
     }
   }
 
   function syncPruneTimer() {
     clearPruneTimer()
-    if (swallowClickPointers.size === 0 && swallowClickCoords.length === 0) return
+    if (swallowClickPointers.size === 0 && compatEntries.length === 0) return
     const now = nowFn()
     let nextExpiry = Number.POSITIVE_INFINITY
     for (const expiresAt of swallowClickPointers.values()) {
       if (expiresAt < nextExpiry) nextExpiry = expiresAt
     }
-    for (const entry of swallowClickCoords) {
+    for (const entry of compatEntries) {
       if (entry.expiresAt < nextExpiry) nextExpiry = entry.expiresAt
     }
     const waitMs = Math.max(1, Math.ceil(nextExpiry - now))
@@ -151,24 +266,27 @@ export function createSplashGestureGuard(options: SplashGestureGuardOptions = {}
       const pid = normalizePointerId(event.pointerId)
 
       if (!state.visible && !state.exiting) {
-        // Fresh gesture after splash completely hid: immediately clear recycled pointerId & fallback coords
+        // Fresh post-hide gesture: clear only matching pointerId and nearby stale compat entries
+        // so recycled IDs / fresh taps pass through immediately without disturbing another finger.
         if (pid !== null) {
           activeSplashPointers.delete(pid)
           swallowClickPointers.delete(pid)
-          removeCoordsForPointer(pid)
+          removeCompatForPointer(pid)
         }
-        swallowClickCoords.length = 0
+        if (typeof event.clientX === 'number' && typeof event.clientY === 'number') {
+          removeCompatNear(event.clientX, event.clientY)
+        }
         syncPruneTimer()
         return
       }
 
       if (pid !== null) {
         swallowClickPointers.delete(pid)
-        removeCoordsForPointer(pid)
+        removeCompatForPointer(pid)
         activeSplashPointers.set(pid, { startedOnMute: state.targetIsMute })
       }
-      if (!state.exiting && activeSplashPointers.size <= 1) {
-        swallowClickCoords.length = 0
+      if (!state.exiting && typeof event.clientX === 'number' && typeof event.clientY === 'number') {
+        removeCompatNear(event.clientX, event.clientY)
       }
       syncPruneTimer()
     },
@@ -190,17 +308,19 @@ export function createSplashGestureGuard(options: SplashGestureGuardOptions = {}
         return false
       }
 
-      const expiresAt = now + swallowTimeoutMs
-      swallowClickPointers.set(pid, expiresAt)
-      removeCoordsForPointer(pid)
+      swallowClickPointers.set(pid, now + idSwallowTimeoutMs)
+      removeCompatForPointer(pid)
       if (typeof event.clientX === 'number' && typeof event.clientY === 'number') {
-        swallowClickCoords.push({
+        compatEntries.push({
           pointerId: pid,
           x: event.clientX,
           y: event.clientY,
-          expiresAt,
+          expiresAt: now + swallowTimeoutMs,
+          mouseDownConsumed: false,
+          mouseUpConsumed: false,
         })
       }
+      trimCaps()
       syncPruneTimer()
       return true
     },
@@ -211,8 +331,31 @@ export function createSplashGestureGuard(options: SplashGestureGuardOptions = {}
       const pid = normalizePointerId(event.pointerId)
       if (pid !== null) {
         activeSplashPointers.delete(pid)
+        swallowClickPointers.delete(pid)
+        removeCompatForPointer(pid)
       }
       syncPruneTimer()
+    },
+
+    shouldSwallowCompatMouse(event, phase) {
+      const now = nowFn()
+      pruneExpired(now)
+      if (typeof event.clientX !== 'number' || typeof event.clientY !== 'number') {
+        syncPruneTimer()
+        return false
+      }
+      for (const entry of compatEntries) {
+        const alreadyConsumed = phase === 'mousedown' ? entry.mouseDownConsumed : entry.mouseUpConsumed
+        if (alreadyConsumed) continue
+        if (Math.hypot(event.clientX - entry.x, event.clientY - entry.y) <= coordRadiusPx) {
+          if (phase === 'mousedown') entry.mouseDownConsumed = true
+          else entry.mouseUpConsumed = true
+          syncPruneTimer()
+          return true
+        }
+      }
+      syncPruneTimer()
+      return false
     },
 
     shouldSwallowClick(event) {
@@ -223,7 +366,7 @@ export function createSplashGestureGuard(options: SplashGestureGuardOptions = {}
       if (pid !== null) {
         const matched = swallowClickPointers.delete(pid) || activeSplashPointers.has(pid)
         if (matched) {
-          removeCoordsForPointer(pid)
+          removeCompatForPointer(pid)
           syncPruneTimer()
           return true
         }
@@ -235,10 +378,10 @@ export function createSplashGestureGuard(options: SplashGestureGuardOptions = {}
       // Never match keyboard-synthesized clicks (detail === 0).
       const detail = event.detail ?? 0
       if (detail > 0 && typeof event.clientX === 'number' && typeof event.clientY === 'number') {
-        for (let i = 0; i < swallowClickCoords.length; i++) {
-          const entry = swallowClickCoords[i]!
+        for (let i = 0; i < compatEntries.length; i++) {
+          const entry = compatEntries[i]!
           if (Math.hypot(event.clientX - entry.x, event.clientY - entry.y) <= coordRadiusPx) {
-            swallowClickCoords.splice(i, 1)
+            compatEntries.splice(i, 1)
             if (entry.pointerId !== null) swallowClickPointers.delete(entry.pointerId)
             syncPruneTimer()
             return true
@@ -250,12 +393,12 @@ export function createSplashGestureGuard(options: SplashGestureGuardOptions = {}
     },
 
     getActivePointerCount: () => activeSplashPointers.size,
-    getPendingSwallowCount: () => swallowClickPointers.size + swallowClickCoords.length,
+    getPendingSwallowCount: () => swallowClickPointers.size + compatEntries.length,
     dispose() {
       clearPruneTimer()
       activeSplashPointers.clear()
       swallowClickPointers.clear()
-      swallowClickCoords.length = 0
+      compatEntries.length = 0
     },
   }
 }
@@ -562,6 +705,7 @@ export function mountIntroSplash(options: IntroSplashOptions): IntroSplashHandle
   }
 
   const gestureGuard = createSplashGestureGuard()
+  const keyGuard = createSplashKeyGuard()
 
   const controller = createSplashController({
     ...(options.fadeDurationMs !== undefined ? { fadeDurationMs: options.fadeDurationMs } : {}),
@@ -621,6 +765,20 @@ export function mountIntroSplash(options: IntroSplashOptions): IntroSplashHandle
     gestureGuard.onPointerCancel(e)
   }
 
+  const onDocumentMouseDownCapture = (e: MouseEvent) => {
+    if (gestureGuard.shouldSwallowCompatMouse(e, 'mousedown')) {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+    }
+  }
+
+  const onDocumentMouseUpCapture = (e: MouseEvent) => {
+    if (gestureGuard.shouldSwallowCompatMouse(e, 'mouseup')) {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+    }
+  }
+
   const onDocumentClickCapture = (e: MouseEvent) => {
     if (gestureGuard.shouldSwallowClick(e as MouseEvent & { pointerId?: number })) {
       e.preventDefault()
@@ -652,13 +810,17 @@ export function mountIntroSplash(options: IntroSplashOptions): IntroSplashHandle
   }
 
   const onWindowKeyDown = (e: KeyboardEvent) => {
-    if (!controller.isVisible()) return
-    if (controller.isExiting()) {
+    if (!e.isTrusted) return
+    const keyState: SplashKeyGuardState = {
+      visible: controller.isVisible(),
+      exiting: controller.isExiting(),
+    }
+    if (keyGuard.onKeyDown(e, keyState) === 'swallow') {
       e.preventDefault()
-      e.stopPropagation()
+      e.stopImmediatePropagation()
       return
     }
-    if (!e.isTrusted) return
+    if (!keyState.visible || keyState.exiting) return
     const targetIsMute = e.target instanceof Node && muteButton.contains(e.target)
     if (targetIsMute && e.repeat && (e.key === 'Enter' || e.key === ' ')) {
       e.preventDefault()
@@ -671,12 +833,29 @@ export function mountIntroSplash(options: IntroSplashOptions): IntroSplashHandle
     }
   }
 
+  const onWindowKeyUp = (e: KeyboardEvent) => {
+    if (!e.isTrusted) return
+    const keyState: SplashKeyGuardState = {
+      visible: controller.isVisible(),
+      exiting: controller.isExiting(),
+    }
+    if (keyGuard.onKeyUp(e, keyState) === 'swallow') {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+    }
+  }
+
+  const onWindowBlur = () => {
+    keyGuard.clear()
+  }
+
   const onFocusShift = () => {
     if (!controller.isVisible() || controller.isExiting()) return
     options.onFocusChange?.()
   }
 
   const onVisibilityChange = () => {
+    if (document.hidden) keyGuard.clear()
     if (!controller.isVisible()) return
     syncLoop()
   }
@@ -689,8 +868,12 @@ export function mountIntroSplash(options: IntroSplashOptions): IntroSplashHandle
   document.addEventListener('pointerdown', onDocumentPointerDown, true)
   document.addEventListener('pointerup', onDocumentPointerUp, true)
   document.addEventListener('pointercancel', onDocumentPointerCancel, true)
+  document.addEventListener('mousedown', onDocumentMouseDownCapture, true)
+  document.addEventListener('mouseup', onDocumentMouseUpCapture, true)
   document.addEventListener('click', onDocumentClickCapture, true)
   window.addEventListener('keydown', onWindowKeyDown, true)
+  window.addEventListener('keyup', onWindowKeyUp, true)
+  window.addEventListener('blur', onWindowBlur)
   document.addEventListener('visibilitychange', onVisibilityChange)
 
   const unsubscribeAudio = options.subscribeAudio(syncMuteUi)
@@ -711,6 +894,7 @@ export function mountIntroSplash(options: IntroSplashOptions): IntroSplashHandle
       controller.dispose()
       stopLoop()
       gestureGuard.dispose()
+      keyGuard.clear()
       unsubscribeAudio()
       muteButton.removeEventListener('click', onMuteClick)
       muteButton.removeEventListener('keydown', onMuteKeyDown)
@@ -720,8 +904,12 @@ export function mountIntroSplash(options: IntroSplashOptions): IntroSplashHandle
       document.removeEventListener('pointerdown', onDocumentPointerDown, true)
       document.removeEventListener('pointerup', onDocumentPointerUp, true)
       document.removeEventListener('pointercancel', onDocumentPointerCancel, true)
+      document.removeEventListener('mousedown', onDocumentMouseDownCapture, true)
+      document.removeEventListener('mouseup', onDocumentMouseUpCapture, true)
       document.removeEventListener('click', onDocumentClickCapture, true)
       window.removeEventListener('keydown', onWindowKeyDown, true)
+      window.removeEventListener('keyup', onWindowKeyUp, true)
+      window.removeEventListener('blur', onWindowBlur)
       document.removeEventListener('visibilitychange', onVisibilityChange)
       detachCanvas()
       root.remove()
