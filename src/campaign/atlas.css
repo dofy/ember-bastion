@@ -1,11 +1,10 @@
 #battle-dialog:has(#atlas:not([hidden])) {
   position: fixed;
-  top: var(--vv-top, 0px);
-  left: var(--vv-left, 0px);
-  right: auto;
-  bottom: auto;
-  width: var(--vv-width, 100%);
-  height: var(--vv-height, 100%);
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 100vh;
+  min-height: 100lvh;
   max-width: none;
   max-height: none;
   margin: 0;
@@ -15,6 +14,14 @@
   border-radius: 0;
   box-shadow: none;
   background: #dfc792;
+}
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  #battle-dialog:has(#atlas:not([hidden])) {
+    height: var(--ios-standalone-h, 100lvh);
+  }
+}
+html[data-standalone='true'] #battle-dialog:has(#atlas:not([hidden])) {
+  height: var(--ios-standalone-h, 100lvh);
 }
 #battle-dialog:has(#atlas:not([hidden])) > :not(#atlas) {
   display: none;
@@ -73,8 +80,8 @@
     0 4px 4px #572a1440;
 }
 #atlas h2 {
-  top: calc(var(--safe-top) + 12px);
-  left: calc(50% + (var(--safe-left) - var(--safe-right)) / 2);
+  top: calc(var(--vv-top, 0px) + var(--safe-top) + 12px);
+  left: calc(50% + (var(--vv-left, 0px) + var(--safe-left) - var(--vv-right-gap, 0px) - var(--safe-right)) / 2);
   transform: translateX(-50%);
   padding: 7px 24px;
   font:
@@ -85,14 +92,14 @@
   border-radius: 6px 6px 25px 25px;
 }
 #atlas #map-back {
-  right: calc(var(--safe-right) + 16px);
-  bottom: calc(var(--safe-bottom) + 16px);
+  right: calc(var(--vv-right-gap, 0px) + var(--safe-right) + 16px);
+  bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 16px);
   min-width: 68px;
   min-height: 44px;
 }
 #atlas #tally {
-  left: calc(var(--safe-left) + 15px);
-  top: calc(var(--safe-top) + 15px);
+  left: calc(var(--vv-left, 0px) + var(--safe-left) + 15px);
+  top: calc(var(--vv-top, 0px) + var(--safe-top) + 15px);
   border-radius: 8px;
   padding: 5px 9px;
   color: #ffda66;
@@ -198,7 +205,7 @@
   }
   #atlas #tally {
     font-size: 12px;
-    left: calc(var(--safe-left) + 10px);
+    left: calc(var(--vv-left, 0px) + var(--safe-left) + 10px);
     padding: 4px;
   }
 }
@@ -208,8 +215,8 @@
     font-size: 18px;
   }
   #atlas #map-back {
-    bottom: calc(var(--safe-bottom) + 10px);
-    right: calc(var(--safe-right) + 10px);
+    bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 10px);
+    right: calc(var(--vv-right-gap, 0px) + var(--safe-right) + 10px);
   }
   #battle-dialog #atlas [data-stage] {
     font-size: 13px;
@@ -221,8 +228,8 @@
 
 #battle-dialog #chapter-turn {
   position: absolute;
-  top: calc(var(--safe-top) + 12px);
-  right: calc(var(--safe-right) + 14px);
+  top: calc(var(--vv-top, 0px) + var(--safe-top) + 12px);
+  right: calc(var(--vv-right-gap, 0px) + var(--safe-right) + 14px);
   min-height: 44px;
   padding: 4px 13px;
   background: linear-gradient(#397293, #193647);
@@ -245,11 +252,11 @@
   }
   #battle-dialog #atlas #map-back,
   #battle-dialog #chapter-turn {
-    bottom: calc(var(--safe-bottom) + 50px);
+    bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 50px);
   }
   #battle-dialog #chapter-turn {
     top: auto;
-    left: calc(var(--safe-left) + 13px);
+    left: calc(var(--vv-left, 0px) + var(--safe-left) + 13px);
     right: auto;
     font-size: 14px;
     padding: 4px 9px;
@@ -257,10 +264,10 @@
 }
 @media (max-height: 420px) {
   #battle-dialog #chapter-turn {
-    top: calc(var(--safe-top) + 9px);
+    top: calc(var(--vv-top, 0px) + var(--safe-top) + 9px);
     bottom: auto;
     left: auto;
-    right: calc(var(--safe-right) + 10px);
+    right: calc(var(--vv-right-gap, 0px) + var(--safe-right) + 10px);
     font-size: 14px;
   }
 }

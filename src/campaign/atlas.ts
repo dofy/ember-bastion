@@ -58,11 +58,16 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     const br = document.getElementById('safe-probe-br')
     const sTL = tl ? getComputedStyle(tl) : null
     const sBR = br ? getComputedStyle(br) : null
+    const rootStyle = getComputedStyle(document.documentElement)
+    const vvTop = parseFloat(rootStyle.getPropertyValue('--vv-top')) || 0
+    const vvRight = parseFloat(rootStyle.getPropertyValue('--vv-right-gap')) || 0
+    const vvBottom = parseFloat(rootStyle.getPropertyValue('--vv-bottom-gap')) || 0
+    const vvLeft = parseFloat(rootStyle.getPropertyValue('--vv-left')) || 0
     return {
-      left: sTL ? parseFloat(sTL.width) || 0 : 0,
-      top: sTL ? parseFloat(sTL.height) || 0 : 0,
-      right: sBR ? parseFloat(sBR.width) || 0 : 0,
-      bottom: sBR ? parseFloat(sBR.height) || 0 : 0,
+      left: (sTL ? parseFloat(sTL.width) || 0 : 0) + vvLeft,
+      top: (sTL ? parseFloat(sTL.height) || 0 : 0) + vvTop,
+      right: (sBR ? parseFloat(sBR.width) || 0 : 0) + vvRight,
+      bottom: (sBR ? parseFloat(sBR.height) || 0 : 0) + vvBottom,
     }
   }
   function flagBounds(flag: HTMLButtonElement) {
@@ -132,20 +137,22 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     if (panel.hidden || !panel.clientWidth) return
     const { clientWidth: w, clientHeight: h } = chart
     limits = measureLimits()
+    const insets = readInsets()
+    const visibleHeight = Math.max(1, panel.clientHeight - insets.top - insets.bottom)
     // Leave room for the stars, chapter control, safe bottom and input hints at full pan.
     const panelRect = panel.getBoundingClientRect()
     const turnBox = visibleBox(turn)
     const bottomReserve =
       turnBox && turnBox.top > panelRect.top + panelRect.height * 0.5
         ? Math.ceil(panelRect.bottom - turnBox.top) + 86
-        : 173 + readInsets().bottom
+        : 173 + insets.bottom
     const low = turn.hidden
-      ? 0.74
+      ? Math.max(0.52, Math.min(0.74, (panel.clientHeight - insets.bottom - 90) / h))
       : Math.max(0.58, Math.min(0.74, (panel.clientHeight - bottomReserve) / h))
     const pins =
       panel.clientHeight > panel.clientWidth
         ? [point(0.32, low), point(0.69, (low + 0.28) / 2), point(0.32, 0.28)]
-        : panel.clientHeight <= 360
+        : visibleHeight <= 360
           ? [point(0.2, 0.54), point(0.5, 0.4), point(0.8, 0.52)]
           : [point(0.2, 0.58), point(0.5, 0.42), point(0.8, h < 320 ? 0.5 : 0.59)]
     const key = [w, h, devicePixelRatio, page, low, limits.x, limits.y].join('/')

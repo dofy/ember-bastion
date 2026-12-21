@@ -56,7 +56,7 @@
 /* Non-blocking SW update banner */
 #pwa-update-banner {
   top: var(--top, 14px);
-  left: 50%;
+  left: calc(50% + (var(--vv-left, 0px) - var(--vv-right-gap, 0px)) / 2);
   transform: translateX(-50%);
   z-index: 25;
   display: flex;
@@ -142,7 +142,7 @@
   #pwa-update-banner {
     top: var(--top, 9px);
     width: auto;
-    max-width: calc(100% - 340px - var(--safe-left) - var(--safe-right));
+    max-width: calc(var(--vv-width, 100%) - 340px - var(--safe-left) - var(--safe-right));
     flex-wrap: nowrap;
     gap: 8px;
     padding: 4px 6px 4px 10px;
@@ -165,8 +165,10 @@
   z-index: 30;
   display: grid;
   place-items: center;
-  padding: calc(var(--safe-top) + 16px) calc(var(--safe-right) + 16px) calc(var(--safe-bottom) + 16px)
-    calc(var(--safe-left) + 16px);
+  padding: calc(var(--vv-top, 0px) + var(--safe-top) + 16px)
+    calc(var(--vv-right-gap, 0px) + var(--safe-right) + 16px)
+    calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 16px)
+    calc(var(--vv-left, 0px) + var(--safe-left) + 16px);
   background: #0c1c26b8;
   pointer-events: auto;
 }

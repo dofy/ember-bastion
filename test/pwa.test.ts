@@ -103,13 +103,13 @@ test('manifest declares required PWA fields, /ember-bastion/ scope, and valid PN
   equal(manifest.name, '余烬堡垒 · Ember Bastion')
   equal(manifest.short_name, '余烬堡垒')
   equal(manifest.lang, 'zh-CN')
-  equal(manifest.display, 'fullscreen')
+  equal(manifest.display, 'standalone')
   deepEqual(manifest.display_override, ['fullscreen', 'standalone'])
   equal(manifest.orientation, 'any')
   equal(manifest.scope, '/ember-bastion/')
   equal(manifest.start_url, '/ember-bastion/')
-  equal(manifest.background_color.toLowerCase(), '#1e1714')
-  equal(manifest.theme_color.toLowerCase(), '#1e1714')
+  equal(manifest.background_color.toLowerCase(), '#140e0e')
+  equal(manifest.theme_color.toLowerCase(), '#140e0e')
 
   const icon192 = manifest.icons.find((i) => i.sizes === '192x192' && i.purpose === 'any')
   const icon512 = manifest.icons.find((i) => i.sizes === '512x512' && i.purpose === 'any')
@@ -393,6 +393,107 @@ test('Fullscreen API, iOS fallback, standalone detection, and resize without reb
   }
   equal(isStandalone(standaloneEnv), true)
   equal(await toggleFullscreen(standaloneEnv), 'standalone')
+})
+
+test('createFullscreenController listens to pageshow/load and runs rAF + 150ms + 400ms settle recalculations cleaned up on destroy', () => {
+  const docTarget = new FakeEventTarget()
+  const winTarget = new FakeEventTarget()
+  const rafQueue = new Map<number, () => void>()
+  let rafSeq = 0
+  const timers = new Map<number, { cb: () => void; ms: number }>()
+  let timerSeq = 0
+  const clearedTimers: number[] = []
+  const cancelledRafs: number[] = []
+
+  const doc: FullscreenDocumentLike = {
+    documentElement: {
+      style: { setProperty() {}, removeProperty() {} },
+      setAttribute() {},
+      removeAttribute() {},
+    },
+    addEventListener: (t, fn) => docTarget.addEventListener(t, fn),
+    removeEventListener: (t, fn) => docTarget.removeEventListener(t, fn),
+  }
+  const win: FullscreenWindowLike = {
+    innerWidth: 390,
+    innerHeight: 844,
+    addEventListener: (t, fn) => winTarget.addEventListener(t, fn),
+    removeEventListener: (t, fn) => winTarget.removeEventListener(t, fn),
+    requestAnimationFrame: (cb) => {
+      const id = ++rafSeq
+      rafQueue.set(id, cb)
+      return id
+    },
+    cancelAnimationFrame: (id) => {
+      cancelledRafs.push(id)
+      rafQueue.delete(id)
+    },
+    setTimeout: (cb, ms) => {
+      const id = ++timerSeq
+      timers.set(id, { cb, ms })
+      return id
+    },
+    clearTimeout: (id) => {
+      clearedTimers.push(id)
+      timers.delete(id)
+    },
+  }
+
+  let resizes = 0
+  const controller = createFullscreenController({
+    doc,
+    win,
+    onResize: () => {
+      resizes++
+    },
+  })
+
+  // Initial mount schedules rAF + 150ms + 400ms settle passes
+  equal(resizes, 0)
+  equal(rafQueue.size, 1)
+  deepEqual(
+    Array.from(timers.values()).map((t) => t.ms),
+    [150, 400],
+  )
+  for (const [id, fn] of Array.from(rafQueue)) {
+    rafQueue.delete(id)
+    fn()
+  }
+  for (const [id, t] of Array.from(timers)) {
+    timers.delete(id)
+    t.cb()
+  }
+  equal(resizes, 3)
+
+  // load triggers immediate resize + rAF (no delayed timers)
+  winTarget.dispatch('load')
+  equal(resizes, 4)
+  equal(rafQueue.size, 1)
+  equal(timers.size, 0)
+  for (const [id, fn] of Array.from(rafQueue)) {
+    rafQueue.delete(id)
+    fn()
+  }
+  equal(resizes, 5)
+
+  // pageshow triggers immediate resize + rAF + 150ms + 400ms settle passes
+  winTarget.dispatch('pageshow')
+  equal(resizes, 6)
+  equal(rafQueue.size, 1)
+  deepEqual(
+    Array.from(timers.values()).map((t) => t.ms),
+    [150, 400],
+  )
+
+  // destroy cancels all pending rAF & timers and detaches listeners
+  controller.destroy()
+  equal(rafQueue.size, 0)
+  equal(timers.size, 0)
+  ok(cancelledRafs.length >= 1)
+  ok(clearedTimers.length >= 2)
+  winTarget.dispatch('pageshow')
+  winTarget.dispatch('load')
+  equal(resizes, 6)
 })
 
 test('openTip sets isTipOpen() true before onBeforeTipOpen and preserves/restores pause state on close', async () => {

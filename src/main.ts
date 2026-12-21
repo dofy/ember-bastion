@@ -73,11 +73,16 @@ document.body.append(safeProbeTL, safeProbeBR)
 function readSafeInsets(): ResolvedSafeInsets {
   const tl = getComputedStyle(safeProbeTL)
   const br = getComputedStyle(safeProbeBR)
+  const rootStyle = getComputedStyle(document.documentElement)
+  const vvTop = parseFloat(rootStyle.getPropertyValue('--vv-top')) || 0
+  const vvRight = parseFloat(rootStyle.getPropertyValue('--vv-right-gap')) || 0
+  const vvBottom = parseFloat(rootStyle.getPropertyValue('--vv-bottom-gap')) || 0
+  const vvLeft = parseFloat(rootStyle.getPropertyValue('--vv-left')) || 0
   return {
-    top: parseFloat(tl.height) || 0,
-    right: parseFloat(br.width) || 0,
-    bottom: parseFloat(br.height) || 0,
-    left: parseFloat(tl.width) || 0,
+    top: (parseFloat(tl.height) || 0) + vvTop,
+    right: (parseFloat(br.width) || 0) + vvRight,
+    bottom: (parseFloat(br.height) || 0) + vvBottom,
+    left: (parseFloat(tl.width) || 0) + vvLeft,
   }
 }
 const byId = (id: string) => document.getElementById(id)!

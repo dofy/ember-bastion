@@ -358,9 +358,9 @@ export async function assertFullBleed(page, { width, height, insets, scene, labe
   assert(stageSelector, `Unknown scene: ${scene}`)
 
   const geom = await page.evaluate(
-    ({ stageSelector, scene, safe }) => {
-      const vw = window.innerWidth
-      const vh = window.innerHeight
+    ({ stageSelector, scene, safe, expectedWidth, expectedHeight }) => {
+      const vw = Math.max(window.innerWidth, expectedWidth)
+      const vh = Math.max(window.innerHeight, expectedHeight)
       const mainRect = document.querySelector('main')?.getBoundingClientRect()
       const stageRect = document.querySelector(stageSelector)?.getBoundingClientRect()
       const chartRect = scene === 'atlas' ? document.querySelector('#chart')?.getBoundingClientRect() : null
@@ -376,7 +376,7 @@ export async function assertFullBleed(page, { width, height, insets, scene, labe
           : scene === 'intro'
             ? '.intro-act-badge,#intro-skip,.intro-subtitle,#intro-progress'
             : scene === 'title'
-              ? '.title-crest,.title-heading,#title-start,#title-briefing,#title-replay,#audio-toggle,#fullscreen-btn'
+              ? '.title-crest,.title-heading,#title-start,#title-briefing,#title-replay,#title-footer,#audio-toggle,#fullscreen-btn'
               : scene === 'atlas'
                 ? '#atlas h2,#tally,#map-back,#chapter-turn,#chart [data-stage]'
                 : 'header,#pause,#audio-toggle,#fullscreen-btn,#summon,#incoming,#incoming-pill,#scout,#powers button,#level,#cancel,output'
@@ -416,7 +416,7 @@ export async function assertFullBleed(page, { width, height, insets, scene, labe
         hudCount: hudBoxes.length,
       }
     },
-    { stageSelector, scene, safe },
+    { stageSelector, scene, safe, expectedWidth: width, expectedHeight: height },
   )
 
   assert(geom.mainRect, `${label} ${scene}: missing <main>`)

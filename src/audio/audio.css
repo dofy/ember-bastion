@@ -60,7 +60,7 @@
   top: calc(100% + 8px);
   right: -52px;
   width: min(278px, calc(var(--vv-width, 100vw) - 20px - var(--safe-left) - var(--safe-right)));
-  max-height: calc(var(--vv-height, 100dvh) - var(--top, 14px) - var(--safe-bottom) - 60px);
+  max-height: calc(var(--vv-height, 100dvh) - var(--safe-top) - var(--pad-top, 14px) - var(--safe-bottom) - 60px);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 12px 14px 14px;
@@ -331,7 +331,7 @@
 
 :root[data-vv-short='true'] #audio-panel {
   top: calc(100% + 4px);
-  max-height: calc(var(--vv-height, 100dvh) - var(--top, 9px) - var(--safe-bottom) - 56px);
+  max-height: calc(var(--vv-height, 100dvh) - var(--safe-top) - var(--pad-top, 9px) - var(--safe-bottom) - 56px);
   padding: 6px 10px 8px;
 }
 :root[data-vv-short='true'] .audio-panel-head {

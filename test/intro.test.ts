@@ -13,6 +13,7 @@ import {
   createSplashController,
   createSplashGestureGuard,
   createSplashKeyGuard,
+  formatTitleBuildFooter,
   getIntroBeat,
   hasSeenIntro,
   INTRO_ACTS,
@@ -22,11 +23,13 @@ import {
   isSplashActivatingKey,
   markIntroSeen,
   resolveInitialScene,
+  resolveTitleBuildInfo,
   SHORT_LANDSCAPE_CASTLE_SHIFT_PX,
   SPLASH_CLICK_SWALLOW_MS,
   SPLASH_FADE_MS,
   SPLASH_ID_SWALLOW_MS,
   summarizeSaveProgress,
+  TITLE_COPYRIGHT,
   type IntroStorageLike,
 } from '../src/intro/index.ts'
 import { fresh } from '../src/save/schema.ts'
@@ -1050,6 +1053,25 @@ test('splash key guard quarantines splash/exiting keys across repeat keydown & p
   // 6. Untrusted synthetic events never mutate quarantine
   equal(keyGuard.onKeyDown({ code: 'Enter', key: 'Enter', isTrusted: false }, { visible: true, exiting: false }), 'pass')
   equal(keyGuard.getQuarantinedCount(), 0)
+})
+
+test('formatTitleBuildFooter formats version + short SHA + copyright and degrades cleanly without SHA', () => {
+  equal(TITLE_COPYRIGHT, '© 2026 Ember Bastion')
+  equal(formatTitleBuildFooter('0.0.0', 'c9faf6f'), 'v0.0.0 · c9faf6f · © 2026 Ember Bastion')
+  equal(
+    formatTitleBuildFooter('v1.2.3', 'C9FAF6FC73BA9C802F5F12BA315652899005D899'),
+    'v1.2.3 · c9faf6f · © 2026 Ember Bastion',
+  )
+  equal(formatTitleBuildFooter('0.0.0'), 'v0.0.0 · © 2026 Ember Bastion')
+  equal(formatTitleBuildFooter('0.0.0', ''), 'v0.0.0 · © 2026 Ember Bastion')
+  equal(formatTitleBuildFooter('0.0.0', '   '), 'v0.0.0 · © 2026 Ember Bastion')
+  equal(formatTitleBuildFooter('0.0.0', 'not-a-sha'), 'v0.0.0 · © 2026 Ember Bastion')
+  equal(formatTitleBuildFooter(''), 'v0.0.0 · © 2026 Ember Bastion')
+
+  // Safe fallback when executed directly in Node without Vite define
+  const info = resolveTitleBuildInfo()
+  ok(info.version.length > 0)
+  equal(typeof info.buildSha, 'string')
 })
 
 test('originality guard: src/intro contains zero Tolkien names or external media requests', async () => {
