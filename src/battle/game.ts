@@ -5,7 +5,8 @@ import { Warden, approach, heroId, type Power } from './hero.ts'
 import { applyPower, guards, updatePowers, type Lava, type Meteor, type Reinforcements } from './abilities.ts'
 import type { BattleEvent, BattleEventListener, DamageSource } from './events.ts'
 import { foes, isBoss, towers, type FoeKind, type TowerKind } from './roster.ts'
-import { approachLength, approachProgress, approachSeconds } from './path.ts'
+import { step } from '../clock.ts'
+import { approachProgress, approachSeconds } from './path.ts'
 
 import { first, prepare, type Mission, type Orders, type Progress } from '../campaign/rules.ts'
 
@@ -118,6 +119,7 @@ export class Battle {
   ice: { from: Point; target: Tower; remaining: number } | null = null
   readonly built = new Map<Site['id'], Tower>()
   // Only enemies past the line participate in combat, even in area queries.
+  private lead = 0
   readonly approaching: { enemy: Enemy; remaining: number }[] = []
   enemies: Enemy[] = []
   shots: Shot[] = []
@@ -248,6 +250,8 @@ export class Battle {
     this.wave++
     this.spawned = 0
     this.untilSpawn = 0
+    if (this.wave === 1) this.lead = approachSeconds
+    this.stageApproach()
     const boss = this.mission.waves[this.wave - 1]!.units.some(isBoss)
     this.emit({ type: 'wave.start', wave: this.wave, ...(boss ? { isBoss: true } : {}) })
     return true
@@ -257,38 +261,55 @@ export class Battle {
     this.effects.push({ pos, kind, age: 0, value, ...(from ? { from } : {}) })
   }
 
-  private spawn(kind: FoeKind) {
+  private prepareEnemy(kind: FoeKind): Enemy {
     const id = ++this.sequence
     const lane = [0, 10, -10, 5, -5][id % 5]!
     const maxHp = Math.round(foes[kind].hp * this.mission.hpScale)
-    const enemy = {
+    return {
       kind,
       id,
       lane,
-      pos: this.field.onRoad(-approachLength, lane),
-      progress: -approachLength,
+      pos: this.field.onRoad(0, lane),
+      progress: 0,
       hp: maxHp,
       maxHp,
       attack: 0,
       heal: 1.75,
       hit: 0,
     }
-    this.approaching.push({ enemy, remaining: approachSeconds })
   }
 
-  private advanceApproach(dt: number) {
-    // Equal travel times preserve FIFO order, including overlapping early waves.
-    while (this.approaching.length && this.approaching[0]!.remaining <= dt + 1e-9) {
-      const { enemy } = this.approaching.shift()!
-      enemy.progress = 0
-      enemy.pos = this.field.onRoad(0, enemy.lane)
-      this.enemies.push(enemy)
-    }
-    for (const arrival of this.approaching) {
-      const { enemy } = arrival
-      arrival.remaining -= dt
-      enemy.progress = approachProgress(arrival.remaining, foes[enemy.kind].speed)
-      enemy.pos = this.field.onRoad(enemy.progress, enemy.lane)
+  get entryElapsed() {
+    return this.wave ? approachSeconds - this.lead : 0
+  }
+
+  // Look ahead from the original spawn clock. An early call can release the
+  // next wave one tick after the last unit, so its front must already be
+  // waiting just short of the line. Hold the formation until the actual call.
+  private stageApproach() {
+    const current = this.wave - 1
+    const waiting = this.spawned === this.mission.waves[current]!.units.length
+    let offset = waiting ? 0 : this.lead + this.untilSpawn
+    let count = 0
+    for (let w = current; w < this.mission.waves.length; w++) {
+      const wave = this.mission.waves[w]!
+      const start = w === current ? this.spawned : 0
+      for (let i = start; i < wave.units.length; i++) {
+        if (offset > approachSeconds) return
+        const remaining = Math.max(step, offset)
+        const arrival = (this.approaching[count] ??= {
+          enemy: this.prepareEnemy(wave.units[i]!),
+          remaining,
+        })
+        arrival.remaining = remaining
+        const { enemy } = arrival
+        enemy.progress = approachProgress(remaining, foes[enemy.kind].speed)
+        enemy.pos = this.field.onRoad(enemy.progress, enemy.lane)
+        count++
+        // At a wave boundary the call resets untilSpawn to zero. The front
+        // is already clamped one step short, so don't add that step twice.
+        if (i + 1 < wave.units.length) offset += wave.gap
+      }
     }
   }
 
@@ -463,6 +484,13 @@ export class Battle {
 
   update(dt: number) {
     if (this.ended) return
+    // The first march is presentation time only. Never advance cooldowns,
+    // wave rewards, allied movement or the combat clock during this lead.
+    if (this.lead > 0) {
+      this.lead = this.lead <= dt + 1e-9 ? 0 : this.lead - dt
+      this.stageApproach()
+      return
+    }
     this.time += dt
     this.effects = this.effects.filter((e) => (e.age += dt) < 0.65)
     if (this.untilWave > 0) {
@@ -472,7 +500,11 @@ export class Battle {
     }
     const wave = this.mission.waves[this.wave - 1]
     if (wave && this.spawned < wave.units.length && (this.untilSpawn -= dt) <= 0) {
-      this.spawn(wave.units[this.spawned++]!)
+      const { enemy } = this.approaching.shift()!
+      this.spawned++
+      enemy.progress = 0
+      enemy.pos = this.field.onRoad(0, enemy.lane)
+      this.enemies.push(enemy)
       this.untilSpawn += wave.gap
       if (this.spawned === wave.units.length && this.wave < this.mission.waves.length) this.untilWave = 12
     }
@@ -499,7 +531,7 @@ export class Battle {
     }
     updatePowers(this, dt, blocked)
     this.march(dt, blocked)
-    this.advanceApproach(dt)
+    if (wave) this.stageApproach()
     if (this.lives === 0) {
       this.phase = 'lost'
       this.emit({ type: 'battle.lose', wave: this.wave })

@@ -4,7 +4,6 @@
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { isDeepStrictEqual } from 'node:util'
 import { Battle } from '../src/battle/game.ts'
 import { approachSeconds } from '../src/battle/path.ts'
 import { step } from '../src/clock.ts'
@@ -15,6 +14,14 @@ import { purchases as frost } from '../test/frost-plans.ts'
 if (!process.argv[2]) throw Error('Expected a directory containing the archived pre-entry src tree')
 const { Battle: Before } = await import(pathToFileURL(resolve(process.argv[2], 'src/battle/game.ts')))
 const campaignStars = Object.fromEntries(Object.keys(stages).map((id) => [id, 3]))
+const waits = [17, 120, 360, 719]
+
+function shouldCall(policy, wave, waiting, decision, stage) {
+  if (!wave || policy === 'earliest') return true
+  if (policy === 'fixed') return decision && stage !== 'stage-01'
+  if (policy === 'successive') return waiting === waits[(wave - 1) % waits.length]
+  return false
+}
 
 function purchases({ stage, mode }) {
   if (stage >= 'stage-04') return frost(stage, mode)
@@ -28,17 +35,23 @@ function purchases({ stage, mode }) {
   return price(plan)
 }
 
-function run(Engine, order, defend, replay) {
+function run(Engine, order, defend, policy, replay) {
   const { stage, mode, difficulty } = order
   const heroXp = stage >= 'stage-04' ? 50 : stage === 'stage-01' && mode === 'campaign' ? 0 : 20
   const plan = defend ? purchases(order) : []
   const launches = []
+  const rewards = []
+  const skills = []
   const actions = []
   let firstHit, firstKill
+  let waiting = 0
   let bonus = 0
   let tick = 0
   const game = new Engine((event) => {
-    if (event.type === 'wave.start') launches.push(tick)
+    if (event.type === 'wave.start') {
+      launches.push(tick)
+      waiting = 0
+    }
     if (event.type === 'enemy.hit') firstHit ??= tick
     if (event.type === 'enemy.death') firstKill ??= tick
   }, order, { heroXp, campaignStars })
@@ -47,14 +60,15 @@ function run(Engine, order, defend, replay) {
     if (success) actions.push({ tick, method, args })
     return success
   }
-  // Two controls: the live purchase policy, and the original successful
-  // commands at identical combat ticks. Wave calls stay on the launch clock.
+  // Keep the original wall-time polling intervals, including the opening.
+  // Independently replay successful orders at their original combat ticks.
   for (; tick < 300 / step && !game.ended; tick++) {
     while (replay?.length && tick === replay[0].tick + approachSeconds / step) {
       const { method, args } = replay.shift()
       assert(execute(method, ...args))
     }
-    if (tick % (stage === 'stage-01' ? 60 : 180) === 0) {
+    const decision = tick % (stage === 'stage-01' ? 60 : 180) === 0
+    if (decision) {
       if (!replay && defend && difficulty === 'veteran' && stage >= 'stage-04') {
         for (const tower of game.built.values()) if (tower.frozen) assert(execute('thaw', tower.site.id))
         const target = game.enemies.find((e) => e.kind === 'boss_skarg') ?? game.enemies[0]
@@ -66,18 +80,26 @@ function run(Engine, order, defend, replay) {
         assert(execute(build ? 'build' : 'upgrade', id, action))
         if (stage === 'stage-01' && tick > 0) break
       }
-      if (game.canLaunch && (!tick || stage !== 'stage-01')) {
+    }
+    if (game.canLaunch) {
+      if (shouldCall(policy, game.wave, waiting, decision, stage)) {
+        rewards.push({ waiting, remaining: game.untilWave, bonus: game.bonus })
         bonus += game.bonus
         assert(game.launch())
-      }
+      } else waiting++
     }
     game.update(step)
+    for (const { kind, roar, throwIce, hammer } of game.enemies) {
+      if (roar === 7) skills.push({ tick, kind, skill: 'roar' })
+      if (throwIce === 5) skills.push({ tick, kind, skill: 'ice' })
+      if (hammer === 6) skills.push({ tick, kind, skill: 'hammer' })
+    }
   }
   const { phase, lives, kills, gold, patrolKills } = game
   const spent = [...game.built.values()].reduce((sum, tower) => sum + tower.spent, 0)
   return {
-    phase, lives, kills, gold, spent, bonus, xp: game.hero.xp, patrolKills, launches,
-    firstHit, firstKill, ticks: tick, actions,
+    phase, lives, kills, gold, spent, bonus, xp: game.hero.xp, patrolKills, launches, time: game.time,
+    rewards, skills, firstHit, firstKill, ticks: tick, actions,
   }
 }
 
@@ -87,33 +109,38 @@ for (const stage of Object.keys(stages)) {
     for (const difficulty of mode === 'campaign' ? ['casual', 'normal', 'veteran'] : ['normal']) {
       for (const defend of [true, false]) {
         const order = { stage, mode, difficulty }
-        const before = run(Before, order, defend)
-        const after = run(Battle, order, defend)
-        const aligned = defend ? run(Battle, order, true, [...before.actions]) : undefined
-        const changed = Object.keys(before).filter((key) => !isDeepStrictEqual(before[key], after[key]))
-        rows.push({ ...order, defend, before, after, aligned, changed })
+        const policies = ['fixed']
+        if (difficulty === 'normal' && mode !== 'heroic') policies.push('earliest', 'successive', 'auto')
+        for (const policy of policies) {
+          const before = run(Before, order, defend, policy)
+          const after = run(Battle, order, defend, policy)
+          const aligned = run(Battle, order, defend, policy, [...before.actions])
+          rows.push({ ...order, defend, policy, before, after, aligned })
+        }
       }
     }
   }
 }
 console.log(JSON.stringify(rows, null, 2))
-for (const { before, after, defend, difficulty, aligned } of rows) {
-  assert.equal(before.phase, defend ? 'won' : 'lost')
-  assert.equal(after.phase, before.phase)
-  if (!defend) continue
-  assert.deepEqual(after.launches, before.launches)
-  assert.equal(after.bonus, before.bonus)
-  const delay = approachSeconds / step
-  if (difficulty === 'normal') {
-    for (const key of ['lives', 'kills', 'gold', 'spent', 'xp']) assert.equal(after[key], before[key])
-    assert.equal(after.firstHit, before.firstHit + delay)
-    assert.equal(after.firstKill, before.firstKill + delay)
-  }
-  assert.deepEqual(aligned, {
+const delay = approachSeconds / step
+const later = (tick) => tick === undefined ? undefined : tick + delay
+for (const { before, after, defend, policy, aligned } of rows) {
+  if (policy === 'fixed' || !defend) assert.equal(before.phase, defend ? 'won' : 'lost')
+  assert(['won', 'lost'].includes(before.phase))
+  const expected = {
     ...before,
-    firstHit: before.firstHit + delay,
-    firstKill: before.firstKill + delay,
+    launches: before.launches.map((t) => t ? later(t) : 0),
+    skills: before.skills.map((skill) => ({ ...skill, tick: later(skill.tick) })),
+    firstHit: later(before.firstHit),
+    firstKill: later(before.firstKill),
     ticks: before.ticks + delay,
-    actions: before.actions.map((action) => ({ ...action, tick: action.tick + delay })),
+  }
+  assert.deepEqual(after, {
+    ...expected,
+    actions: before.actions.map((action) => ({ ...action, tick: action.tick ? later(action.tick) : 0 })),
+  })
+  assert.deepEqual(aligned, {
+    ...expected,
+    actions: before.actions.map((action) => ({ ...action, tick: later(action.tick) })),
   })
 }

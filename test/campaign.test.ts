@@ -43,6 +43,8 @@ test('the first wave uses difficulty HP for spawning and shaman healing', () => 
     equal(enemy.maxHp, hp)
     equal(enemy.hp, hp)
     for (let i = 1; i < approachSeconds / step; i++) game.update(step)
+    equal(game.enemies.length, 0)
+    game.update(step)
     equal(game.enemies[0], enemy)
     enemy.hp--
     game.enemies.push({ ...enemy, hp: foes.shaman.hp, kind: 'shaman', heal: 0, id: 2 })
@@ -129,6 +131,8 @@ test('an overrun post moves the returning hero out of reach and clears the old o
   const game = new Battle()
   game.launch()
   for (let i = 0; i < approachSeconds / step; i++) game.update(step)
+  equal(game.enemies.length, 0)
+  game.update(step)
   const enemy = game.enemies[0]!
   const h = game.hero
   enemy.pos = h.pos

@@ -457,7 +457,7 @@ function render(alpha = 0) {
   ctx.resetTransform()
   ctx.drawImage(cache, 0, 0)
   transform(ctx)
-  const t = reduced.matches ? 0 : game.time + alpha * step
+  const t = reduced.matches ? 0 : game.time + game.entryElapsed + alpha * step
   motion(ctx, view, t, game.field)
   const age = discoveries.age
   scenery(ctx, spots, discoveries, age, t, reduced.matches, view.portrait)

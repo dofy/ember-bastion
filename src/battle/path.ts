@@ -1,7 +1,7 @@
 import { distance, point, route, type Point } from '../world.ts'
 
-// The old road origin is still the combat line. All units spend the same time
-// on the straight approach so mixed waves keep their order and exact gaps.
+// The old road origin is still the combat line. March toward it for three
+// seconds of movement, with any wait for a wave call separate from travel.
 export const approachSeconds = 3
 export const approachLength = 360
 
