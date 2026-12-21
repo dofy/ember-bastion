@@ -1,6 +1,6 @@
 import type { Field } from '../campaign/fields.ts'
 import { landmarks } from '../campaign/discoveries.ts'
-import { distance, point, spawn, type View } from '../world.ts'
+import { defaultHudObstacles, distance, point, spawn, type Point, type View } from '../world.ts'
 import { Brush, ink, random, shade } from './brush.ts'
 import { approachOuterX, ribbon } from './ground.ts'
 
@@ -19,7 +19,7 @@ function fault(b: Brush, x: number, y: number, scale: number, angle: number) {
   }, angle)
 }
 
-export function calderaFloor(b: Brush, f: Field, reach: number, left: number) {
+export function calderaFloor(b: Brush, f: Field, reach: number, v: View) {
   const r = random(seed(f))
   b.c.fillStyle = '#443c40'
   b.c.fillRect(-reach, -reach, reach * 3, reach * 3)
@@ -52,7 +52,15 @@ export function calderaFloor(b: Brush, f: Field, reach: number, left: number) {
     fault(b, 604, 728, 1.4, -0.14)
   }
   const route = [...Array.from({ length: 185 }, (_, i) => point(spawn.x - (185 - i) * 4, spawn.y)), ...f.route]
-  route[0]!.x = approachOuterX(reach, left)
+  route[0]!.x = approachOuterX(reach, v.visible.left)
+  if (v.portrait && (f.theme === 'cinderrock' || f.theme === 'forgegate')) {
+    // In portrait +X projects up. Ease the painted layers under the arch, preserving the approach tangent.
+    for (let i = route.length - 1; i >= 0; i--) {
+      const p = route[i]!, u = 1 - distance(p, f.gate) / 84
+      if (u <= 0) break
+      route[i] = point(p.x + 34 * u ** 3, p.y)
+    }
+  }
   b.path(ribbon(route, 34, 4, 107), '#453938', '#2e272b', 4)
   b.path(ribbon(route, 29, 3, 117), '#6b5d5b')
   b.path(ribbon(route, 18, 6, 127), '#87746b')
@@ -81,6 +89,8 @@ function column(b: Brush, height: number, lit: boolean) {
   })
 }
 
+const fortScale = 0.91, stackX = 68, rimY = -167
+
 function stronghold(b: Brush, field: Field) {
   const forge = field.theme === 'forgegate', royal = field.theme === 'throne'
   b.oval(11, 2, 124, 23, shade)
@@ -105,11 +115,11 @@ function stronghold(b: Brush, field: Field) {
       b.path('M81 -39L98 -36M84 -27L102 -23', null, '#c6935e', 4)
     }
   })
-  for (const s of [-1, 1]) b.at(68 * s, 0, 1, () => {
+  for (const s of [-1, 1]) b.at(stackX * s, 0, 1, () => {
     column(b, forge ? 147 : royal ? 136 : 114, true)
     if (forge) {
       b.path('M-22 -145L-20 -167 19 -167 22 -145Z', '#8e5237', ink, 3)
-      b.oval(0, -167, 20, 6, '#ff852e', ink, 3)
+      b.oval(0, rimY, 20, 6, '#ff852e', ink, 3)
       b.glow(0, -170, 33, '#ff8c355f')
     } else {
       b.path('M-20 -105L-8 -149 7 -132 19 -103Z', '#40323c', ink, 3)
@@ -156,7 +166,34 @@ export function calderaRim(b: Brush, v: View, f: Field) {
         b.path('M-18 -46L-9 -33 -6 -19Z', '#ffac3d')
       }
     })
-  b.at(gate.x, gate.y, 0.91, () => stronghold(b, f))
+  b.at(gate.x, gate.y, fortScale, () => stronghold(b, f))
+}
+
+export function forgeSmoke(b: Brush, v: View, gate: Point, t: number) {
+  const { header, utility } = defaultHudObstacles(v)
+  const scale = fortScale * v.scale
+  const y = gate.y + rimY * fortScale
+  // HUD bounds include a 3px shadow; the narrow resource bar has no 44px speed button.
+  const headerEdge = header.bottom - (v.width <= 500 ? 11 : 3)
+  for (const side of [-1, 1]) {
+    const x = gate.x + side * stackX * fortScale
+    const center = v.left + x * v.scale
+    const limit = center + 26 * scale >= utility.left ? utility.bottom - 3
+      : center - 26 * scale <= header.right ? headerEdge : v.safe.top
+    // Keep the base attached behind the controls even if they already cover the rim.
+    const height = Math.max(16, Math.min(72, (v.top + y * v.scale - limit) / scale))
+    b.at(x, y, fortScale, () => {
+      b.c.scale(Math.min(1, 0.45 + height / 100), height / 72)
+      const phase = 1.9 * t + side
+      const curl = 6 * Math.sin(phase), drift = 10 * Math.sin(phase - 1.6)
+      b.path(`M-10 1C-8 -15 ${curl - 20} -18 ${curl - 13} -34
+        S${drift - 23} -57 ${drift - 14} -72H${drift + 16}
+        C${drift + 6} -55 ${curl + 24} -50 ${curl + 14} -32S12 -11 10 1Z`,
+        b.gradient(0, -72, '#ffc48f85', '#c9b4a879', '#988a903d', '#8a818b00'))
+      b.path(`M-5 0Q-8 -13 ${curl - 4} -26T${drift} -59Q${curl + 12} -38 5 0Z`,
+        b.gradient(0, -59, '#fff0bd9c', '#edd7c255', '#c5b6b300'))
+    })
+  }
 }
 
 export function sparks(b: Brush, v: View, f: Field, t: number) {

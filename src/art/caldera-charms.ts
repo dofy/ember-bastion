@@ -46,8 +46,16 @@ export function calderaCharm(b: Brush, key: Key, t: number, progress: number, wa
       }, t ? 0.33 : 0)
       break
     case 'eagles':
-      for (const i of [-1, 0, 1]) b.oval(i * 21, Math.abs(i) * 6, 24, 13, '#92838b', '#4e404a')
+      b.at(0, 0, 1, () => {
+        b.c.scale(1, 0.32)
+        b.glow(-12, 11, 69, '#d4a99926')
+        b.glow(23, -17, 58, '#bca8aa22')
+      })
       if (wave < 4) return
+      b.path('M-67 7Q-46 6 -35 -4Q-28 -10 -17 -8Q-5 -24 19 -15Q27 -10 54 -12Q24 -3 -4 -2Z',
+        b.gradient(-20, 27, '#83697800', '#b9a4a3ad', '#ffd99cba'))
+      b.path('M-50 11Q-23 8 -5 3Q13 -3 30 1Q40 -3 66 -1Q45 1 38 8Q24 19 -3 15Q-23 18 -50 11Z',
+        b.gradient(0, 18, '#efd4b2ba', '#87708065', '#75616e00'))
       b.glow(0, 0, 42, '#ffd036b3')
       b.path('M-31 6L3 -7 -3 0 27 -4', null, gold, 5)
       if (t) {
