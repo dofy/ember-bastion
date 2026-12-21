@@ -185,6 +185,14 @@ test('CSS stage is full-bleed inset:0 with dual single-side probes, unified --sa
   ok(introCss.includes('var(--vv-top, 0px) + var(--safe-top)'), 'title/splash content must combine --vv-top + --safe-top padding')
   ok(introCss.includes('var(--vv-bottom-gap, 0px) + var(--safe-bottom)'), 'title/splash content & footer must combine --vv-bottom-gap + --safe-bottom')
   ok(introCss.includes('.title-footer'), 'intro.css must style .title-footer')
+  ok(
+    /@media \(orientation: landscape\)\s*\{\s*:root\[data-vv-compact-h='true'\]/.test(introCss),
+    'landscape vv-compact-h title/footer overrides must be scoped to @media (orientation: landscape) to stay symmetric with input.css',
+  )
+  ok(
+    /@media \(orientation: portrait\)\s*\{\s*:root\[data-vv-compact-h='true'\]/.test(introCss),
+    'portrait vv-compact-h must have dedicated stacked layout rules for title content and footer',
+  )
   const splashContent = introCss.match(/\.splash-content\s*\{[^}]*\}/)?.[0] ?? ''
   ok(splashContent.includes('var(--safe-top)'), '.splash-content must apply --safe-top padding')
   ok(splashContent.includes('var(--safe-bottom)'), '.splash-content must apply --safe-bottom padding')

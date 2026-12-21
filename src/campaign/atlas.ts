@@ -53,6 +53,7 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     return button
   })
   let painted = ''
+  let lastInsetsKey = ''
   function readInsets() {
     const tl = document.getElementById('safe-probe-tl')
     const br = document.getElementById('safe-probe-br')
@@ -69,6 +70,9 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
       right: (sBR ? parseFloat(sBR.width) || 0 : 0) + vvRight,
       bottom: (sBR ? parseFloat(sBR.height) || 0 : 0) + vvBottom,
     }
+  }
+  function formatInsetsKey(insets: ReturnType<typeof readInsets>): string {
+    return `${insets.top}/${insets.right}/${insets.bottom}/${insets.left}`
   }
   function flagBounds(flag: HTMLButtonElement) {
     const b = flag.getBoundingClientRect()
@@ -118,7 +122,7 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     const { safeRect, markers, avoidBoxes } = panContext()
     return computeAtlasPanClamp(next, limits, safeRect, markers, avoidBoxes)
   }
-  function reclamp() {
+  function applyReclamp() {
     if (panel.hidden || !panel.clientWidth) return
     limits = measureLimits()
     const { safeRect, markers, avoidBoxes } = panContext()
@@ -133,22 +137,32 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
       chart.style.transform = pan.x || pan.y ? 'translate(' + pan.x + 'px,' + pan.y + 'px)' : ''
     }
   }
+  function reclamp() {
+    if (panel.hidden || !panel.clientWidth) return
+    const insetsKey = formatInsetsKey(readInsets())
+    if (insetsKey !== lastInsetsKey) {
+      layout()
+      return
+    }
+    applyReclamp()
+  }
   function layout() {
     if (panel.hidden || !panel.clientWidth) return
     const { clientWidth: w, clientHeight: h } = chart
     limits = measureLimits()
     const insets = readInsets()
+    lastInsetsKey = formatInsetsKey(insets)
     const visibleHeight = Math.max(1, panel.clientHeight - insets.top - insets.bottom)
     // Leave room for the stars, chapter control, safe bottom and input hints at full pan.
     const panelRect = panel.getBoundingClientRect()
     const turnBox = visibleBox(turn)
     const bottomReserve =
-      turnBox && turnBox.top > panelRect.top + panelRect.height * 0.5
+      turnBox && turnBox.top > panelRect.top + insets.top + visibleHeight * 0.5
         ? Math.ceil(panelRect.bottom - turnBox.top) + 86
         : 173 + insets.bottom
     const low = turn.hidden
-      ? Math.max(0.52, Math.min(0.74, (panel.clientHeight - insets.bottom - 90) / h))
-      : Math.max(0.58, Math.min(0.74, (panel.clientHeight - bottomReserve) / h))
+      ? Math.max(0.48, Math.min(0.74, (panel.clientHeight - insets.bottom - 130) / h))
+      : Math.max(0.48, Math.min(0.74, (panel.clientHeight - bottomReserve) / h))
     const pins =
       panel.clientHeight > panel.clientWidth
         ? [point(0.32, low), point(0.69, (low + 0.28) / 2), point(0.32, 0.28)]
@@ -168,7 +182,7 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
       flag.style.left = p.x * 100 + '%'
       flag.style.top = p.y * 100 + '%'
     })
-    reclamp()
+    applyReclamp()
   }
   const resize = new ResizeObserver(layout)
   resize.observe(panel)

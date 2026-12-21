@@ -745,18 +745,6 @@ main:is([data-input='keys'], [data-input='gamepad'])
     justify-content: space-between;
     gap: 6px;
   }
-  main:is([data-input='keys'], [data-input='gamepad']) .title-content {
-    padding-bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 37px);
-  }
-  .title-footer,
-  main:is([data-input='keys'], [data-input='gamepad']) .title-footer {
-    left: calc(var(--vv-left, 0px) + var(--safe-left) + 12px);
-    right: auto;
-    bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 8px);
-    font-size: 10.5px;
-    text-align: left;
-    white-space: nowrap;
-  }
   .title-brand {
     gap: 2px;
     padding: 4px 14px 6px;
@@ -798,23 +786,104 @@ main:is([data-input='keys'], [data-input='gamepad'])
   }
 }
 
-/* Visual-viewport compact height (e.g. Safari toolbar on landscape) mirrors max-height: 480px */
-:root[data-vv-compact-h='true'] .title-content,
-:root[data-vv-compact-h='true'] main:is([data-input='keys'], [data-input='gamepad']) .title-content {
-  padding: calc(var(--vv-top, 0px) + var(--safe-top) + 8px)
-    calc(var(--vv-right-gap, 0px) + var(--safe-right) + 10px)
-    calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 37px)
-    calc(var(--vv-left, 0px) + var(--safe-left) + 10px);
-  gap: 6px;
+/* Short landscape (max-height: 480px or landscape vv-compact-h): dock footer bottom-left while #input-hints docks top-left */
+@media (orientation: landscape) and (max-height: 480px) {
+  main:is([data-input='keys'], [data-input='gamepad']) .title-content {
+    padding-bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 37px);
+  }
+  .title-footer,
+  main:is([data-input='keys'], [data-input='gamepad']) .title-footer {
+    left: calc(var(--vv-left, 0px) + var(--safe-left) + 12px);
+    right: auto;
+    bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 8px);
+    font-size: 10.5px;
+    text-align: left;
+    white-space: nowrap;
+  }
 }
-:root[data-vv-compact-h='true'] .title-footer,
-:root[data-vv-compact-h='true'] main:is([data-input='keys'], [data-input='gamepad']) .title-footer {
-  left: calc(var(--vv-left, 0px) + var(--safe-left) + 12px);
-  right: auto;
-  bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 8px);
-  font-size: 10.5px;
-  text-align: left;
-  white-space: nowrap;
+
+@media (orientation: landscape) {
+  :root[data-vv-compact-h='true'] .title-content,
+  :root[data-vv-compact-h='true'] main:is([data-input='keys'], [data-input='gamepad']) .title-content {
+    padding: calc(var(--vv-top, 0px) + var(--safe-top) + 8px)
+      calc(var(--vv-right-gap, 0px) + var(--safe-right) + 10px)
+      calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 37px)
+      calc(var(--vv-left, 0px) + var(--safe-left) + 10px);
+    gap: 6px;
+  }
+  :root[data-vv-compact-h='true'] .title-footer,
+  :root[data-vv-compact-h='true'] main:is([data-input='keys'], [data-input='gamepad']) .title-footer {
+    left: calc(var(--vv-left, 0px) + var(--safe-left) + 12px);
+    right: auto;
+    bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 8px);
+    font-size: 10.5px;
+    text-align: left;
+    white-space: nowrap;
+  }
+}
+
+/* Portrait compact visualViewport (e.g. 390x844 with vv.height=460): keep brand compact and stack buttons -> footer -> #input-hints with >= 6px gaps */
+@media (orientation: portrait) {
+  :root[data-vv-compact-h='true'] .title-content {
+    padding: calc(var(--vv-top, 0px) + var(--safe-top) + 6px)
+      calc(var(--vv-right-gap, 0px) + var(--safe-right) + 12px)
+      calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 38px)
+      calc(var(--vv-left, 0px) + var(--safe-left) + 12px);
+    gap: 6px;
+  }
+  :root[data-vv-compact-h='true'] main:is([data-input='keys'], [data-input='gamepad']) .title-content {
+    padding-bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 80px);
+  }
+  :root[data-vv-compact-h='true']
+    main:is([data-input='keys'], [data-input='gamepad']):has(#input-hints[data-audio-locked='true'])
+    .title-content {
+    padding-bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 102px);
+  }
+  :root[data-vv-compact-h='true'] main:is([data-input='keys'], [data-input='gamepad']) .title-footer {
+    bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 50px);
+  }
+  :root[data-vv-compact-h='true']
+    main:is([data-input='keys'], [data-input='gamepad']):has(#input-hints[data-audio-locked='true'])
+    .title-footer {
+    bottom: calc(var(--vv-bottom-gap, 0px) + var(--safe-bottom) + 72px);
+  }
+  :root[data-vv-compact-h='true'] .title-brand {
+    gap: 2px;
+    padding: 2px 12px 4px;
+  }
+  :root[data-vv-compact-h='true'] .title-crest-svg {
+    width: 44px;
+    height: 47px;
+  }
+  :root[data-vv-compact-h='true'] .title-heading {
+    font-size: 26px;
+    line-height: 1.05;
+  }
+  :root[data-vv-compact-h='true'] .title-sub {
+    font-size: 10px;
+    letter-spacing: 0.24em;
+  }
+  :root[data-vv-compact-h='true'] .title-tagline {
+    display: none;
+  }
+  :root[data-vv-compact-h='true'] .title-progress {
+    margin-top: 2px;
+    padding: 2px 10px;
+    font-size: 11px;
+  }
+  :root[data-vv-compact-h='true'] .title-actions {
+    gap: 6px;
+  }
+  :root[data-vv-compact-h='true'] .title-cta-primary {
+    min-height: 44px;
+    padding: 8px 18px;
+    font-size: 18px;
+  }
+  :root[data-vv-compact-h='true'] .title-cta-secondary {
+    min-height: 44px;
+    padding: 7px 10px;
+    font-size: 13px;
+  }
 }
 
 /* Ultra-short landscape (568x320-safe: ~520x308 inner) */
