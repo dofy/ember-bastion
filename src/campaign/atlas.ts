@@ -73,7 +73,7 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
   root?.addEventListener(
     'pointerdown',
     (e) => {
-      if ((e.target as Element | null)?.closest?.('#talents-open')) {
+      if ((e.target as Element | null)?.closest?.('#talents-open, #chapter-turn, #map-back')) {
         if (releaseTimer) {
           clearTimeout(releaseTimer)
           releaseTimer = 0
@@ -117,10 +117,10 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     const input = root?.getAttribute('data-input')
     const active = (input === 'keys' || input === 'gamepad') && !!hints && !hints.hidden
     const hintsRect = active ? hints.getBoundingClientRect() : null
-    const prev = talentsOpen.style.getPropertyValue('--talents-open-clear')
+    const prev = panel.style.getPropertyValue('--talents-open-clear')
     if (!hintsRect || hintsRect.height <= 0 || hintsRect.width <= 0) {
       if (!holdClearance && prev) {
-        talentsOpen.style.removeProperty('--talents-open-clear')
+        panel.style.removeProperty('--talents-open-clear')
         reclamp(false)
       }
       return
@@ -131,8 +131,8 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     const needed = Math.ceil(frame.bottom - safeBottom - hintsRect.top + 13)
     const next = needed > 0 ? needed + 'px' : ''
     if (next === prev) return
-    if (next) talentsOpen.style.setProperty('--talents-open-clear', next)
-    else talentsOpen.style.removeProperty('--talents-open-clear')
+    if (next) panel.style.setProperty('--talents-open-clear', next)
+    else panel.style.removeProperty('--talents-open-clear')
     reclamp(false)
   }
   function readInsets() {
@@ -193,18 +193,16 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
       bottom: rect.bottom - insets.bottom,
     }
     const avoidBoxes: AtlasRect[] = []
-    for (const el of [byId('map-back'), turn]) {
+    for (const el of [byId('map-back'), turn, talentsOpen]) {
       const box = visibleBox(el)
-      if (box) avoidBoxes.push(box)
-    }
-    const openBox = visibleBox(talentsOpen)
-    if (openBox) {
-      avoidBoxes.push({
-        left: openBox.left - 4,
-        top: openBox.top - 4,
-        right: openBox.right + 4,
-        bottom: openBox.bottom + 4,
-      })
+      if (box) {
+        avoidBoxes.push({
+          left: box.left - 4,
+          top: box.top - 4,
+          right: box.right + 4,
+          bottom: box.bottom + 4,
+        })
+      }
     }
     return { safeRect, markers: flags.map(flagBounds), avoidBoxes }
   }
@@ -248,10 +246,18 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     // The star dial remains on the bottom row even before chapter two unlocks.
     const panelRect = panel.getBoundingClientRect()
     const turnBox = visibleBox(turn)
-    const bottomReserve =
+    const openBox = visibleBox(talentsOpen)
+    const bottomRowBox =
       turnBox && turnBox.top > panelRect.top + insets.top + visibleHeight * 0.5
-        ? Math.ceil(panelRect.bottom - turnBox.top) + 86
-        : 173 + insets.bottom
+        ? turnBox
+        : panel.clientHeight > panel.clientWidth &&
+            openBox &&
+            openBox.top > panelRect.top + insets.top + visibleHeight * 0.5
+          ? openBox
+          : null
+    const bottomReserve = bottomRowBox
+      ? Math.ceil(panelRect.bottom - bottomRowBox.top) + 86
+      : 173 + insets.bottom
     const low = Math.max(0.48, Math.min(0.74, (panel.clientHeight - bottomReserve) / h))
     const leftY = Math.min(0.58, Math.max(0.34, (panel.clientHeight - insets.bottom - 182) / h))
     const rightY = visibleHeight <= 360 ? 0.5 : h < 320 ? 0.5 : 0.59
