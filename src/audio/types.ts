@@ -86,6 +86,9 @@ export type AudioEngine = {
   subscribe(listener: AudioStateListener): () => void
   subscribeUnlock(listener: AudioUnlockListener): () => void
   getActiveTrack(): MusicTrackId | null
+  getContextState(): AudioContextState | 'uninitialized' | 'interrupted'
+  getCurrentTime(): number
+  isMusicPlaying(): boolean
   isUnlocked(): boolean
   isPaused(): boolean
   dispose(): void

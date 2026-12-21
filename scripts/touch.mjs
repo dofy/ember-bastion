@@ -109,6 +109,7 @@ async function run(width, height, dpr, insets) {
     assert.deepEqual(issues, [], label + ' ' + JSON.stringify(issues))
   }
   const enterFromTitle = async (expectContinue) => {
+    assert(await page.locator('#intro-splash').isHidden(), label + ' splash should be hidden on title')
     assert(await page.locator('#intro-overlay').isHidden(), label + ' intro should be hidden on title')
     assert(await page.locator('#title-screen').isVisible(), label + ' title should be visible')
     assert.equal(await text('#title-start'), expectContinue ? '继续征程' : '开始守卫', label + ' title CTA')
@@ -123,7 +124,15 @@ async function run(width, height, dpr, insets) {
     assert(await page.locator('#title-screen').isHidden(), label + ' title should hide after deploy')
   }
   await frames(2)
-  assert(await page.locator('#intro-overlay').isVisible(), label + ' intro should auto-play on cold start')
+  assert(await page.locator('#intro-splash').isVisible(), label + ' splash should show on cold start')
+  assert(await page.locator('#splash-canvas').isVisible(), label + ' splash canvas should be visible')
+  assert(await page.locator('#intro-overlay').isHidden(), label + ' intro should wait behind splash')
+  await checkButtons()
+  const splashBox = await box('#intro-splash')
+  await page.touchscreen.tap(splashBox.x + splashBox.width / 2, splashBox.y + splashBox.height * 0.72)
+  await page.locator('#intro-splash').waitFor({ state: 'hidden', timeout: 2000 })
+  await frames(2)
+  assert(await page.locator('#intro-overlay').isVisible(), label + ' intro should start after splash embark')
   assert(await page.locator('#intro-canvas').isVisible(), label + ' intro canvas should be visible')
   await checkButtons()
   await touch('#intro-skip')
@@ -853,6 +862,8 @@ async function run(width, height, dpr, insets) {
         assert(frozen === (await still()))
         await touch('#map-open')
         await page.keyboard.press('ArrowLeft')
+        assert.equal(await page.evaluate(() => document.activeElement.dataset.stage), 'stage-01')
+        await page.keyboard.press('Tab')
         assert.equal(await page.evaluate(() => document.activeElement.id), 'map-back')
         await page.keyboard.press('Alt+f')
         assert(await page.locator('#fullscreen-tip').isVisible())

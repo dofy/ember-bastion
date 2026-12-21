@@ -5,7 +5,7 @@ import type { View } from '../world.ts'
 export type InputMode = 'mouse' | 'touch' | 'keys' | 'gamepad'
 export type TowerSlot = 1 | 2 | 3 | 4
 export type AxisStep = -1 | 0 | 1
-export type FocusContext = 'intro' | 'title' | 'map' | 'battlefield' | 'ring' | 'aim' | 'modal' | 'ended'
+export type FocusContext = 'splash' | 'intro' | 'title' | 'map' | 'battlefield' | 'ring' | 'aim' | 'modal' | 'ended'
 
 export type InputAction =
   | {
@@ -36,6 +36,7 @@ export type InputAction =
   | { type: 'fullscreen.toggle' }
   | { type: 'audio.mute' }
   | { type: 'context.secondary' }
+  | { type: 'chapter.turn'; delta: -1 | 1 }
 
 export type FocusState = {
   context: FocusContext
@@ -80,8 +81,10 @@ export type BindInputOptions = {
   isRingOpen: () => boolean
   getActiveSite: () => number
   getOpenModal: () => HTMLElement | null
-  getScreenContext?: () => 'intro' | 'title' | 'map' | 'battle'
+  getScreenContext?: () => 'splash' | 'intro' | 'title' | 'map' | 'battle'
   isAudioUnlocked?: () => boolean
+  canTurnChapter?: () => boolean
+  isSplashMuteFocused?: () => boolean
   getRingElement?: () => HTMLElement | null
   onAction: (action: InputAction, mode: InputMode) => void
   onModeChange?: (mode: InputMode) => void

@@ -5,6 +5,8 @@ export type ReturnTarget = 'title' | 'map' | 'pause' | 'result'
 
 export type SceneGateOptions = {
   scenes: Scenes
+  onEnterSplash?: () => void
+  onLeaveSplash?: (next: Screen) => void
   onEnterIntro: () => void
   onLeaveIntro: () => void
   onEnterTitle: () => void
@@ -20,6 +22,10 @@ export type SceneGateOptions = {
   onMusicScene: (scene: MusicSceneId) => void
   onSyncClock: () => void
   onSceneChanged?: (scene: Screen) => void
+}
+
+export function resolveInitialScene(seenIntro: boolean): 'splash' | 'title' {
+  return seenIntro ? 'title' : 'splash'
 }
 
 export type SceneGate = {
@@ -63,6 +69,9 @@ export function createSceneGate(options: SceneGateOptions): SceneGate {
 
     const resolved: Screen = requested === 'map' ? 'battle' : requested
 
+    if ((prev === 'splash' || prevBase === 'splash') && resolved !== 'splash') {
+      options.onLeaveSplash?.(resolved)
+    }
     if ((prev === 'intro' || prevBase === 'intro') && resolved !== 'intro') {
       options.onLeaveIntro()
     }
@@ -77,7 +86,9 @@ export function createSceneGate(options: SceneGateOptions): SceneGate {
     returnTarget = null
     options.scenes.enter(resolved)
 
-    if (resolved === 'intro') {
+    if (resolved === 'splash') {
+      options.onEnterSplash?.()
+    } else if (resolved === 'intro') {
       options.onMusicScene('title')
       options.onEnterIntro()
     } else if (resolved === 'title') {
