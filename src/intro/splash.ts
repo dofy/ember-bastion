@@ -3,6 +3,8 @@ import { renderTitleBackdrop } from './artwork.ts'
 import { buildCrestSvg } from './title.ts'
 
 export const SPLASH_FADE_MS = 260
+export const SPLASH_CLICK_SWALLOW_MS = 450
+export const SPLASH_CLICK_COORD_RADIUS_PX = 24
 export const SHORT_LANDSCAPE_MAX_HEIGHT = 460
 export const SHORT_LANDSCAPE_CASTLE_SHIFT_PX = -12
 
@@ -37,6 +39,225 @@ export type SplashKeyEventLike = {
 
 export type SplashPointerEventLike = {
   readonly isTrusted?: boolean
+}
+
+export type SplashGesturePointerEventLike = {
+  readonly pointerId?: number
+  readonly clientX?: number
+  readonly clientY?: number
+}
+
+export type SplashGestureClickEventLike = {
+  readonly pointerId?: number
+  readonly clientX?: number
+  readonly clientY?: number
+  readonly detail?: number
+}
+
+export type SplashGestureState = {
+  readonly visible: boolean
+  readonly exiting: boolean
+  readonly targetIsMute: boolean
+}
+
+export type SplashGestureGuardOptions = {
+  swallowTimeoutMs?: number
+  coordRadiusPx?: number
+  now?: () => number
+  setTimer?: (fn: () => void, ms: number) => number
+  clearTimer?: (id: number) => void
+}
+
+export type SplashGestureGuard = {
+  onPointerDown(event: SplashGesturePointerEventLike, state: SplashGestureState): void
+  onPointerUp(event: SplashGesturePointerEventLike, state: SplashGestureState): boolean
+  onPointerCancel(event: SplashGesturePointerEventLike): void
+  shouldSwallowClick(event: SplashGestureClickEventLike): boolean
+  getActivePointerCount(): number
+  getPendingSwallowCount(): number
+  dispose(): void
+}
+
+function normalizePointerId(raw: unknown): number | null {
+  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : null
+}
+
+/**
+ * Document-capture gesture ownership state machine for #intro-splash.
+ * Preserves pointer ownership across beginExit()/finishExit() so a touch or mouse press
+ * started on the splash (or during its 260ms fade-out) cannot leak its browser-synthesized
+ * click into #intro-skip after the splash hides, while a fresh pointerdown after hide
+ * immediately clears any recycled pointerId / coordinate fallback and passes through.
+ */
+export function createSplashGestureGuard(options: SplashGestureGuardOptions = {}): SplashGestureGuard {
+  const swallowTimeoutMs = options.swallowTimeoutMs ?? SPLASH_CLICK_SWALLOW_MS
+  const coordRadiusPx = options.coordRadiusPx ?? SPLASH_CLICK_COORD_RADIUS_PX
+  const nowFn = options.now ?? (() => Date.now())
+  const setTimer = options.setTimer ?? ((fn, ms) => Number(setTimeout(fn, ms)))
+  const clearTimer = options.clearTimer ?? ((id) => clearTimeout(id))
+
+  const activeSplashPointers = new Map<number, { startedOnMute: boolean }>()
+  const swallowClickPointers = new Map<number, number>()
+  const swallowClickCoords: { pointerId: number | null; x: number; y: number; expiresAt: number }[] = []
+  let pruneTimerId: number | null = null
+
+  function clearPruneTimer() {
+    if (pruneTimerId !== null) {
+      clearTimer(pruneTimerId)
+      pruneTimerId = null
+    }
+  }
+
+  function removeCoordsForPointer(pid: number) {
+    for (let i = swallowClickCoords.length - 1; i >= 0; i--) {
+      if (swallowClickCoords[i]!.pointerId === pid) {
+        swallowClickCoords.splice(i, 1)
+      }
+    }
+  }
+
+  function pruneExpired(now: number) {
+    for (const [pid, expiresAt] of swallowClickPointers) {
+      if (expiresAt <= now) swallowClickPointers.delete(pid)
+    }
+    for (let i = swallowClickCoords.length - 1; i >= 0; i--) {
+      if (swallowClickCoords[i]!.expiresAt <= now) swallowClickCoords.splice(i, 1)
+    }
+  }
+
+  function syncPruneTimer() {
+    clearPruneTimer()
+    if (swallowClickPointers.size === 0 && swallowClickCoords.length === 0) return
+    const now = nowFn()
+    let nextExpiry = Number.POSITIVE_INFINITY
+    for (const expiresAt of swallowClickPointers.values()) {
+      if (expiresAt < nextExpiry) nextExpiry = expiresAt
+    }
+    for (const entry of swallowClickCoords) {
+      if (entry.expiresAt < nextExpiry) nextExpiry = entry.expiresAt
+    }
+    const waitMs = Math.max(1, Math.ceil(nextExpiry - now))
+    pruneTimerId = setTimer(() => {
+      pruneTimerId = null
+      pruneExpired(nowFn())
+      syncPruneTimer()
+    }, waitMs)
+  }
+
+  return {
+    onPointerDown(event, state) {
+      const now = nowFn()
+      pruneExpired(now)
+      const pid = normalizePointerId(event.pointerId)
+
+      if (!state.visible && !state.exiting) {
+        // Fresh gesture after splash completely hid: immediately clear recycled pointerId & fallback coords
+        if (pid !== null) {
+          activeSplashPointers.delete(pid)
+          swallowClickPointers.delete(pid)
+          removeCoordsForPointer(pid)
+        }
+        swallowClickCoords.length = 0
+        syncPruneTimer()
+        return
+      }
+
+      if (pid !== null) {
+        swallowClickPointers.delete(pid)
+        removeCoordsForPointer(pid)
+        activeSplashPointers.set(pid, { startedOnMute: state.targetIsMute })
+      }
+      if (!state.exiting && activeSplashPointers.size <= 1) {
+        swallowClickCoords.length = 0
+      }
+      syncPruneTimer()
+    },
+
+    onPointerUp(event, state) {
+      const now = nowFn()
+      pruneExpired(now)
+      const pid = normalizePointerId(event.pointerId)
+      if (pid === null) return false
+
+      const info = activeSplashPointers.get(pid)
+      if (!info) return false
+      activeSplashPointers.delete(pid)
+
+      const shouldSwallow =
+        state.exiting || !state.visible || (info.startedOnMute && !state.targetIsMute)
+      if (!shouldSwallow) {
+        syncPruneTimer()
+        return false
+      }
+
+      const expiresAt = now + swallowTimeoutMs
+      swallowClickPointers.set(pid, expiresAt)
+      removeCoordsForPointer(pid)
+      if (typeof event.clientX === 'number' && typeof event.clientY === 'number') {
+        swallowClickCoords.push({
+          pointerId: pid,
+          x: event.clientX,
+          y: event.clientY,
+          expiresAt,
+        })
+      }
+      syncPruneTimer()
+      return true
+    },
+
+    onPointerCancel(event) {
+      const now = nowFn()
+      pruneExpired(now)
+      const pid = normalizePointerId(event.pointerId)
+      if (pid !== null) {
+        activeSplashPointers.delete(pid)
+      }
+      syncPruneTimer()
+    },
+
+    shouldSwallowClick(event) {
+      const now = nowFn()
+      pruneExpired(now)
+      const pid = normalizePointerId(event.pointerId)
+
+      if (pid !== null) {
+        const matched = swallowClickPointers.delete(pid) || activeSplashPointers.has(pid)
+        if (matched) {
+          removeCoordsForPointer(pid)
+          syncPruneTimer()
+          return true
+        }
+        syncPruneTimer()
+        return false
+      }
+
+      // Compatibility fallback for browsers emitting MouseEvent click without valid pointerId.
+      // Never match keyboard-synthesized clicks (detail === 0).
+      const detail = event.detail ?? 0
+      if (detail > 0 && typeof event.clientX === 'number' && typeof event.clientY === 'number') {
+        for (let i = 0; i < swallowClickCoords.length; i++) {
+          const entry = swallowClickCoords[i]!
+          if (Math.hypot(event.clientX - entry.x, event.clientY - entry.y) <= coordRadiusPx) {
+            swallowClickCoords.splice(i, 1)
+            if (entry.pointerId !== null) swallowClickPointers.delete(entry.pointerId)
+            syncPruneTimer()
+            return true
+          }
+        }
+      }
+      syncPruneTimer()
+      return false
+    },
+
+    getActivePointerCount: () => activeSplashPointers.size,
+    getPendingSwallowCount: () => swallowClickPointers.size + swallowClickCoords.length,
+    dispose() {
+      clearPruneTimer()
+      activeSplashPointers.clear()
+      swallowClickPointers.clear()
+      swallowClickCoords.length = 0
+    },
+  }
 }
 
 export function isShortLandscapeViewport(width: number, height: number): boolean {
@@ -340,23 +561,11 @@ export function mountIntroSplash(options: IntroSplashOptions): IntroSplashHandle
     }
   }
 
-  const mutePointerIds = new Set<number>()
-  let suppressNextSurfaceClick = false
-  let clearSuppressTimer: ReturnType<typeof setTimeout> | null = null
-
-  function clearMutePressSuppression() {
-    mutePointerIds.clear()
-    suppressNextSurfaceClick = false
-    if (clearSuppressTimer !== null) {
-      clearTimeout(clearSuppressTimer)
-      clearSuppressTimer = null
-    }
-  }
+  const gestureGuard = createSplashGestureGuard()
 
   const controller = createSplashController({
     ...(options.fadeDurationMs !== undefined ? { fadeDurationMs: options.fadeDurationMs } : {}),
     onShow() {
-      clearMutePressSuppression()
       delete root.dataset.exiting
       root.classList.remove('is-exiting')
       muteButton.disabled = false
@@ -370,7 +579,7 @@ export function mountIntroSplash(options: IntroSplashOptions): IntroSplashHandle
     },
     onExitStart() {
       stopLoop()
-      clearMutePressSuppression()
+      // Keep gestureGuard activeSplashPointers intact so held fingers lifting after hide stay owned!
       root.dataset.exiting = 'true'
       root.classList.add('is-exiting')
       muteButton.disabled = true
@@ -384,7 +593,7 @@ export function mountIntroSplash(options: IntroSplashOptions): IntroSplashHandle
     },
     onExitComplete() {
       stopLoop()
-      clearMutePressSuppression()
+      // Keep gestureGuard activeSplashPointers / swallow entries intact across hide!
       delete root.dataset.exiting
       root.classList.remove('is-exiting')
       muteButton.disabled = false
@@ -394,38 +603,33 @@ export function mountIntroSplash(options: IntroSplashOptions): IntroSplashHandle
     },
   })
 
-  const onMutePointerDown = (e: PointerEvent) => {
-    if (!controller.isVisible() || controller.isExiting()) return
-    mutePointerIds.add(e.pointerId)
-    suppressNextSurfaceClick = true
-    if (clearSuppressTimer !== null) {
-      clearTimeout(clearSuppressTimer)
-      clearSuppressTimer = null
-    }
+  const getGestureState = (target: EventTarget | null): SplashGestureState => ({
+    visible: controller.isVisible(),
+    exiting: controller.isExiting(),
+    targetIsMute: target instanceof Node && muteButton.contains(target),
+  })
+
+  const onDocumentPointerDown = (e: PointerEvent) => {
+    gestureGuard.onPointerDown(e, getGestureState(e.target))
   }
 
-  const onSurfacePointerDown = (e: PointerEvent) => {
-    if (!controller.isVisible() || controller.isExiting()) return
-    const targetIsMute = e.target instanceof Node && muteButton.contains(e.target)
-    if (!targetIsMute && mutePointerIds.size === 0) {
-      suppressNextSurfaceClick = false
-    }
+  const onDocumentPointerUp = (e: PointerEvent) => {
+    gestureGuard.onPointerUp(e, getGestureState(e.target))
   }
 
-  const onWindowPointerEnd = (e: PointerEvent) => {
-    if (!mutePointerIds.delete(e.pointerId)) return
-    if (mutePointerIds.size === 0 && suppressNextSurfaceClick) {
-      if (clearSuppressTimer !== null) clearTimeout(clearSuppressTimer)
-      clearSuppressTimer = setTimeout(() => {
-        clearSuppressTimer = null
-        if (mutePointerIds.size === 0) suppressNextSurfaceClick = false
-      }, 0)
+  const onDocumentPointerCancel = (e: PointerEvent) => {
+    gestureGuard.onPointerCancel(e)
+  }
+
+  const onDocumentClickCapture = (e: MouseEvent) => {
+    if (gestureGuard.shouldSwallowClick(e as MouseEvent & { pointerId?: number })) {
+      e.preventDefault()
+      e.stopImmediatePropagation()
     }
   }
 
   const onMuteClick = (e: MouseEvent) => {
     e.stopPropagation()
-    clearMutePressSuppression()
     if (!controller.isVisible() || controller.isExiting()) return
     options.onToggleMute()
   }
@@ -439,12 +643,6 @@ export function mountIntroSplash(options: IntroSplashOptions): IntroSplashHandle
 
   const onSurfaceClick = (e: MouseEvent) => {
     if (controller.isExiting()) {
-      e.preventDefault()
-      e.stopPropagation()
-      return
-    }
-    if (suppressNextSurfaceClick) {
-      clearMutePressSuppression()
       e.preventDefault()
       e.stopPropagation()
       return
@@ -483,15 +681,15 @@ export function mountIntroSplash(options: IntroSplashOptions): IntroSplashHandle
     syncLoop()
   }
 
-  muteButton.addEventListener('pointerdown', onMutePointerDown)
   muteButton.addEventListener('click', onMuteClick)
   muteButton.addEventListener('keydown', onMuteKeyDown)
-  root.addEventListener('pointerdown', onSurfacePointerDown)
   root.addEventListener('click', onSurfaceClick)
   root.addEventListener('focusin', onFocusShift)
   root.addEventListener('focusout', onFocusShift)
-  window.addEventListener('pointerup', onWindowPointerEnd, true)
-  window.addEventListener('pointercancel', onWindowPointerEnd, true)
+  document.addEventListener('pointerdown', onDocumentPointerDown, true)
+  document.addEventListener('pointerup', onDocumentPointerUp, true)
+  document.addEventListener('pointercancel', onDocumentPointerCancel, true)
+  document.addEventListener('click', onDocumentClickCapture, true)
   window.addEventListener('keydown', onWindowKeyDown, true)
   document.addEventListener('visibilitychange', onVisibilityChange)
 
@@ -512,17 +710,17 @@ export function mountIntroSplash(options: IntroSplashOptions): IntroSplashHandle
     destroy() {
       controller.dispose()
       stopLoop()
-      clearMutePressSuppression()
+      gestureGuard.dispose()
       unsubscribeAudio()
-      muteButton.removeEventListener('pointerdown', onMutePointerDown)
       muteButton.removeEventListener('click', onMuteClick)
       muteButton.removeEventListener('keydown', onMuteKeyDown)
-      root.removeEventListener('pointerdown', onSurfacePointerDown)
       root.removeEventListener('click', onSurfaceClick)
       root.removeEventListener('focusin', onFocusShift)
       root.removeEventListener('focusout', onFocusShift)
-      window.removeEventListener('pointerup', onWindowPointerEnd, true)
-      window.removeEventListener('pointercancel', onWindowPointerEnd, true)
+      document.removeEventListener('pointerdown', onDocumentPointerDown, true)
+      document.removeEventListener('pointerup', onDocumentPointerUp, true)
+      document.removeEventListener('pointercancel', onDocumentPointerCancel, true)
+      document.removeEventListener('click', onDocumentClickCapture, true)
       window.removeEventListener('keydown', onWindowKeyDown, true)
       document.removeEventListener('visibilitychange', onVisibilityChange)
       detachCanvas()

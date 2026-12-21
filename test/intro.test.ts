@@ -11,6 +11,7 @@ import {
   createIntroTimeline,
   createSceneGate,
   createSplashController,
+  createSplashGestureGuard,
   getIntroBeat,
   hasSeenIntro,
   INTRO_ACTS,
@@ -21,6 +22,7 @@ import {
   markIntroSeen,
   resolveInitialScene,
   SHORT_LANDSCAPE_CASTLE_SHIFT_PX,
+  SPLASH_CLICK_SWALLOW_MS,
   SPLASH_FADE_MS,
   summarizeSaveProgress,
   type IntroStorageLike,
@@ -763,6 +765,205 @@ test('first-visit splash flow: mute does not embark, valid gesture unlocks audio
   audio.dispose()
   splash.dispose()
   splash2.dispose()
+})
+
+test('splash gesture guard blocks cross-boundary fade/mute-hold clicks, handles cancel/expiry/pointerId reuse and MouseEvent fallback', () => {
+  let nowMs = 1000
+  let timerSeq = 0
+  const timers = new Map<number, { fn: () => void; at: number }>()
+  const makeGuard = () =>
+    createSplashGestureGuard({
+      swallowTimeoutMs: SPLASH_CLICK_SWALLOW_MS,
+      now: () => nowMs,
+      setTimer(fn, ms) {
+        const id = ++timerSeq
+        timers.set(id, { fn, at: nowMs + ms })
+        return id
+      },
+      clearTimer(id) {
+        timers.delete(id)
+      },
+    })
+
+  const guard = makeGuard()
+
+  // 1. Normal first tap on splash -> NOT swallowed (allows synchronous AudioContext unlock & embark)
+  guard.onPointerDown(
+    { pointerId: 2, clientX: 760, clientY: 30 },
+    { visible: true, exiting: false, targetIsMute: false },
+  )
+  equal(
+    guard.onPointerUp(
+      { pointerId: 2, clientX: 760, clientY: 30 },
+      { visible: true, exiting: false, targetIsMute: false },
+    ),
+    false,
+  )
+  equal(guard.shouldSwallowClick({ pointerId: 2, clientX: 760, clientY: 30, detail: 1 }), false)
+  equal(guard.getActivePointerCount(), 0)
+  equal(guard.getPendingSwallowCount(), 0)
+
+  // 2. Cross-boundary fade touch: pointerdown during exiting -> splash hides -> pointerup + synthesized click swallowed
+  guard.onPointerDown(
+    { pointerId: 3, clientX: 760, clientY: 30 },
+    { visible: true, exiting: true, targetIsMute: false },
+  )
+  equal(guard.getActivePointerCount(), 1)
+  // Splash finishes hiding (visible=false, exiting=false); finger lifts after hide
+  nowMs += 150
+  equal(
+    guard.onPointerUp(
+      { pointerId: 3, clientX: 760, clientY: 30 },
+      { visible: false, exiting: false, targetIsMute: false },
+    ),
+    true,
+  )
+  equal(guard.shouldSwallowClick({ pointerId: 3, clientX: 760, clientY: 30, detail: 1 }), true)
+  // Already consumed -> duplicate click not swallowed & timers cleaned up
+  equal(guard.shouldSwallowClick({ pointerId: 3, clientX: 760, clientY: 30, detail: 1 }), false)
+  equal(guard.getPendingSwallowCount(), 0)
+  equal(timers.size, 0)
+
+  // 3. Hold mute button + Start/Enter embark -> splash hides -> lift finger -> synthesized click swallowed
+  guard.onPointerDown(
+    { pointerId: 4, clientX: 810, clientY: 30 },
+    { visible: true, exiting: false, targetIsMute: true },
+  )
+  // Mixed-input embark transitions splash to hidden while pointer 4 is still held
+  nowMs += 300
+  equal(
+    guard.onPointerUp(
+      { pointerId: 4, clientX: 810, clientY: 30 },
+      { visible: false, exiting: false, targetIsMute: false },
+    ),
+    true,
+  )
+  equal(guard.shouldSwallowClick({ pointerId: 4, clientX: 810, clientY: 30, detail: 1 }), true)
+  equal(guard.getPendingSwallowCount(), 0)
+
+  // 4. Mute press drag-out (still visible) -> swallowed; direct mute tap -> NOT swallowed
+  guard.onPointerDown(
+    { pointerId: 5, clientX: 810, clientY: 30 },
+    { visible: true, exiting: false, targetIsMute: true },
+  )
+  equal(
+    guard.onPointerUp(
+      { pointerId: 5, clientX: 790, clientY: 30 },
+      { visible: true, exiting: false, targetIsMute: false },
+    ),
+    true,
+  )
+  equal(guard.shouldSwallowClick({ pointerId: 5, clientX: 790, clientY: 30, detail: 1 }), true)
+
+  guard.onPointerDown(
+    { pointerId: 6, clientX: 810, clientY: 30 },
+    { visible: true, exiting: false, targetIsMute: true },
+  )
+  equal(
+    guard.onPointerUp(
+      { pointerId: 6, clientX: 810, clientY: 30 },
+      { visible: true, exiting: false, targetIsMute: true },
+    ),
+    false,
+  )
+  equal(guard.shouldSwallowClick({ pointerId: 6, clientX: 810, clientY: 30, detail: 1 }), false)
+
+  // 5. pointercancel drops active pointer WITHOUT registering click swallow
+  guard.onPointerDown(
+    { pointerId: 7, clientX: 760, clientY: 30 },
+    { visible: true, exiting: true, targetIsMute: false },
+  )
+  guard.onPointerCancel({ pointerId: 7 })
+  equal(guard.getActivePointerCount(), 0)
+  equal(guard.getPendingSwallowCount(), 0)
+  equal(guard.shouldSwallowClick({ pointerId: 7, clientX: 760, clientY: 30, detail: 1 }), false)
+
+  // 6. No-click gesture termination expires automatically after SPLASH_CLICK_SWALLOW_MS (450ms)
+  guard.onPointerDown(
+    { pointerId: 8, clientX: 760, clientY: 30 },
+    { visible: true, exiting: true, targetIsMute: false },
+  )
+  equal(
+    guard.onPointerUp(
+      { pointerId: 8, clientX: 760, clientY: 30 },
+      { visible: false, exiting: false, targetIsMute: false },
+    ),
+    true,
+  )
+  ok(timers.size > 0)
+  nowMs += SPLASH_CLICK_SWALLOW_MS + 10
+  for (const [id, entry] of Array.from(timers.entries())) {
+    if (entry.at <= nowMs) {
+      timers.delete(id)
+      entry.fn()
+    }
+  }
+  equal(guard.getPendingSwallowCount(), 0)
+  equal(guard.shouldSwallowClick({ pointerId: 8, clientX: 760, clientY: 30, detail: 1 }), false)
+
+  // 7. pointerId reuse right after splash hides: new pointerdown clears stale swallow so new click passes through immediately!
+  guard.onPointerDown(
+    { pointerId: 1, clientX: 760, clientY: 30 },
+    { visible: true, exiting: true, targetIsMute: false },
+  )
+  equal(
+    guard.onPointerUp(
+      { pointerId: 1, clientX: 760, clientY: 30 },
+      { visible: false, exiting: false, targetIsMute: false },
+    ),
+    true,
+  )
+  // Suppose no click fired for previous lift, and 20ms later user starts a fresh mouse press (pointerId=1 reused)
+  nowMs += 20
+  guard.onPointerDown(
+    { pointerId: 1, clientX: 760, clientY: 30 },
+    { visible: false, exiting: false, targetIsMute: false },
+  )
+  equal(guard.getPendingSwallowCount(), 0)
+  equal(
+    guard.onPointerUp(
+      { pointerId: 1, clientX: 760, clientY: 30 },
+      { visible: false, exiting: false, targetIsMute: false },
+    ),
+    false,
+  )
+  equal(guard.shouldSwallowClick({ pointerId: 1, clientX: 760, clientY: 30, detail: 1 }), false)
+
+  // 8. Browser MouseEvent click fallback (no valid pointerId): swallows detail>0 within 24px, never swallows keyboard detail===0
+  guard.onPointerDown(
+    { pointerId: 9, clientX: 760, clientY: 30 },
+    { visible: true, exiting: true, targetIsMute: false },
+  )
+  equal(
+    guard.onPointerUp(
+      { pointerId: 9, clientX: 760, clientY: 30 },
+      { visible: false, exiting: false, targetIsMute: false },
+    ),
+    true,
+  )
+  // Keyboard synthesized click (detail === 0) must NEVER be swallowed
+  equal(guard.shouldSwallowClick({ clientX: 760, clientY: 30, detail: 0 }), false)
+  // Far-away pointer click (> 24px) must NOT match
+  equal(guard.shouldSwallowClick({ clientX: 500, clientY: 30, detail: 1 }), false)
+  // Nearby MouseEvent click without pointerId (within 24px, detail === 1) IS swallowed
+  equal(guard.shouldSwallowClick({ clientX: 764, clientY: 33, detail: 1 }), true)
+  equal(guard.getPendingSwallowCount(), 0)
+
+  // 9. Repeated replay/dispose cycles leave zero active timers or state
+  guard.dispose()
+  for (let i = 0; i < 5; i++) {
+    const g = makeGuard()
+    g.onPointerDown(
+      { pointerId: 10 + i, clientX: 760, clientY: 30 },
+      { visible: true, exiting: true, targetIsMute: false },
+    )
+    g.onPointerUp(
+      { pointerId: 10 + i, clientX: 760, clientY: 30 },
+      { visible: false, exiting: false, targetIsMute: false },
+    )
+    g.dispose()
+  }
+  equal(timers.size, 0)
 })
 
 test('originality guard: src/intro contains zero Tolkien names or external media requests', async () => {

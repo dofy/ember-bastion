@@ -9,11 +9,14 @@ export {
 } from './scene-gate.ts'
 export {
   createSplashController,
+  createSplashGestureGuard,
   isShortLandscapeViewport,
   isSplashActivatingKey,
   mountIntroSplash,
   SHORT_LANDSCAPE_CASTLE_SHIFT_PX,
   SHORT_LANDSCAPE_MAX_HEIGHT,
+  SPLASH_CLICK_COORD_RADIUS_PX,
+  SPLASH_CLICK_SWALLOW_MS,
   SPLASH_FADE_MS,
   SPLASH_NON_ACTIVATING_KEYS,
   type IntroSplashHandle,
@@ -21,6 +24,11 @@ export {
   type SplashController,
   type SplashControllerOptions,
   type SplashEmbarkSource,
+  type SplashGestureClickEventLike,
+  type SplashGestureGuard,
+  type SplashGestureGuardOptions,
+  type SplashGesturePointerEventLike,
+  type SplashGestureState,
   type SplashKeyEventLike,
   type SplashPointerEventLike,
 } from './splash.ts'
