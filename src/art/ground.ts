@@ -53,8 +53,9 @@ export function meadow(b: Brush, width: number, height: number) {
   }
 }
 
-function across(nodes: Point[], i: number, offset: number) {
+function across(nodes: (Point & { widthScale?: number })[], i: number, offset: number) {
   const p = nodes[i]!
+  offset *= p.widthScale ?? 1
   const prev = nodes[Math.max(i - 1, 0)]!
   const next = nodes[Math.min(i + 1, nodes.length - 1)]!
   const angle = Math.atan2(next.y - prev.y, next.x - prev.x)
@@ -150,8 +151,6 @@ export function creek(b: Brush) {
     b.oval(q.x, q.y, r(2, 7), r(1.5, 4), i % 3 ? '#b1fede90' : '#14374570')
   }
 }
-
-export const bridgeCenter = point(197, spawn.y)
 
 export function bridge(b: Brush) {
   const r = random(712)
