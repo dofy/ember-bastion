@@ -27,6 +27,19 @@ const six = {
   heroXp: 80,
 }
 
+function assertSaveMatches(stage, actual, expected, backup) {
+  const diag = `${stage} main=${JSON.stringify(actual)} backup=${JSON.stringify(backup)} expected=${JSON.stringify(expected)}`
+  assert.equal(actual?.parseStatus, 'ok', `save missing or corrupt: ${diag}`)
+  assert.equal(actual.version, expected.version, `save version mismatch: ${diag}`)
+  assert(
+    typeof actual.talentRevision === 'number' && actual.talentRevision >= expected.talentRevision,
+    `save revision regressed: ${diag}`,
+  )
+  assert.equal(actual.talentRevision, expected.talentRevision, `save revision mismatch: ${diag}`)
+  assert.deepEqual(actual.talents, expected.talents, `save talents mismatch: ${diag}`)
+  assert.equal(actual.stars, expected.stars, `save stars mismatch: ${diag}`)
+}
+
 async function concurrentTabs() {
   const context = await browser.newContext({ hasTouch: true, offline: !!file })
   const a = await context.newPage(), b = await context.newPage()
@@ -94,12 +107,106 @@ async function run(width, height, dpr, insets) {
   const page = await context.newPage()
   const cdp = await context.newCDPSession(page)
   await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets })
-  await page.addInitScript(({ saveKey, six }) => {
+  const seed = await context.newPage()
+  await seed.goto(url)
+  await seed.evaluate(({ saveKey, six }) => {
+    localStorage.clear()
     localStorage.setItem('ember-bastion:intro-seen:v1', '1')
-    if (!localStorage.getItem(saveKey)) localStorage.setItem(saveKey, JSON.stringify(six))
+    localStorage.setItem(saveKey, JSON.stringify(six))
   }, { saveKey, six })
+  await seed.close()
+  await page.addInitScript(({ saveKey }) => {
+    const inspect = (raw) => {
+      if (raw === null) return { parseStatus: 'missing', version: null, talentRevision: null, talents: null, stars: null }
+      try {
+        const data = JSON.parse(raw)
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+          return { parseStatus: 'corrupt', version: null, talentRevision: null, talents: null, stars: null }
+        }
+        const stars = data.campaignStars && typeof data.campaignStars === 'object'
+          ? Object.values(data.campaignStars).reduce((sum, n) => sum + (typeof n === 'number' ? n : 0), 0)
+          : null
+        return {
+          parseStatus: 'ok',
+          version: typeof data.version === 'number' ? data.version : null,
+          talentRevision: typeof data.talentRevision === 'number' ? data.talentRevision : null,
+          talents: data.talents && typeof data.talents === 'object' ? data.talents : {},
+          stars,
+        }
+      } catch {
+        return { parseStatus: 'corrupt', version: null, talentRevision: null, talents: null, stars: null }
+      }
+    }
+    window.__initialSaveCapture = {
+      main: inspect(localStorage.getItem(saveKey)),
+      backup: inspect(localStorage.getItem(saveKey + ':backup')),
+    }
+  }, { saveKey })
   await page.goto(url)
+  const initialCapture = await page.evaluate(() => window.__initialSaveCapture)
+  assert.equal(initialCapture?.main?.parseStatus, 'ok', label + ' initial seed missing or corrupt')
+  assert.equal(initialCapture.main.version, 2, label + ' initial seed version')
+  assert.equal(initialCapture.main.stars, 18, label + ' initial seed stars')
   const read = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key)), saveKey)
+  const snapshotStorage = () => page.evaluate((key) => {
+    const inspect = (raw) => {
+      if (raw === null) return { parseStatus: 'missing', version: null, talentRevision: null, talents: null, stars: null }
+      try {
+        const data = JSON.parse(raw)
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+          return { parseStatus: 'corrupt', version: null, talentRevision: null, talents: null, stars: null }
+        }
+        const stars = data.campaignStars && typeof data.campaignStars === 'object'
+          ? Object.values(data.campaignStars).reduce((sum, n) => sum + (typeof n === 'number' ? n : 0), 0)
+          : null
+        return {
+          parseStatus: 'ok',
+          version: typeof data.version === 'number' ? data.version : null,
+          talentRevision: typeof data.talentRevision === 'number' ? data.talentRevision : null,
+          talents: data.talents && typeof data.talents === 'object' ? data.talents : {},
+          stars,
+        }
+      } catch {
+        return { parseStatus: 'corrupt', version: null, talentRevision: null, talents: null, stars: null }
+      }
+    }
+    return {
+      main: inspect(localStorage.getItem(key)),
+      backup: inspect(localStorage.getItem(key + ':backup')),
+    }
+  }, saveKey)
+  const reloadAndVerify = async (stage, expected) => {
+    const pre = await snapshotStorage()
+    assertSaveMatches(label + ' ' + stage + ' pre-reload', pre.main, expected, pre.backup)
+    await page.reload()
+    const init = await page.evaluate(() => window.__initialSaveCapture)
+    assert(init && init.main, label + ' ' + stage + ' reload init capture missing')
+    assertSaveMatches(label + ' ' + stage + ' reload-init', init.main, expected, init.backup)
+    const post = await snapshotStorage()
+    assertSaveMatches(label + ' ' + stage + ' post-boot', post.main, expected, post.backup)
+  }
+  const watchFirstVisibleStars = () => page.evaluate(() => {
+    const panel = document.getElementById('talents')
+    const starsEl = document.getElementById('talent-stars')
+    window.__firstVisibleStars = null
+    const capture = () => {
+      if (window.__firstVisibleStars === null && !panel.hidden && getComputedStyle(panel).display !== 'none') {
+        window.__firstVisibleStars = starsEl.textContent
+      }
+    }
+    const mo = new MutationObserver(() => {
+      capture()
+      if (window.__firstVisibleStars !== null) mo.disconnect()
+    })
+    mo.observe(panel, { attributes: true, attributeFilter: ['hidden'] })
+    mo.observe(starsEl, { childList: true, characterData: true, subtree: true })
+    requestAnimationFrame(capture)
+  })
+  const assertFirstVisibleStars = async (expectedText) => {
+    const firstVisible = await page.evaluate(() => window.__firstVisibleStars)
+    assert.equal(firstVisible, expectedText, label + ' first visible #talent-stars')
+    assert.equal(await text('#talent-stars'), expectedText)
+  }
   const focus = () => page.evaluate(() => document.activeElement.dataset.talent ||
     document.activeElement.dataset.stage || document.activeElement.id)
   const key = (value) => page.keyboard.press(value)
@@ -150,11 +257,12 @@ async function run(width, height, dpr, insets) {
   assert.equal(await focus(), 'talents-open')
   await pad(page, 1)
   assert.equal(await focus(), 'title-start')
-  await page.reload()
+  await reloadAndVerify('after-buy', { version: 2, talentRevision: 1, talents: { magic: 1 }, stars: 18 })
   await tap('#title-start')
   await tap('#chapter-turn')
+  await watchFirstVisibleStars()
   await pad(page, 2)
-  assert.equal(await text('#talent-stars'), '可用 ★ 17　已投 1 / 18')
+  await assertFirstVisibleStars('可用 ★ 17　已投 1 / 18')
   await check()
   if (width === 390) {
     assert.equal(await focus(), 'bow')
@@ -304,10 +412,16 @@ async function run(width, height, dpr, insets) {
     assert.equal(full.progress['ach.prog.upgrades_25'], 18)
     assert.equal(full.unlocked['ach.prog.upgrades_25'], undefined)
     assert.deepEqual(full.talents, { bow: 3, magic: 3, camp: 3 })
-    await page.reload()
+    await reloadAndVerify('full-cap', {
+      version: 2,
+      talentRevision: count,
+      talents: { bow: 3, magic: 3, camp: 3 },
+      stars: 18,
+    })
     await tap('#title-start')
+    await watchFirstVisibleStars()
     await tap('#talents-open')
-    assert.equal(await text('#talent-stars'), '可用 ★ 0　已投 18 / 18')
+    await assertFirstVisibleStars('可用 ★ 0　已投 18 / 18')
     await check()
     await shot('full')
     console.log(label, 'rotation, 9 purchases, 9 repeated taps, 18-star cap and reload passed')
