@@ -148,7 +148,14 @@ export function markerAvoidance(view: View, field: Field): WaveMarkerOptions {
   const heroFoot = field.onRoad(field.routeLength * field.startFraction)
   const heroScreen = view.screen(heroFoot)
   const heroHitCenter = point(heroScreen.x, heroScreen.y - 14 * view.scale)
+  const obstacles = []
+  if (field.theme === 'vault' || field.theme === 'isles') {
+    const radius = Math.max(23, 39 * view.scale)
+    for (const { x, y } of field.sites.map(view.screen))
+      obstacles.push({ left: x - radius, right: x + radius, top: y - radius, bottom: y + radius })
+  }
   return {
+    obstacles,
     avoidWorld: [heroFoot],
     avoidScreen: [heroHitCenter, ...landmarks(view, field.theme).map((spot) => spot.screen)],
     stream: field.stream,

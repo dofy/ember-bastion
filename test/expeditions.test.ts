@@ -107,6 +107,22 @@ test('thresholds, duplicates, untrusted records and same-event persistence', () 
   }
 })
 
+test('local finds cannot advance a story-only threshold and stale tabs do not replay new openings', () => {
+  const { open, writes } = memory({ ...fresh(), easterEggsFound: both.slice(0, 9) })
+  const a = open(), b = open()
+  deepEqual(a.discover(localFinds[secrets[0]]), [])
+  equal(a.data.progress['ach.egg.all'], 10)
+  equal(a.data.progress['ach.egg.ten'], 9)
+  equal(a.data.unlocked['ach.egg.ten'], undefined)
+  deepEqual(a.data.secretStages.unlocked, [secrets[0]])
+  deepEqual(b.discover(both[9]!), [secrets[1]])
+  const count = writes.length
+  deepEqual(a.discover(both[9]!), [])
+  equal(writes.length, count)
+  equal(a.data.unlocked['ach.egg.ten'], b.data.unlocked['ach.egg.ten'])
+  equal(a.data.progress['ach.egg.all'], 11)
+})
+
 test('v1/v2 repair retains raw backup, timestamps and allocation; future and recovered saves stay protected', () => {
   for (const version of [1, 2]) {
     const value = {

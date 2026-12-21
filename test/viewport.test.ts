@@ -712,8 +712,12 @@ test('waveMarkerLayout maintains 0 overlap with all 4 classes across 14 stages a
       ok(s8.stream.every((p) => distance(p, footing) > 72 * p.widthScale + 22), `s8 footing ${x},${y} wet`)
     }
   for (const [id, f] of stageEntries) {
-    if (!isSecret(id) && id < 'stage-04') continue
-    for (const site of f.sites) ok(distance(site, f.nearestRoad(site)) > 74, `${id}/${site.id} road distance`)
+    for (const site of f.sites) {
+      const clearance = distance(site, f.nearestRoad(site))
+      // Pin the pre-existing 0.5.0 exception without changing a story replay.
+      if (id === 'stage-02' && site.id === 'quay') ok(Math.abs(clearance - 68.9292195762) < 1e-6)
+      else ok(clearance > 74, `${id}/${site.id} road distance`)
+    }
   }
   let checked = 0
 
@@ -742,6 +746,17 @@ test('waveMarkerLayout maintains 0 overlap with all 4 classes across 14 stages a
       equal(overlapsMarker(hud.utility), false, `${tag} overlaps utility medallions`)
       if (isSecret(stageId) || stageId >= 'stage-10') {
         const hero = view.screen(field.onRoad(field.routeLength * field.startFraction))
+        if (isSecret(stageId)) {
+          const pads = field.sites.map((s) => ({ ...view.screen(s), radius: Math.max(23, 39 * view.scale) }))
+          const extra = landmarks(view, field.theme).map((spot) => ({ ...spot.screen, radius: 22.5 }))
+          const boxes = [...pads, ...extra, { ...hero, y: hero.y - 14 * view.scale, radius: 22 }]
+          for (const [i, p] of boxes.entries()) {
+            for (const q of boxes.slice(0, i))
+              ok(Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y)) >= p.radius + q.radius, `${c.name}: tap conflict`)
+            const hit = { left: p.x - p.radius, right: p.x + p.radius, top: p.y - p.radius, bottom: p.y + p.radius }
+            ok(!overlapsMarker(hit) && !Object.values(hud).some((r) => rectsOverlap(hit, r)), `${c.name}: UI conflict`)
+          }
+        }
         const targets = [
           ...field.sites.map((s) => ({ id: s.id, ...view.screen(s) })),
           ...landmarks(view, field.theme).map((s) => ({ id: s.key, ...s.screen })),
@@ -845,6 +860,8 @@ test('waveMarkerLayout maintains 0 overlap with all 4 classes across 14 stages a
         equal(rectsOverlap(scout.bounds, hud.powers), false, `${stag} overlaps #powers`)
         equal(rectsOverlap(scout.bounds, layout.badge), false, `${stag} overlaps #incoming badge`)
         equal(rectsOverlap(scout.bounds, layout.pillBox), false, `${stag} overlaps #incoming pill`)
+        for (const box of opts.obstacles ?? [])
+          equal(rectsOverlap(scout.bounds, box), false, `${stag} overlaps full tower target`)
         for (const site of field.sites) {
           const sp = view.screen(site)
           const siteBox: Rect = { left: sp.x - 22, top: sp.y - 22, right: sp.x + 22, bottom: sp.y + 22 }

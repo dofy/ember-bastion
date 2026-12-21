@@ -409,7 +409,6 @@ function openTalents() {
 byId('talents-open').onclick = openTalents
 
 function createBattle(orders: Orders): Battle {
-  store.refresh()
   const instance = new Battle(
     (event) => {
       if (game !== instance) return
@@ -588,6 +587,7 @@ const sceneGate = createSceneGate({
     if (dialog.open) dialog.close()
     audio.setPaused(false)
     if (game.ended) {
+      store.refresh()
       game = createBattle(first)
       discoveries = new Discoveries()
       whisper.hidden = true
@@ -956,6 +956,11 @@ let briefingReturnFocus: HTMLElement | null = null
 
 function openBriefing(orders: Orders = game.mission, returnTo?: ReturnTarget) {
   if (pwa.isTipOpen()) return
+  store.refresh()
+  if (!available(orders, store.data)) {
+    audio.playSfx({ type: 'ui.deny' })
+    return
+  }
   closeScout()
   const target: ReturnTarget =
     returnTo ??
@@ -1026,6 +1031,7 @@ function restart(orders: Orders) {
   store.refresh()
   if (!available(orders, store.data)) {
     audio.playSfx({ type: 'ui.deny' })
+    closeBriefing()
     return
   }
   closeScout()
@@ -1286,7 +1292,7 @@ function handleBattleAction(action: InputAction, mode: InputMode) {
         if (spot) {
           const found = discoveries.tap(game, spot.key, performance.now())
           if (found) {
-            store.discover(found.id)
+            for (const id of store.discover(found.id)) atlas.reveal(id)
             whisper.hidden = false
             whisper.textContent = found.line
             const x = Math.max(

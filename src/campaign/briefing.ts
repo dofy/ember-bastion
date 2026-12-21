@@ -1,5 +1,4 @@
 import {
-  available,
   chapters,
   chapterOf,
   difficulties,
@@ -129,13 +128,7 @@ export function mountBriefing(
       feedback(true)
     }
   byId('deploy').onclick = () => {
-    store.refresh()
-    const next: Orders = { ...draft, difficulty: draft.mode === 'campaign' ? draft.difficulty : 'normal' }
-    if (!available(next, store.data)) {
-      feedback(false)
-      return
-    }
-    deploy(next)
+    deploy({ ...draft, difficulty: draft.mode === 'campaign' ? draft.difficulty : 'normal' })
   }
   return {
     show(orders: Orders) {
@@ -146,6 +139,11 @@ export function mountBriefing(
     },
     hide() {
       panel.hidden = true
+      if (panel.classList.contains('independent')) {
+        for (const id of ['stage-name', 'mode-hint', 'warden-cap', 'conditions', 'objective'])
+          byId(id).replaceChildren()
+        panel.classList.remove('independent')
+      }
     },
     summary(game: Battle) {
       const { mode, name, difficulty, stage } = game.mission
@@ -163,15 +161,14 @@ export function mountBriefing(
       if (cleared && mode !== 'campaign') {
         reward.prepend(panel.querySelector('[data-mode="' + mode + '"] svg')!.cloneNode(true))
       }
+      const recorded = !isSecret(stage) || store.data.clears[stage]?.campaign?.includes(difficulty)
       byId('save-status').textContent =
         store.status === 'session'
           ? '本地存储不可用，进度仅在本页保留'
           : store.status === 'recovered'
             ? '已从备份恢复进度'
-            : cleared && isSecret(stage) && !store.data.clears[stage]?.campaign?.includes(difficulty)
-              ? '当前战绩未保存'
             : cleared
-              ? '战绩和英雄经验已保存'
+              ? recorded ? '战绩和英雄经验已保存' : '当前战绩未保存'
               : ''
     },
   }

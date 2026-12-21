@@ -115,9 +115,11 @@ export class CampaignStore {
   discover(id: string) {
     this.refresh()
     const found = this.data.easterEggsFound
-    if (found.includes(id) || !validFind(id, secretUnlocks(found))) return
+    const previous = secretUnlocks(found)
+    if (found.includes(id) || !validFind(id, previous)) return []
     found.push(id)
     this.commit()
+    return this.data.secretStages.unlocked.filter((stage) => !previous.includes(stage))
   }
   defeat(id: string) {
     this.refresh()
