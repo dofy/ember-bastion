@@ -2,6 +2,12 @@
 
 从「风车哨所」出发，守住翠谷古道，再越过霜脊隘口。前两章共六场战役、十二项挑战。
 
+## 成就殿堂
+
+标题页和世界地图都有「成就殿堂」。暂停或结算时先进入地图，返回后仍保留原有对局。左右方向键切换分类，上下滚动列表，Esc 或手柄 B 返回。战斗中的成就提示可点击或上划收起。
+
+殿堂收录战斗、收集、挑战和成长共 41 项。前两章尚未开放全部条件。战役最高星级与两类挑战徽章分别计算。旧档只补记能从存档确认的成就，单局条件需在一局中重新完成。
+
 ## 战役与挑战
 
 - 暂停或结算后点「世界地图」。守住本关城门即可解锁下一关，点旗帜查看简报，点「出战」进入新战场。守住金穗堡垒后，地图上会出现「霜脊隘口」，可随时切回翠谷古道。小屏可拖动地图。简报返回时焦点回到刚选的旗帜，退出地图后原有暂停或结算仍然保留。
@@ -107,6 +113,8 @@ npm run test:touch -- output/offline /tmp/ember-bastion.html
 node scripts/talent-replay.mjs
 node scripts/talents.mjs output/talents-production
 node scripts/talents.mjs output/talents-offline /tmp/ember-bastion.html
+node scripts/achievements.mjs output/hall
+node scripts/achievements.mjs output/hall-offline /tmp/ember-bastion.html
 ```
 
 - `scripts/talent-replay.mjs` 直接调用产品战斗，按相同的英雄经验 80、六关满星和固定购买计划扫描 26 条路径。每条从零开始，按顺序连升三系各三级。钢铁以原计划、最早可发波后 0/1/3/6/12/18/30 步及连续召唤偏移 0/±1/±3/±6/±12 步为样本，英雄挑战改偏移实际购买，按战斗拍剔除重复调度。每步为 1/60 秒。`test/talent-results.json` 保存各级星数或胜数、整条路径结算与时点摘要，以及冻结零投入逐帧和事件摘要。第二关钢铁兵营从零到三级在 17 个节奏中分别胜 7、7、9、17 次。

@@ -61,7 +61,13 @@ function play(order, talents, { kind, offset } = {}, delay = 0) {
     if (e.type === 'tower.fire') firstFire ??= frame
     if (e.type === 'enemy.hit') firstHit ??= frame
     if (e.type === 'enemy.death') firstKill ??= frame
-    events.update(JSON.stringify([frame, game.gold, e]))
+    const baseEvent =
+      e.type === 'wave.start' && 'early' in e
+        ? (({ early: _e, ...rest }) => rest)(e)
+        : e.type === 'enemy.death' && 'spellId' in e
+          ? (({ spellId: _s, ...rest }) => rest)(e)
+          : e
+    events.update(JSON.stringify([frame, game.gold, baseEvent]))
   }, order, { heroXp: 80, campaignStars, talents })
   if (audit) {
     // Observe the blocked set at the original march boundary, then delegate unmodified.

@@ -1,16 +1,15 @@
+import { AchievementRun, include, investment, reconcile } from '../achievements/engine.ts'
+import type { AchievementId, Entry } from '../achievements/catalog.ts'
+import type { BattleEvent } from '../battle/events.ts'
 import type { Battle } from '../battle/game.ts'
 import { heroId } from '../battle/hero.ts'
 import { starsFor } from '../campaign/rules.ts'
-import { balance, prices, talentAchievement, talentIds, type Talent } from '../campaign/talents.ts'
-import { fresh, decode, secretUnlocks, type Save } from './schema.ts'
+import { balance, prices, talentIds, type Talent } from '../campaign/talents.ts'
+import { fresh, decode, type Save } from './schema.ts'
 
 export const saveKey = 'ember-bastion:campaign:v2'
 const previousKey = 'ember-bastion:campaign:v1'
 type StoragePort = Pick<Storage, 'getItem' | 'setItem'>
-
-function include<T>(values: T[], value: T) {
-  if (!values.includes(value)) values.push(value)
-}
 
 export function recordResult(save: Save, game: Battle) {
   if (game.phase !== 'won') return false
@@ -29,6 +28,8 @@ export function recordResult(save: Save, game: Battle) {
 // The backup holds the previous valid save. Never overwrite a future version.
 export class CampaignStore {
   data = fresh()
+  onUnlock?: (entry: Entry) => void
+  private runs = new WeakMap<Battle, AchievementRun>()
   status: 'local' | 'recovered' | 'session' = 'local'
   private target: StoragePort | undefined
   private previous: string | null = null
@@ -67,30 +68,56 @@ export class CampaignStore {
         }
       }
       this.target = storage
+      // Restore only achievements proven by old records. No burst of old toasts on launch.
+      if (reconcile(this.data).length && this.status === 'local') this.persist()
     } catch {
       this.status = 'session'
     }
+  }
+  observe(game: Battle, event: BattleEvent) {
+    if (
+      event.type === 'enemy.death' ||
+      event.type === 'tower.upgrade' ||
+      event.type === 'tower.build' ||
+      event.type === 'battle.win'
+    )
+      this.refresh()
+    let run = this.runs.get(game)
+    if (!run) {
+      run = new AchievementRun()
+      this.runs.set(game, run)
+    }
+    const instant = run.observe(game, event, this.data)
+    if (!instant) return
+    if (event.type === 'battle.win') recordResult(this.data, game)
+    this.commit(instant)
   }
   finish(game: Battle) {
     if (game.phase !== 'won') return
     this.refresh()
     recordResult(this.data, game)
-    this.persist()
+    this.commit()
   }
   discover(id: string) {
     this.refresh()
     include(this.data.easterEggsFound, id)
-    this.data.secretStages.unlocked = secretUnlocks(this.data.easterEggsFound)
-    this.persist()
+    this.commit()
   }
   defeat(id: string) {
     this.refresh()
     include(this.data.sets.bossesDefeated, id)
+    this.commit()
+  }
+  private commit(instant: AchievementId[] = []) {
+    const awards = reconcile(this.data, instant)
     this.persist()
+    for (const entry of awards) this.onUnlock?.(entry)
   }
   // Bind each confirmation to the allocation the player actually reviewed.
   async changeTalents(action: Talent | 'reset', revision: number) {
+    let awards: Entry[] = []
     const change = () => {
+      awards = []
       this.refresh()
       const save = this.data
       if (revision !== save.talentRevision) return 'stale'
@@ -105,18 +132,20 @@ export class CampaignStore {
         if (!cost) return 'max'
         if (cost > free) return 'poor'
         save.talents[action] = level + 1
-        const peak = Math.max(save.progress[talentAchievement] ?? 0, spent + cost)
-        save.progress[talentAchievement] = peak
-        if (peak >= 25) save.unlocked[talentAchievement] ??= Date.now()
+        investment(save, spent + cost)
+        awards = reconcile(save)
       }
       save.talentRevision++
       this.persist()
       return 'ok'
     }
     // Serialize concurrent tab confirmations, including a reset racing a purchase.
-    if (this.target && typeof navigator !== 'undefined' && navigator.locks)
-      return navigator.locks.request(saveKey, change)
-    return change()
+    const result =
+      this.target && typeof navigator !== 'undefined' && navigator.locks
+        ? await navigator.locks.request(saveKey, change)
+        : change()
+    for (const entry of awards) this.onUnlock?.(entry)
+    return result
   }
   refresh() {
     // Another tab may have finished a different mode or upgraded the save.
@@ -126,6 +155,7 @@ export class CampaignStore {
         const current = this.target.getItem(saveKey)
         if (current !== this.loaded) {
           this.data = current === null ? fresh() : decode(JSON.parse(current))
+          reconcile(this.data)
           this.previous = JSON.stringify(this.data)
           this.loaded = current
         }

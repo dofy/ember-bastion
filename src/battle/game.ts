@@ -283,7 +283,7 @@ export class Battle {
     this.untilSpawn = wave.gap
     this.approaching.push(this.prepareEnemy(wave.units[0]!))
     const boss = wave.units.some(isBoss)
-    this.emit({ type: 'wave.start', wave: this.wave, ...(boss ? { isBoss: true } : {}) })
+    this.emit({ type: 'wave.start', wave: this.wave, ...(early && this.wave > 1 ? { early } : {}), ...(boss ? { isBoss: true } : {}) })
     return true
   }
 
@@ -337,7 +337,7 @@ export class Battle {
     return target
   }
 
-  hurt(e: Enemy, kind: DamageSource, damage: number, penetration = 0) {
+  hurt(e: Enemy, kind: DamageSource, damage: number, penetration = 0, spellId?: 'rain' | 'aid') {
     if (e.hp <= 0 || e.progress < entryProgress) return
     e.hp -= damageAfterArmor(kind, e.kind, damage, penetration, !!e.hex)
     e.hit = 0.07
@@ -352,6 +352,7 @@ export class Battle {
         type: 'enemy.death',
         enemyId: e.id,
         sourceKind: kind,
+        ...(spellId ? { spellId } : {}),
         ...(isBoss(e.kind) ? { bossId: e.kind } : {}),
       })
     }
@@ -410,7 +411,8 @@ export class Battle {
         if (form?.kind === 'camp' && form.branch === 'b') {
           this.effect(g.pos, 'spin')
           for (const foe of this.enemies) if (distance(g.pos, foe.pos) <= 51) this.hurt(foe, 'camp', damage)
-        } else this.hurt(enemy, form?.kind ?? 'spell', damage)
+        } else if (form) this.hurt(enemy, form.kind, damage)
+        else this.hurt(enemy, 'spell', damage, 0, 'aid')
         g.cool = form?.interval ?? 0.85
       }
       if (enemy.hp > 0 && enemy.attack <= 0) {

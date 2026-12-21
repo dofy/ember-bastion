@@ -165,7 +165,7 @@ export function mapAudit() {
     }
     if (hintsGap < 6) issues.push('talents-open focus hints gap ' + hintsGap + ' < 6')
   }
-  const chromeIds = ['chapter-turn', 'talents-open', 'map-back']
+  const chromeIds = ['chapter-turn', 'talents-open', 'achievements-open', 'map-back']
   const chromeBoxes = []
   const isPortraitRowLayout = atlas.width <= 540 && atlas.height >= 421
   for (const id of chromeIds) {
@@ -206,13 +206,34 @@ export function mapAudit() {
       if (cDiff > 1) issues.push(id + ' child ' + child.tagName.toLowerCase() + ' centerY diff ' + cDiff.toFixed(2) + ' > 1')
     }
   }
+  for (const requiredId of ['talents-open', 'achievements-open', 'map-back']) {
+    if (!chromeBoxes.some((entry) => entry.id === requiredId)) {
+      issues.push(requiredId + ' missing')
+    }
+  }
   const turnBox = chromeBoxes.find((entry) => entry.id === 'chapter-turn')
   if (isPortraitRowLayout && turnBox && turnBox.rect.top <= atlas.top + atlas.height * 0.5) {
     issues.push('chapter-turn moved to top bar in portrait')
   }
-  const bottomRow = chromeBoxes.filter((entry) => entry.rect.top > atlas.top + atlas.height * 0.5)
-  if (isPortraitRowLayout && turnBox && bottomRow.length !== 3) {
-    issues.push('portrait bottom row count ' + bottomRow.length + ' !== 3')
+  if (!isPortraitRowLayout && turnBox && turnBox.rect.top > atlas.top + atlas.height * 0.5) {
+    issues.push('chapter-turn dropped into bottom row on wide/landscape')
+  }
+  const bottomRoleIds = isPortraitRowLayout
+    ? ['chapter-turn', 'talents-open', 'achievements-open', 'map-back']
+    : ['talents-open', 'achievements-open', 'map-back']
+  const bottomRow = chromeBoxes.filter((entry) => bottomRoleIds.includes(entry.id))
+  for (const entry of bottomRow) {
+    if (entry.rect.top <= atlas.top + atlas.height * 0.5) {
+      issues.push(entry.id + ' moved out of bottom row')
+    }
+  }
+  if (isPortraitRowLayout) {
+    const expectedCount = turnBox ? 4 : 3
+    if (bottomRow.length !== expectedCount) {
+      issues.push('portrait bottom row count ' + bottomRow.length + ' !== ' + expectedCount)
+    }
+  } else if (bottomRow.length !== 3) {
+    issues.push('bottom row count ' + bottomRow.length + ' !== 3')
   }
   const diffOf = (list, pick) => {
     if (list.length < 2) return 0
@@ -394,12 +415,16 @@ export async function shortLandscape(browser, url, folder, six, saveKey, width, 
     assert.deepEqual(await page.evaluate(audit), [], label + ' ' + tag + ' audit')
   }
   await checkMap('ch1-touch', 'touch', 10)
+  await page.mouse.click(4, 4)
+  await checkMap('ch1-mouse', 'mouse', 10)
   await page.keyboard.press('ArrowRight')
   await checkMap('ch1-keys', 'keys')
   await pad(page, 14)
   await checkMap('ch1-pad', 'gamepad')
   await tap('#chapter-turn')
   await checkMap('ch2-touch', 'touch', 10)
+  await page.mouse.click(4, 4)
+  await checkMap('ch2-mouse', 'mouse', 10)
   await page.keyboard.press('ArrowRight')
   await checkMap('ch2-keys', 'keys')
   await pad(page, 14)
@@ -415,6 +440,11 @@ export async function shortLandscape(browser, url, folder, six, saveKey, width, 
     await pad(page, 14)
     await checkMap('ch1-' + tag + '-pad', 'gamepad')
   }
+  await tap('#achievements-open')
+  assert(await page.locator('#achievements').isVisible())
+  await pad(page, 1)
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'achievements-open')
+  await checkMap('returned-from-hall-pad', 'gamepad')
   await tap('#talents-open')
   await check('first')
   await pad(page, 14)
@@ -508,9 +538,13 @@ export async function shortLandscape(browser, url, folder, six, saveKey, width, 
 }
 
 export async function portraitAtlasChecks(browser, url, folder, six, saveKey) {
+  const ch1Only = { version: 2, campaignStars: { 'stage-01': 3 }, challengeBadges: { heroic: [], iron: [] }, heroXp: 0 }
   const cases = [
-    { label: '390x844-59-vv', width: 390, height: 844, insets: { top: 59, bottom: 34 }, vv: { offsetTop: 12, height: 760 } },
-    { label: '390x520-47', width: 390, height: 520, insets: { top: 47, bottom: 0 }, vv: null },
+    { label: '390x844-59-vv', width: 390, height: 844, insets: { top: 59, bottom: 34 }, vv: { offsetTop: 12, height: 760 }, save: six, twoChapters: true },
+    { label: '390x520-47', width: 390, height: 520, insets: { top: 47, bottom: 0 }, vv: null, save: six, twoChapters: true },
+    { label: '390x844-ch1-only', width: 390, height: 844, insets: { top: 47, bottom: 34 }, vv: null, save: ch1Only, twoChapters: false },
+    { label: '320x568-twoch', width: 320, height: 568, insets: { top: 20, bottom: 16 }, vv: null, save: six, twoChapters: true },
+    { label: '320x568-ch1-only', width: 320, height: 568, insets: { top: 20, bottom: 16 }, vv: null, save: ch1Only, twoChapters: false },
   ]
   for (const c of cases) {
     const context = await browser.newContext({
@@ -525,9 +559,9 @@ export async function portraitAtlasChecks(browser, url, folder, six, saveKey) {
     const page = await context.newPage()
     const cdp = await context.newCDPSession(page)
     await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: c.insets })
-    await page.addInitScript(({ six, saveKey, vv }) => {
+    await page.addInitScript(({ save, saveKey, vv }) => {
       localStorage.setItem('ember-bastion:intro-seen:v1', '1')
-      localStorage.setItem(saveKey, JSON.stringify(six))
+      localStorage.setItem(saveKey, JSON.stringify(save))
       if (vv) {
         const listeners = { resize: [], scroll: [] }
         const fakeVv = {
@@ -549,7 +583,7 @@ export async function portraitAtlasChecks(browser, url, folder, six, saveKey) {
         }
         Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => fakeVv })
       }
-    }, { six, saveKey, vv: c.vv })
+    }, { save: c.save, saveKey, vv: c.vv })
     await page.goto(url)
     const tap = async (selector) => {
       const b = await page.locator(selector).boundingBox()
@@ -572,27 +606,46 @@ export async function portraitAtlasChecks(browser, url, folder, six, saveKey) {
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     }
     await tap('#title-start')
+    if (!c.twoChapters) assert(await page.locator('#chapter-turn').isHidden(), c.label + ' expected chapter-turn hidden')
     await checkMap('ch1-touch', 'touch')
+    await page.mouse.click(4, 4)
+    await checkMap('ch1-mouse', 'mouse')
     await page.keyboard.press('ArrowRight')
     await checkMap('ch1-keys', 'keys')
     await pad(page, 14)
     await checkMap('ch1-pad', 'gamepad')
-    // First tap on #chapter-turn from gamepad mode must switch chapter immediately.
-    await tap('#chapter-turn')
-    assert.equal(await page.locator('#chapter-title').textContent(), '霜脊隘口')
-    await checkMap('ch2-touch', 'touch')
-    await page.keyboard.press('ArrowRight')
-    await checkMap('ch2-keys', 'keys')
-    await pad(page, 14)
-    await checkMap('ch2-pad', 'gamepad')
-    for (const [dx, dy, tag] of [[-120, -120, 'pan-nw'], [120, 120, 'pan-se']]) {
-      await dragLimit(dx, dy)
+    if (c.twoChapters) {
+      // First tap on #chapter-turn from gamepad mode must switch chapter immediately.
+      await tap('#chapter-turn')
+      assert.equal(await page.locator('#chapter-title').textContent(), '霜脊隘口')
+      await checkMap('ch2-touch', 'touch')
+      await page.mouse.click(4, 4)
+      await checkMap('ch2-mouse', 'mouse')
+      await page.keyboard.press('ArrowRight')
+      await checkMap('ch2-keys', 'keys')
       await pad(page, 14)
-      await checkMap('ch2-' + tag + '-pad', 'gamepad')
+      await checkMap('ch2-pad', 'gamepad')
+      for (const [dx, dy, tag] of [[-120, -120, 'pan-nw'], [120, 120, 'pan-se']]) {
+        await dragLimit(dx, dy)
+        await pad(page, 14)
+        await checkMap('ch2-' + tag + '-pad', 'gamepad')
+      }
+      if (c.label === '390x844-59-vv') {
+        await page.screenshot({ path: join(folder, '390x844-59-vv-gamepad-ch2.png') })
+      }
+    } else {
+      for (const [dx, dy, tag] of [[-120, -120, 'pan-nw'], [120, 120, 'pan-se']]) {
+        await dragLimit(dx, dy)
+        await pad(page, 14)
+        await checkMap('ch1-' + tag + '-pad', 'gamepad')
+      }
     }
-    if (c.label === '390x844-59-vv') {
-      await page.screenshot({ path: join(folder, '390x844-59-vv-gamepad-ch2.png') })
-    }
+    // First tap on #achievements-open from gamepad mode, then back returns focus to #achievements-open.
+    await tap('#achievements-open')
+    assert(await page.locator('#achievements').isVisible())
+    await pad(page, 1)
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'achievements-open')
+    await checkMap('returned-from-hall-pad', 'gamepad')
     // First tap on #talents-open from gamepad mode, then back returns focus to #talents-open.
     await tap('#talents-open')
     assert(await page.locator('#talents').isVisible())

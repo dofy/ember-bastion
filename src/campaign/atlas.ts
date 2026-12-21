@@ -73,7 +73,7 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
   root?.addEventListener(
     'pointerdown',
     (e) => {
-      if ((e.target as Element | null)?.closest?.('#talents-open, #chapter-turn, #map-back')) {
+      if ((e.target as Element | null)?.closest?.('#talents-open, #achievements-open, #chapter-turn, #map-back')) {
         if (releaseTimer) {
           clearTimeout(releaseTimer)
           releaseTimer = 0
@@ -193,7 +193,8 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
       bottom: rect.bottom - insets.bottom,
     }
     const avoidBoxes: AtlasRect[] = []
-    for (const el of [byId('map-back'), turn, talentsOpen]) {
+    for (const el of [byId('map-back'), turn, talentsOpen, document.getElementById('achievements-open')]) {
+      if (!el) continue
       const box = visibleBox(el)
       if (box) {
         avoidBoxes.push({
@@ -375,9 +376,9 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
   }
   return {
     show,
-    resume() {
+    resume(focusTarget: HTMLElement = talentsOpen) {
       show(chapters[page]!.stages[0]!)
-      byId('talents-open').focus({ preventScroll: true })
+      focusTarget.focus({ preventScroll: true })
     },
     hide() {
       if (releaseTimer) {
