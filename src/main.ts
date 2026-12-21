@@ -66,7 +66,7 @@ const behindTip: HTMLElement[] = []
 let tipReturnFocus: HTMLElement | null = null
 const pwa = mountPwaControls({
   container: main,
-  pauseDialog: dialog,
+  pauseActions: dialog.querySelector('.dialog-actions'),
   onResize: resizeActiveScene,
   // A visit to the map can still return to a paused battle.
   isBattleActive: () => scenes.baseScreen === 'battle' && game.wave > 0 && !game.ended,

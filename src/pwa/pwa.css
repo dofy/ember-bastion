@@ -43,6 +43,9 @@
   #fullscreen-btn {
     display: none;
   }
+  #battle-dialog .dialog-actions:has(#dialog-fullscreen-btn:not([hidden])) #map-open {
+    grid-column: auto;
+  }
   #dialog-fullscreen-btn {
     display: inline-flex;
     align-items: center;

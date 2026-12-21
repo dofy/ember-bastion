@@ -64,16 +64,23 @@
       <output class="panel" aria-live="polite"></output>
       <div id="whisper" role="status" hidden></div>
       <dialog class="panel" id="battle-dialog">
-        <small id="battle-caption"></small>
-        <div id="reward" hidden></div>
-        <h1></h1>
-        <p></p>
-        <button id="resume">继续守卫</button>
-        <button id="retry">重新挑战</button>
-        <button id="pause-speed">速度 1×</button>
-        <button id="brief-open">出战简报</button>
-        <button id="return-title">返回标题</button>
-        <button id="map-open">世界地图</button>
+        <div class="dialog-body">
+          <div class="dialog-summary">
+            <small id="battle-caption"></small>
+            <div id="reward" hidden></div>
+            <h1></h1>
+            <p></p>
+            <div id="save-status" role="status"></div>
+          </div>
+          <div class="dialog-actions">
+            <button id="resume">继续守卫</button>
+            <button id="retry">重新挑战</button>
+            <button id="pause-speed">速度 1×</button>
+            <button id="brief-open">出战简报</button>
+            <button id="return-title">返回标题</button>
+            <button id="map-open">世界地图</button>
+          </div>
+        </div>
         <section id="atlas" aria-label="世界地图" hidden>
           <div id="chart"></div>
           <h2 id="chapter-title">翠谷古道</h2>
@@ -81,7 +88,6 @@
           <span id="tally"></span>
           <button id="map-back">返回</button>
         </section>
-        <div id="save-status" role="status"></div>
         <section id="briefing" aria-label="出战简报" hidden>
           <div class="banner">
             <svg viewBox="0 0 64 72" aria-hidden="true">

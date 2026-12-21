@@ -353,8 +353,47 @@ dialog p {
 dialog button {
   margin: 6px 8px;
 }
-#resume {
+#battle-dialog .dialog-body {
+  display: grid;
+  gap: 16px;
+  align-items: center;
+}
+#battle-dialog .dialog-summary p {
+  margin: 0;
+}
+#battle-dialog .dialog-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+#battle-dialog[open] .dialog-body .dialog-actions > button {
+  width: 100%;
+  min-height: 46px;
+  margin: 0;
+}
+#battle-dialog .dialog-actions #resume,
+#battle-dialog .dialog-actions #resume[hidden] + #retry {
+  grid-column: 1 / -1;
   background: linear-gradient(#528743, #365821);
+  border-color: #f6d377;
+}
+#battle-dialog .dialog-actions #map-open {
+  grid-column: 1 / -1;
+}
+#battle-dialog[open]:has(#atlas[hidden]):has(#briefing[hidden]) ~ #input-hints[popover] {
+  width: max-content;
+}
+@media (min-width: 480px) and (max-height: 480px) {
+  #battle-dialog .dialog-body {
+    grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
+  }
+  #battle-dialog .dialog-summary p {
+    font-size: 13px;
+  }
+  main:is([data-input='keys'], [data-input='gamepad'])
+    #battle-dialog:has(#atlas[hidden]):has(#briefing[hidden]) {
+    bottom: calc(env(safe-area-inset-bottom) + 36px);
+  }
 }
 .sr {
   width: 1px;

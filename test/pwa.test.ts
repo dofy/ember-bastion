@@ -460,6 +460,8 @@ test('openTip sets isTipOpen() true before onBeforeTipOpen and preserves/restore
 
   const mainEl = new FakeDomNode('main')
   const pauseDialog = new FakeDomNode('dialog')
+  const pauseActions = new FakeDomNode('div')
+  pauseDialog.append(pauseActions)
   const docListeners = new Map<string, Set<(e: unknown) => void>>()
 
   const fakeDocument = {
@@ -512,7 +514,7 @@ test('openTip sets isTipOpen() true before onBeforeTipOpen and preserves/restore
 
     handle = mountPwaControls({
       container: mainEl as unknown as HTMLElement,
-      pauseDialog: pauseDialog as unknown as HTMLDialogElement,
+      pauseActions: pauseActions as unknown as HTMLElement,
       onResize() {},
       isBattleActive: () => true,
       onBeforeTipOpen() {
@@ -537,6 +539,7 @@ test('openTip sets isTipOpen() true before onBeforeTipOpen and preserves/restore
       },
     })
 
+    equal(pauseActions.children.at(-1)?.id, 'dialog-fullscreen-btn')
     // Path A: opened directly from active gameplay (pause dialog closed)
     await handle.toggleFullscreen()
     equal(handle.isTipOpen(), true)
