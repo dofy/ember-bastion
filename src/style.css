@@ -1,0 +1,139 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: #172d31;
+  color: #ffebae;
+  font-family: 'Songti SC', 'Noto Serif SC', serif;
+  user-select: none;
+}
+main {
+  position: fixed;
+  inset: 0;
+}
+canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: manipulation;
+}
+canvas:focus-visible {
+  outline: 3px solid #ffda75;
+  outline-offset: -3px;
+}
+header,
+output {
+  pointer-events: none;
+  position: absolute;
+  text-shadow: 0 2px 1px #160d0a;
+  background: linear-gradient(#3b3530, #241f1c);
+  border: 2px solid #8f6b36;
+  box-shadow:
+    inset 0 0 0 2px #33251b,
+    0 0 0 3px #1e1714,
+    0 5px 0 2px #10151470;
+}
+header {
+  left: max(2.6vw, env(safe-area-inset-left));
+  top: max(3.6vh, env(safe-area-inset-top));
+  padding: 0.38em 1.26em 0.46em 2.55em;
+  margin-left: 0.66em;
+  font-size: clamp(14px, 1.55vw, 24px);
+  line-height: 1.15;
+  border-radius: 6px 13px 13px 6px;
+}
+svg {
+  position: absolute;
+  width: 2.9em;
+  left: -0.84em;
+  top: 50%;
+  transform: translateY(-48%);
+  filter: drop-shadow(1px 3px 1px #120d0a85);
+}
+header::after {
+  content: '';
+  position: absolute;
+  background: #c79349;
+  width: 0.3em;
+  height: 0.3em;
+  top: 47%;
+  right: 0.4em;
+  transform: rotate(45deg);
+}
+span {
+  display: block;
+  font:
+    bold max(0.53em, 10px) / 1.3 system-ui,
+    sans-serif;
+  color: #e5a93b;
+  letter-spacing: 0.36em;
+}
+h1 {
+  margin: 0.05em 0 0;
+  font-size: 1.12em;
+  letter-spacing: 0.12em;
+}
+output {
+  text-align: center;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: max(3.3vh, env(safe-area-inset-bottom));
+  font:
+    600 clamp(12px, 1.05vw, 17px) / 1.5 system-ui,
+    sans-serif;
+  padding: 0.62em 1.25em;
+  border-radius: 12px;
+  white-space: nowrap;
+}
+output strong {
+  color: #ffcc61;
+  margin-right: 0.8em;
+}
+output:empty {
+  display: none;
+}
+#instructions {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+@media (max-width: 530px), (max-height: 450px) {
+  header {
+    top: max(14px, env(safe-area-inset-top));
+    left: max(15px, env(safe-area-inset-left));
+  }
+  output {
+    max-width: 93%;
+    white-space: normal;
+    padding: 0.5em 0.75em;
+  }
+}
+
+@media (orientation: portrait) and (max-aspect-ratio: 4/5) and (min-aspect-ratio: 1/2) {
+  header {
+    left: auto;
+    right: max(14px, env(safe-area-inset-right));
+  }
+}
+
+/* Preserve the silhouette of the gate and the sails on short displays. */
+@media (orientation: portrait) and (min-aspect-ratio: 1/2) and (max-width: 490px),
+  (orientation: landscape) and (max-width: 660px) {
+  header {
+    padding: 0.38em 0.62em;
+    margin-left: 0;
+    font-size: 13px;
+    border-radius: 8px;
+    top: max(10px, env(safe-area-inset-top));
+  }
+  header svg,
+  header::after {
+    display: none;
+  }
+  header span {
+    font-size: 9px;
+  }
+}

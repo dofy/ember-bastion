@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#172d31" />
+    <link rel="icon" href="data:," />
+    <title>余烬堡垒 · 风车哨所</title>
+  </head>
+  <body>
+    <main>
+      <canvas tabindex="0" aria-label="风车哨所战场" aria-describedby="instructions"
+        >需要支持 Canvas 的浏览器。</canvas
+      >
+      <header>
+        <svg viewBox="0 0 64 78" aria-hidden="true">
+          <path
+            d="M4 6L32 1 60 6 58 52 53 61 32 75 11 61 6 52Z"
+            fill="#862f23"
+            stroke="#1E1714"
+            stroke-width="5"
+          />
+          <path
+            d="M5 5L32 1 59 5 57 51 52 60 32 73 12 60 7 51Z"
+            fill="none"
+            stroke="#efb657"
+            stroke-width="3"
+          />
+          <path d="M11 10L32 6 53 10 51 27 32 56 13 30Z" fill="#bd4324" />
+          <path
+            d="M32 12Q47 24 41 35L49 27Q55 48 32 57Q11 49 15 29L23 35Q20 23 32 12Z"
+            fill="#ffc450"
+            stroke="#6f3024"
+            stroke-width="2"
+          />
+          <path d="M25 42L32 27 39 42 32 53Z" fill="#fff7b4" />
+          <path d="M29 44L32 38 35 44 32 49Z" fill="#d65323" />
+          <circle cx="32" cy="63" r="2.2" fill="#ffcc60" />
+        </svg>
+        <div>
+          <span>余烬堡垒</span>
+          <h1>风车哨所</h1>
+        </div>
+      </header>
+      <div id="instructions">点选塔位查看地形，也可用方向键切换，按 Esc 取消。</div>
+      <output aria-live="polite"></output>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

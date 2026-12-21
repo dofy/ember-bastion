@@ -1,0 +1,77 @@
+import { deepEqual, equal, ok } from 'node:assert/strict'
+import { test } from 'node:test'
+import { Clock, step } from '../src/clock.ts'
+import { distance, gate, spawn, point, route, siteAt, sites, viewport } from '../src/world.ts'
+
+test('fixed-step time is independent of presentation frequency', () => {
+  for (const hz of [24, 30, 60, 90, 120, 144]) {
+    const clock = new Clock()
+    let ticks = 0
+    for (let i = 0; i <= hz; i++) {
+      const alpha = clock.advance((1000 * i) / hz, (dt) => {
+        equal(dt, step)
+        ticks++
+      })
+      ok(alpha >= 0 && alpha < 1)
+    }
+    equal(ticks, 60)
+  }
+})
+
+test('pause drops time debt and long visible stalls are bounded', () => {
+  let ticks = 0
+  const tick = () => ticks++
+  const clock = new Clock()
+  clock.advance(0, tick)
+  clock.advance(12, tick)
+  clock.reset()
+  clock.advance(60000, tick)
+  clock.advance(60010, tick)
+  equal(ticks, 0)
+  clock.advance(120000, tick)
+  equal(ticks, 6)
+})
+
+test('sites clear the road and every route segment leads continuously to the gate', () => {
+  deepEqual(route.at(-1), gate)
+  for (const site of sites) {
+    ok(Math.min(...route.map((p) => distance(site, p))) > 72, site.name)
+  }
+  route.slice(1).forEach((p, i) => ok(distance(p, route[i]!) < 9))
+})
+
+test('resize, orientation and DPR preserve touch positions and visibility', () => {
+  for (const [w, h] of [
+    [1440, 900],
+    [390, 844],
+    [320, 568],
+    [1024, 1024],
+    [844, 390],
+    [3840, 2160],
+  ] as const) {
+    for (const dpr of [1, 1.5, 3]) {
+      const view = viewport(w, h, dpr)
+      ok(view.pixelsX * view.pixelsY <= 6_010_000)
+      equal(siteAt(view, view.screen(gate)), -1)
+      sites.forEach((site, i) => {
+        const pos = view.screen(site)
+        ok(pos.x >= 23 && pos.x < w - 23 && pos.y >= 23 && pos.y < h - 23)
+        ok(distance(site, view.world(pos)) < 1e-8)
+        equal(siteAt(view, pos), i)
+        equal(siteAt(view, point(pos.x + 20, pos.y)), i)
+      })
+    }
+  }
+})
+
+test('1280×720 logical stage reserves the HUD and footer, independent of DPR', () => {
+  deepEqual(route[0], spawn)
+  for (const dpr of [1, 2]) {
+    const view = viewport(1280, 720, dpr)
+    equal(view.scale, 1)
+    for (const p of [spawn, gate, ...sites]) {
+      const { x, y } = view.screen(p)
+      ok(x >= 72 && x <= 1208 && y >= 84 && y <= 610)
+    }
+  }
+})
