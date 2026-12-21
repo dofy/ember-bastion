@@ -44,15 +44,14 @@ function frameClock() {
 }
 
 async function observeBattleResult(page) {
-  return page.evaluateHandle(() => {
+  const handle = await page.evaluateHandle(() => {
     const dialog = document.querySelector('#battle-dialog')
     const reward = document.querySelector('#reward')
     const resume = document.querySelector('#resume')
     const pauseSpeed = document.querySelector('#pause-speed')
     const caption = document.querySelector('#battle-caption')
     const h1 = dialog?.querySelector('h1')
-    const saveStatus = document.querySelector('#save-status')
-    if (!dialog || !reward || !resume || !pauseSpeed || !caption || !h1 || !saveStatus) {
+    if (!dialog || !reward || !resume || !pauseSpeed || !caption || !h1) {
       throw new Error('Missing battle result DOM elements')
     }
     if (dialog.open) {
@@ -63,7 +62,6 @@ async function observeBattleResult(page) {
     let pauseCount = 0
     let rewardUpdated = false
     let captionUpdated = false
-    let saveStatusUpdated = false
     let prevOpen = dialog.open
 
     const process = (records) => {
@@ -77,10 +75,6 @@ async function observeBattleResult(page) {
           if (record.type === 'childList' || record.type === 'characterData') {
             captionUpdated = true
           }
-        } else if (target === saveStatus || saveStatus.contains(target)) {
-          if (record.type === 'childList' || record.type === 'characterData') {
-            saveStatusUpdated = true
-          }
         } else if (target === dialog && record.attributeName === 'open') {
           const nowOpen = dialog.open
           if (!prevOpen && nowOpen) {
@@ -91,7 +85,6 @@ async function observeBattleResult(page) {
               pauseCount++
               rewardUpdated = false
               captionUpdated = false
-              saveStatusUpdated = false
             }
           }
           prevOpen = nowOpen
@@ -103,7 +96,6 @@ async function observeBattleResult(page) {
     observer.observe(dialog, { attributes: true, attributeFilter: ['open'] })
     observer.observe(reward, { childList: true, characterData: true, subtree: true })
     observer.observe(caption, { childList: true, characterData: true, subtree: true })
-    observer.observe(saveStatus, { childList: true, characterData: true, subtree: true })
 
     return {
       status() {
@@ -121,7 +113,6 @@ async function observeBattleResult(page) {
           pauseCount,
           rewardUpdated,
           captionUpdated,
-          saveStatusUpdated,
           open: dialog.open,
           resumeHidden: resume.hidden,
           pauseSpeedHidden: pauseSpeed.hidden,
@@ -137,19 +128,54 @@ async function observeBattleResult(page) {
       },
       dispose() {
         observer.disconnect()
+        observer.takeRecords()
       },
     }
   })
+
+  let disposed = false
+  const isPageUnavailable = (error) => {
+    const message = error instanceof Error ? error.message : String(error)
+    return (
+      page.isClosed() ||
+      /Target (?:page, context or browser has been )?closed|Execution context was destroyed|Cannot find context|Frame was detached/i.test(
+        message,
+      )
+    )
+  }
+
+  return {
+    status() {
+      return handle.evaluate((w) => w.status())
+    },
+    async dispose({ suppressError = false } = {}) {
+      if (disposed) return
+      disposed = true
+      let cleanupError
+      try {
+        await handle.evaluate((w) => w.dispose())
+      } catch (error) {
+        if (!suppressError && !isPageUnavailable(error)) cleanupError = error
+      } finally {
+        try {
+          await handle.dispose()
+        } catch (error) {
+          if (!cleanupError && !suppressError && !isPageUnavailable(error)) cleanupError = error
+        }
+      }
+      if (cleanupError) throw cleanupError
+    },
+  }
 }
 
 async function waitForBattleResult(watch, { frames, stepFrames = 5, maxFrames = 360, label, mode }) {
   let advanced = 0
-  let state = await watch.evaluate((w) => w.status())
+  let state = await watch.status()
   while (!state.settled && advanced < maxFrames) {
     const step = Math.min(stepFrames, maxFrames - advanced)
     await frames(step)
     advanced += step
-    state = await watch.evaluate((w) => w.status())
+    state = await watch.status()
   }
   assert(
     state.settled,
@@ -848,6 +874,7 @@ async function run(width, height, dpr, insets) {
       await frames(1)
       // Observe end-of-battle modal & reward DOM updates before combat actions so stale closed DOM text cannot pass.
       const resultWatch = await observeBattleResult(page)
+      let failed = false
       try {
         const iron = mode === 'iron'
         assert.equal(await text('#lives'), '1')
@@ -887,8 +914,11 @@ async function run(width, height, dpr, insets) {
         await capture('won')
         console.log(label, mode, await text('dialog p'), await text('#reward'))
         await touch('#brief-open')
+      } catch (error) {
+        failed = true
+        throw error
       } finally {
-        await resultWatch.dispose().catch(() => {})
+        await resultWatch.dispose({ suppressError: failed })
       }
     }
     prefix = ''
