@@ -1,5 +1,6 @@
 import { towerKinds, waves, type FoeKind, type TowerKind } from '../battle/roster.ts'
 import { millField, jadeField, wheatField, type Field } from './fields.ts'
+import { frostStages } from './frost.ts'
 import type { Power } from '../battle/hero.ts'
 
 // Display order is independent of the persisted identifiers.
@@ -196,6 +197,14 @@ export const stages: Partial<Record<StageId, Stage>> = {
       ],
     },
   },
+  ...frostStages,
+}
+export const chapters = [
+  { title: '翠谷古道', stages: ['stage-01', 'stage-02', 'stage-03'] },
+  { title: '霜脊隘口', stages: ['stage-04', 'stage-05', 'stage-06'] },
+] satisfies { title: string; stages: StageId[] }[]
+export function chapterOf(stage: StageId) {
+  return chapters.findIndex((chapter) => chapter.stages.some((id) => id === stage))
 }
 export const difficultyHp = { casual: 0.8, normal: 1, veteran: 1.22 }
 

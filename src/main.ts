@@ -34,7 +34,7 @@ import { scenery } from './art/secrets.ts'
 import { combat } from './art/battle.ts'
 import { Battle } from './battle/game.ts'
 import { nextForm, type Upgrade } from './battle/growth.ts'
-import { foes, towers, towerKinds, type TowerKind } from './battle/roster.ts'
+import { foes, isBoss, towers, towerKinds, type TowerKind } from './battle/roster.ts'
 import { mountOrders, type BattleOrder } from './orders.ts'
 import { powersOrder } from './battle/hero.ts'
 import { Menu } from './menu.ts'
@@ -173,7 +173,7 @@ function closeMap() {
   byId('map-open').focus({ preventScroll: true })
   input.sync()
   audio.setPaused(!game.ended)
-  const boss = game.mission.waves[game.wave - 1]?.units.includes('boss_grulk')
+  const boss = game.mission.waves[game.wave - 1]?.units.some(isBoss)
   audio.setMusicScene(game.ended ? (game.phase === 'won' ? 'victory' : 'defeat') : boss ? 'boss' : 'battle')
   audio.playSfx({ type: 'ui.cancel' })
 }
@@ -472,6 +472,9 @@ function paintField() {
   cache.height = view.pixelsY
   transform(terrain)
   landscape(terrain, view, game.field)
+  const mark = waveMarker(view, game.field.sites)
+  incoming.style.left = mark.x + 'px'
+  incoming.style.top = mark.y + 'px'
   spots = landmarks(view, game.field.theme)
   whisper.hidden = true
 }
@@ -494,21 +497,23 @@ function resize() {
   canvas.width = view.pixelsX
   canvas.height = view.pixelsY
   paintField()
-  const mark = waveMarker(view)
-  incoming.style.left = mark.x + 'px'
-  incoming.style.top = mark.y + 'px'
   menu.position(view, game)
   render()
 }
 
 function frame(now: number) {
   if (!scenes.fighting) return
-  render(
-    clock.advance(now, (dt) => {
-      discoveries.elapsed += dt
-      for (let i = 0; i < speed && !game.ended; i++) game.update(dt)
-    }),
-  )
+  const alpha = clock.advance(now, (dt) => {
+    // Reuse the three-note chime when the pins fall, without emitting a sale.
+    const impact = discoveries.active === 'ball' && discoveries.age < 0.6
+    discoveries.elapsed += dt
+    if (impact && discoveries.age >= 0.6) audio.play('tower.sell', { gain: 0.65 })
+    for (let i = 0; i < speed && !game.ended; i++) game.update(dt)
+  })
+  // Ice invalidates even a pending sale. Keep the site for the next confirm.
+  const site = game.field.sites[menu.active]
+  if (!ring.hidden && site && game.built.get(site.id)?.frozen) closeRingOnSite(menu.active)
+  render(alpha)
   if (game.ended) showDialog()
   else frameId = requestAnimationFrame(frame)
 }
@@ -566,6 +571,10 @@ function resume() {
   atlas.hide()
   briefing.hide()
   dialog.close()
+  // Native dialog focus restoration can otherwise send Enter back to Pause.
+  const site = game.field.sites[input.getFocus().siteIndex]
+  if (site && game.built.get(site.id)?.frozen && document.activeElement === byId('pause'))
+    byId('pause').blur()
   audio.setPaused(false)
   syncClock()
   input.sync()
@@ -719,10 +728,24 @@ function hitSite(p: ReturnType<typeof point>) {
   })
 }
 
+function closeRingOnSite(siteIndex: number) {
+  menu.close()
+  input.setFocus({ siteIndex, ringIndex: -1 })
+}
+
+function thawSite(index: number) {
+  const site = game.field.sites[index]
+  if (!site || !game.thaw(site.id)) return false
+  closeRingOnSite(index)
+  render()
+  return true
+}
+
 function ensureRingForFocus(): boolean {
   if (!ring.hidden && menu.active >= 0) return true
   const focused = input.getFocus().siteIndex
   if (focused < 0 || focused >= game.field.sites.length || !view) return false
+  if (thawSite(focused)) return false
   menu.select(game, view, focused)
   return menu.active >= 0
 }
@@ -842,6 +865,7 @@ function handleBattleAction(action: InputAction, mode: InputMode) {
         return true
       }
       const next = hitSite(p)
+      if (thawSite(next)) return true
       if (
         next < 0 &&
         Math.max(
@@ -920,6 +944,7 @@ function handleBattleAction(action: InputAction, mode: InputMode) {
       }
       const focused = input.getFocus().siteIndex
       const target = focused >= 0 ? focused : 0
+      if (thawSite(target)) return true
       input.setFocus({ siteIndex: target, ringIndex: 0 })
       menu.select(game, view, target)
       audio.playSfx({ type: 'ui.click' })

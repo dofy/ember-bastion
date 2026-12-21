@@ -222,7 +222,7 @@ export function bindInput(options: BindInputOptions): InputController {
     })
   }
 
-  function setMode(next: InputMode) {
+  function setMode(next: InputMode, keepSite = false) {
     if (disposed) return
     const changed = mode !== next
     mode = next
@@ -230,7 +230,7 @@ export function bindInput(options: BindInputOptions): InputController {
       root.dataset.input = next
     }
     if (next === 'mouse' || next === 'touch') {
-      siteIndex = -1
+      if (!keepSite) siteIndex = -1
       ringIndex = -1
       clearRingFocusAttrs()
     }
@@ -283,7 +283,13 @@ export function bindInput(options: BindInputOptions): InputController {
   const pointer = bindPointerBridge({
     root,
     canvas,
-    onMode: (pointerMode) => setMode(pointerMode),
+    onMode: (pointerMode) => {
+      // A press on pause or its dialog must not lose the pending thaw.
+      // A real canvas selection still clears focus via emitAction below.
+      const game = options.getGame()
+      const site = game.field.sites[siteIndex]
+      setMode(pointerMode, !!site && !!game.built.get(site.id)?.frozen)
+    },
     onSelect: (x, y, pointerType) => {
       emitAction({ type: 'pointer.select', x, y, pointerType }, pointerType)
     },

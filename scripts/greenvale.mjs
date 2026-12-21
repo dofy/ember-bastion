@@ -1,3 +1,4 @@
+import { crossPass } from './frost.mjs'
 import assert from 'node:assert/strict'
 import { stages } from '../src/campaign/rules.ts'
 import { landmarks } from '../src/campaign/discoveries.ts'
@@ -183,6 +184,21 @@ export async function chapter({
   for (const badge of ['heroic', 'iron'])
     assert.deepEqual(after.challengeBadges[badge], ['stage-01', 'stage-02', 'stage-03'])
   console.log(label, 'offline reload: 9 stars, 6 badges, 7 discoveries, XP 50')
+  await crossPass({
+    page,
+    touch,
+    frames,
+    capture,
+    text,
+    gold,
+    action,
+    checkButtons,
+    enterFromTitle,
+    field,
+    view,
+    label,
+    localFile,
+  })
   await controller({ page, touch, frames, capture, text, gold, label, view })
 }
 
@@ -208,6 +224,7 @@ async function controller({ page, touch, frames, capture, text, gold, label, vie
   const A = 0,
     B = 1,
     LB = 4,
+    RB = 5,
     Y = 3,
     START = 9,
     LEFT = 14,
@@ -225,7 +242,35 @@ async function controller({ page, touch, frames, capture, text, gold, label, vie
   await touch('#map-open')
   assert.equal(await input(), 'touch')
   assert.equal(await active(), 'stage-01')
+  await press(RB)
+  assert.equal(await active(), 'stage-04')
+  await capture('frost-pad-map')
+  assert.deepEqual(
+    await page.evaluate(() => {
+      const hints = document.querySelector('#input-hints').getBoundingClientRect()
+      return [...document.querySelectorAll('#atlas button, #chart [data-stage] span')]
+        .filter((el) => {
+          const b = el.getBoundingClientRect()
+          return b.left < hints.right && b.right > hints.left && b.top < hints.bottom && b.bottom > hints.top
+        })
+        .map((el) => el.id || el.dataset.stage || el.textContent)
+    }),
+    [],
+    label + ' map hints',
+  )
   await press(RIGHT)
+  assert.equal(await active(), 'stage-05')
+  await press(RIGHT)
+  assert.equal(await active(), 'stage-06')
+  await press(A)
+  assert.equal(await text('#stage-name'), '寒铁雪堡')
+  await press(B)
+  assert.equal(await active(), 'stage-06')
+  await press(LB)
+  assert.equal(await active(), 'stage-01')
+  await press(LEFT)
+  assert.equal(await active(), 'stage-03')
+  await press(LEFT)
   assert.equal(await active(), 'stage-02')
   assert.equal(await input(), 'gamepad')
   await press(A)
@@ -286,7 +331,13 @@ async function controller({ page, touch, frames, capture, text, gold, label, vie
   await capture('controller-map')
   await press(Y)
   await press(LB)
+  assert.equal(await active(), 'stage-04')
+  await press(RB)
+  assert.equal(await active(), 'stage-01')
+  await press(RIGHT)
+  assert.equal(await active(), 'stage-02')
   await press(A)
+  assert.equal(await text('#stage-name'), '碧石古桥')
   await frames(80)
   await press(B)
   assert.equal(await active(), 'stage-02')

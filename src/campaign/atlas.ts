@@ -1,11 +1,10 @@
 import { drawChart } from '../art/chart.ts'
 import { DRAG_THRESHOLD_PX } from '../input/pointer.ts'
 import { point, type Point } from '../world.ts'
-import { available, first, stages, type StageId } from './rules.ts'
+import { available, chapters, chapterOf, first, stages, type StageId } from './rules.ts'
 import type { CampaignStore } from '../save/campaign.ts'
 import './atlas.css'
 
-const chapter = ['stage-01', 'stage-02', 'stage-03'] as const
 const byId = (id: string) => document.getElementById(id)!
 const panel = byId('atlas')
 const chart = byId('chart')
@@ -25,12 +24,14 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
   let pan = point(0, 0)
   let drag: { id: number; start: Point; origin: Point } | undefined
   let moved = false
-  const flags = chapter.map((stage) => {
+  const turn = byId('chapter-turn')
+  let page = 0
+  const flags = chapters[0]!.stages.map((_, index) => {
     const button = document.createElement('button')
-    button.dataset.stage = stage
     button.onclick = (event) => {
       // Keyboard and controller activation has no pointer gesture.
       if (event.detail && moved) return
+      const stage = chapters[page]!.stages[index]!
       if (available({ ...first, stage }, store.data)) select(stage)
     }
     chart.append(button)
@@ -39,17 +40,19 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
   let painted = ''
   function layout() {
     if (panel.hidden || !panel.clientWidth) return
+    const { clientWidth: w, clientHeight: h } = chart
+    // Leave room for the stars, chapter control and input hints at full pan.
+    const low = turn.hidden ? 0.74 : Math.max(0.6, Math.min(0.74, (panel.clientHeight - 173) / h))
     const pins =
       panel.clientHeight > panel.clientWidth
-        ? [point(0.32, 0.74), point(0.69, 0.51), point(0.32, 0.28)]
-        : [point(0.2, 0.58), point(0.5, 0.42), point(0.8, 0.59)]
-    const { clientWidth: w, clientHeight: h } = chart
-    const key = [w, h, devicePixelRatio].join('/')
+        ? [point(0.32, low), point(0.69, (low + 0.28) / 2), point(0.32, 0.28)]
+        : [point(0.2, 0.58), point(0.5, 0.42), point(0.8, h < 320 ? 0.5 : 0.59)]
+    const key = [w, h, devicePixelRatio, page, low].join('/')
     if (painted !== key) {
       drag = undefined
       pan = point(0, 0)
       chart.style.transform = ''
-      chart.style.backgroundImage = 'url(' + drawChart(w, h, pins) + ')'
+      chart.style.backgroundImage = 'url(' + drawChart(w, h, pins, page === 1) + ')'
       painted = key
     }
     flags.forEach((flag, i) => {
@@ -92,43 +95,57 @@ export function mountAtlas(store: CampaignStore, select: (id: StageId) => void) 
     drag = undefined
   }
   chart.onpointerup = chart.onpointercancel = chart.onpointerleave = endDrag
+  function show(current: StageId) {
+    page = chapterOf(current)
+    const { title, stages: chapter } = chapters[page]!
+    const adjacent = chapters[page === 0 ? 1 : 0]!
+    byId('chapter-title').textContent = title
+    turn.hidden = !available({ ...first, stage: adjacent.stages[0]! }, store.data)
+    turn.textContent = page === 0 ? adjacent.title + ' ›' : '‹ ' + adjacent.title
+    panel.classList.toggle('winter', page === 1)
+    const data = store.data
+    let total = 0
+    chapter.forEach((stage, i) => {
+      const stars = data.campaignStars[stage] ?? 0
+      total += stars
+      const flag = flags[i]!
+      flag.dataset.stage = stage
+      const title = stages[stage]!.name
+      flag.disabled = !available({ ...first, stage }, data)
+      flag.className = stars ? 'cleared' : ''
+      flag.classList.toggle('stronghold', i === chapter.length - 1)
+      flag.innerHTML = flag.disabled ? '<i></i>' : symbols
+      const caption = document.createElement('strong')
+      caption.textContent = title
+      flag.append(caption)
+      let label = title + (flag.disabled ? '，未解锁' : '，' + stars + ' 星')
+      if (stars) {
+        const progress = document.createElement('span')
+        progress.textContent = '★'.repeat(stars)
+        flag.append(progress)
+        for (const mode of ['heroic', 'iron'] as const)
+          if (data.challengeBadges[mode].includes(stage)) {
+            const badge = document
+              .querySelector('[data-mode="' + mode + '"] svg')!
+              .cloneNode(true) as SVGElement
+            badge.classList.add(mode)
+            flag.append(badge)
+            label += mode === 'heroic' ? '，银翼徽章' : '，钢铁徽章'
+          }
+      }
+      flag.setAttribute('aria-label', label)
+    })
+    byId('tally').textContent = '★ ' + total + ' / ' + chapter.length * 3
+    panel.hidden = false
+    layout()
+    flags.find((b) => b.dataset.stage === current)?.focus({ preventScroll: true })
+  }
+  turn.onclick = () => {
+    if (panel.hidden || turn.hidden) return
+    show(page === 0 ? 'stage-04' : 'stage-03')
+  }
   return {
-    show(current: StageId) {
-      const data = store.data
-      let total = 0
-      chapter.forEach((stage, i) => {
-        const stars = data.campaignStars[stage] ?? 0
-        total += stars
-        const flag = flags[i]!
-        const title = stages[stage]!.name
-        flag.disabled = !available({ ...first, stage }, data)
-        flag.className = stars ? 'cleared' : ''
-        flag.innerHTML = flag.disabled ? '<i></i>' : symbols
-        const caption = document.createElement('strong')
-        caption.textContent = title
-        flag.append(caption)
-        let label = title + (flag.disabled ? '，未解锁' : '，' + stars + ' 星')
-        if (stars) {
-          const progress = document.createElement('span')
-          progress.textContent = '★'.repeat(stars)
-          flag.append(progress)
-          for (const mode of ['heroic', 'iron'] as const)
-            if (data.challengeBadges[mode].includes(stage)) {
-              const badge = document
-                .querySelector('[data-mode="' + mode + '"] svg')!
-                .cloneNode(true) as SVGElement
-              badge.classList.add(mode)
-              flag.append(badge)
-              label += mode === 'heroic' ? '，银翼徽章' : '，钢铁徽章'
-            }
-        }
-        flag.setAttribute('aria-label', label)
-      })
-      byId('tally').textContent = '★ ' + total + ' / ' + chapter.length * 3
-      panel.hidden = false
-      layout()
-      flags.find((b) => b.dataset.stage === current)?.focus({ preventScroll: true })
-    },
+    show,
     hide() {
       drag = undefined
       panel.hidden = true

@@ -1,5 +1,6 @@
 import { distance, type Point } from '../world.ts'
 import type { Battle, Tower, Enemy, Shot } from './game.ts'
+import { isBoss } from './roster.ts'
 import type { Form } from './growth.ts'
 
 export function fire(game: Battle, tower: Tower, dt: number) {
@@ -25,7 +26,7 @@ export function fire(game: Battle, tower: Tower, dt: number) {
   } else if (spec.kind === 'magic' && spec.branch === 'a' && tower.volleys % 3 === 0) {
     game.effect(target.pos, 'beam', 0, tower.site)
     game.hurt(target, 'magic', damage)
-    if (target.hp > 0 && target.kind !== 'boss_grulk') {
+    if (target.hp > 0 && !isBoss(target.kind)) {
       target.progress = Math.max(0, target.progress - 98)
       target.pos = game.field.onRoad(target.progress, target.lane)
       game.effect(target.pos, 'warp')

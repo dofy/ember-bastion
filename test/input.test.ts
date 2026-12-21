@@ -1240,6 +1240,21 @@ test('bindInput switches all 4 input modes, syncs dataset.input & hints, filters
     // Verify onModeChange captured all transitions cleanly
     deepEqual(modes, ['touch', 'mouse', 'keys', 'gamepad', 'touch'])
 
+    // Pointer input in the pause dialog must not redirect the next thaw
+    // to the first site. An actual battlefield selection still takes over.
+    const id = game.field.sites[1]!.id
+    ok(game.build(id, 'bow'))
+    game.built.get(id)!.frozen = 3
+    controller.setFocus({ siteIndex: 1 })
+    openModal = modalBox as unknown as HTMLElement
+    mainEl.dispatch('pointerdown', { pointerType: 'touch', isPrimary: true, clientX: 50, clientY: 50 })
+    openModal = null
+    controller.setMode('gamepad')
+    equal(controller.getFocus().siteIndex, 1)
+    equal(focusEl.hidden, false)
+    canvasEl.dispatch('click', { clientX: 120, clientY: 60, pointerType: 'mouse' })
+    equal(controller.getFocus().siteIndex, -1)
+
     // Rebuilding Battle via getGame() closure keeps controller working
     game = new Battle()
     controller.setMode('keys')

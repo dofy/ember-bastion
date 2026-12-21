@@ -1,3 +1,4 @@
+import { skarg } from './skarg.ts'
 import type { Form } from '../battle/growth.ts'
 import { swordMark } from './warden.ts'
 import { Brush, ink, shade } from './brush.ts'
@@ -128,9 +129,12 @@ function grulk(b: Brush, e: Enemy, t: number) {
 }
 
 export function drawEnemy(b: Brush, e: Enemy, t: number, flip: boolean) {
-  if (e.kind === 'boss_grulk') {
-    grulk(b, e, t)
-    b.at(0, -93, 1.6, () => health(b, 0, e.hp / (e.maxHp ?? foes.boss_grulk.hp)))
+  if (e.kind === 'boss_grulk' || e.kind === 'boss_skarg') {
+    if (e.kind === 'boss_skarg') skarg(b, e, t, flip)
+    else grulk(b, e, t)
+    b.at(0, e.kind === 'boss_skarg' ? -101 : -93, 1.6, () =>
+      health(b, 0, e.hp / (e.maxHp ?? foes[e.kind].hp)),
+    )
     return
   }
   if (e.haste) b.path('M-11 -55L-12 -65L-4 -60L0 -69L4 -60L11 -65L10 -55Z', '#ff6929', ink, 2)
@@ -170,6 +174,7 @@ export function drawEnemy(b: Brush, e: Enemy, t: number, flip: boolean) {
 }
 
 export function drawGuard(b: Brush, g: Guard, t: number, form?: Form) {
+  if (g.chill) b.oval(0, 0, 18, 7, '#75d4ffaf', '#ecffff', 2)
   b.oval(1, 0, 10, 4, shade)
   feet(b, g.target ? 0 : Math.sin(t * 3))
   b.path('M-8 -5L-7 -16 6 -15 9 -4Z', '#3869B0', ink, 2)

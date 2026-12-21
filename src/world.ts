@@ -122,12 +122,18 @@ export function viewport(width: number, height: number, dpr: number) {
 export type View = ReturnType<typeof viewport>
 
 // Keep the wave button beside the dry approach, clear of the road and the HUD.
-export function waveMarker(view: View) {
+export function waveMarker(view: View, pads: readonly Site[] = sites) {
   const p = view.screen(point(spawn.x - 35, spawn.y))
   const offset = Math.min(35 * view.scale + 38, 142 * view.scale)
-  return view.portrait
-    ? point(p.x - offset, Math.min(p.y, view.height - (view.width <= 365 || view.height < 705 ? 72 : 86)))
-    : point(Math.max(27, p.x), Math.min(p.y + offset, view.height - 90))
+  if (!view.portrait) return point(Math.max(27, p.x), Math.min(p.y + offset, view.height - 90))
+  const y = Math.min(p.y, view.height - (view.width <= 365 || view.height < 705 ? 72 : 86))
+  // A short portrait viewport pushes the marker up beside the first tower.
+  // Use the opposite shoulder of the approach if the two hit squares overlap.
+  const obstructed = pads.some((site) => {
+    const q = view.screen(site)
+    return Math.max(Math.abs(q.x - (p.x - offset)), Math.abs(q.y - y)) < 48
+  })
+  return obstructed ? point(p.x + offset, Math.min(y, view.height - 94)) : point(p.x - offset, y)
 }
 
 export function siteAt(view: View, p: Point, pads: readonly Site[] = sites) {

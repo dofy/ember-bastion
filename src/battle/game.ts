@@ -4,13 +4,15 @@ import { forms, nextForm, saleValue, type Upgrade, type Form } from './growth.ts
 import { Warden, approach, heroId, type Power } from './hero.ts'
 import { applyPower, guards, updatePowers, type Lava, type Meteor, type Reinforcements } from './abilities.ts'
 import type { BattleEvent, BattleEventListener, DamageSource } from './events.ts'
-import { foes, towers, type FoeKind, type TowerKind } from './roster.ts'
+import { foes, isBoss, towers, type FoeKind, type TowerKind } from './roster.ts'
 
 import { first, prepare, type Mission, type Orders, type Progress } from '../campaign/rules.ts'
 
 export type Enemy = {
   maxHp?: number
   roar?: number
+  hammer?: number
+  throwIce?: number
   haste?: number
   id: number
   kind: FoeKind
@@ -27,6 +29,7 @@ export type Enemy = {
 }
 export type Guard = {
   maxHp: number
+  chill?: number
   buff: number
   pos: Point
   hp: number
@@ -38,6 +41,7 @@ export type Tower = {
   site: Site
   form: Form
   spent: number
+  frozen: number
   volleys: number
   buff: number
   ward: number
@@ -61,6 +65,8 @@ export type Shot = {
 export type Effect = {
   pos: Point
   kind:
+    | 'frost'
+    | 'thaw'
     | 'gold'
     | 'burst'
     | 'heal'
@@ -107,6 +113,8 @@ export class Battle {
   wave = 0
   untilWave = 0
   kills = 0
+  patrolKills = 0
+  ice: { from: Point; target: Tower; remaining: number } | null = null
   readonly built = new Map<Site['id'], Tower>()
   enemies: Enemy[] = []
   shots: Shot[] = []
@@ -163,6 +171,7 @@ export class Battle {
       age: 0,
       cool: 0,
       volleys: 0,
+      frozen: 0,
       buff: 0,
       ward: 0,
       target: null,
@@ -236,7 +245,7 @@ export class Battle {
     this.wave++
     this.spawned = 0
     this.untilSpawn = 0
-    const boss = this.mission.waves[this.wave - 1]!.units.includes('boss_grulk')
+    const boss = this.mission.waves[this.wave - 1]!.units.some(isBoss)
     this.emit({ type: 'wave.start', wave: this.wave, ...(boss ? { isBoss: true } : {}) })
     return true
   }
@@ -285,13 +294,14 @@ export class Battle {
     if (e.hp <= 0) {
       this.gold += foes[e.kind].gold
       this.kills++
+      if (kind === 'camp' || kind === 'bow') this.patrolKills++
       if (this.hero.earn(kind === 'hero')) this.effect(this.hero.pos, 'level', this.hero.level)
       this.effect(e.pos, 'gold', foes[e.kind].gold)
       this.emit({
         type: 'enemy.death',
         enemyId: e.id,
         sourceKind: kind,
-        ...(e.kind === 'boss_grulk' ? { bossId: e.kind } : {}),
+        ...(isBoss(e.kind) ? { bossId: e.kind } : {}),
       })
     }
   }
@@ -325,7 +335,9 @@ export class Battle {
         g.hp = g.maxHp
         g.pos = tower.site
       }
-      g.cool = Math.max(0, g.cool - dt)
+      if (g.chill) g.chill = Math.max(0, g.chill - dt)
+      const pace = g.chill ? 0.4 : 1
+      g.cool = Math.max(0, g.cool - dt * pace)
       if (
         !g.target ||
         g.target.hp <= 0 ||
@@ -338,7 +350,7 @@ export class Battle {
       const goal = enemy
         ? point(enemy.pos.x + 10, enemy.pos.y + 5)
         : point(tower.rally.x + 16 * (i - (tower.guards.length - 1) / 2), tower.rally.y + (i % 2 ? 13 : -5))
-      g.pos = approach(g.pos, goal, dt * 122)
+      g.pos = approach(g.pos, goal, dt * 122 * pace)
       if (!enemy || distance(enemy.pos, g.pos) > 21) return
       blocked.add(enemy)
       if (g.cool <= 0) {
@@ -362,12 +374,41 @@ export class Battle {
     })
   }
 
+  thaw(id: string) {
+    const tower = this.built.get(id)
+    if (this.ended || !tower?.frozen) return false
+    tower.frozen = 0
+    this.effect(tower.site, 'thaw')
+    this.emit({ type: 'ui.click' })
+    return true
+  }
+
+  private skarg(e: Enemy, dt: number) {
+    e.hammer = (e.hammer ?? 2.5) - dt
+    e.throwIce = (e.throwIce ?? 1.3) - dt
+    if (e.hammer <= 0) {
+      e.hammer = 6
+      this.effect(e.pos, 'frost', 156)
+      for (const squad of [...this.built.values(), ...this.aid])
+        for (const soldier of squad.guards)
+          if (soldier.hp > 0 && distance(soldier.pos, e.pos) <= 156) soldier.chill = 3
+    }
+    if (e.throwIce <= 0) {
+      e.throwIce = 5
+      let nearest: Tower | undefined
+      for (const tower of this.built.values())
+        if (!nearest || distance(e.pos, tower.site) < distance(e.pos, nearest.site)) nearest = tower
+      if (nearest) this.ice = { from: e.pos, target: nearest, remaining: 0.55 }
+    }
+  }
+
   private march(dt: number, blocked: Set<Enemy>) {
     for (const e of this.enemies) {
       if (e.hp <= 0) continue
       e.hit = Math.max(0, e.hit - dt)
       e.attack -= dt
       if (e.haste) e.haste = Math.max(0, e.haste - dt)
+      if (e.kind === 'boss_skarg') this.skarg(e, dt)
       if (e.kind === 'boss_grulk') {
         e.roar = (e.roar ?? 2.6) - dt
         if (e.roar <= 0) {
@@ -417,10 +458,21 @@ export class Battle {
     }
     for (const e of this.enemies) afflict(this, e, dt)
     this.projectiles(dt)
+    if (this.ice && (this.ice.remaining -= dt) <= 0) {
+      // A replacement at the same foundation is a different tower.
+      const { target } = this.ice
+      if (this.built.get(target.site.id) === target) target.frozen = 3
+      this.ice = null
+    }
     const blocked = new Set<Enemy>()
     for (const tower of this.built.values()) {
       tower.age += dt
       tower.buff = Math.max(0, tower.buff - dt)
+      if (tower.frozen) {
+        tower.frozen = Math.max(0, tower.frozen - dt)
+        if (!tower.frozen) this.effect(tower.site, 'thaw')
+        continue
+      }
       if (tower.guards.length) this.skirmish(tower, dt, blocked)
       if (tower.kind !== 'camp' && fire(this, tower, dt))
         this.emit({ type: 'tower.fire', towerKind: tower.kind, siteId: tower.site.id })

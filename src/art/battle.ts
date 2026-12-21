@@ -1,3 +1,4 @@
+import { shell, frostRing, boulder } from './skarg.ts'
 import { type View, type Point } from '../world.ts'
 import type { Battle, Effect, Shot } from '../battle/game.ts'
 import type { Form } from '../battle/growth.ts'
@@ -57,6 +58,8 @@ function effect(b: Brush, e: Effect, scale: number, view: View) {
     b.c.textAlign = 'center'
     b.c.strokeText(text, 0, -28 - f * 28)
     b.c.fillText(text, 0, -28 - f * 28)
+  } else if (e.kind === 'frost' || e.kind === 'thaw') {
+    frostRing(b, e.value || 55, f)
   } else if (e.kind === 'heal') {
     b.glow(0, -20, 34, '#55ffb990')
     b.c.translate(0, -f * 40)
@@ -159,6 +162,7 @@ export function combat(
         size: 1,
         draw: () => {
           drawTower(b, tower, t, reduced, flip)
+          if (tower.frozen) shell(b)
           if (tower.buff) swordMark(b, -77)
         },
       })
@@ -208,6 +212,7 @@ export function combat(
       Math.atan2(goal.y - pos.y, goal.x - pos.x),
     )
   }
+  if (!reduced) boulder(b, game, view)
   for (const s of game.shots) projectile(b, view, s)
   for (const e of game.effects) {
     if (reduced && e.kind === 'build') continue

@@ -1,6 +1,7 @@
 import { Brush, random, tau } from './brush.ts'
 import { mill, sails } from './accents.ts'
 import { fort } from './bastion.ts'
+import { iceSpan } from './frost.ts'
 import { stoneSpan } from './greenvale.ts'
 import { point, type Point } from '../world.ts'
 
@@ -39,7 +40,7 @@ function fir(b: Brush) {
   b.path('M-9 -6L-3 -15L-6 -15L-1 -23L-1 -27L1 -20L-2 -15L1 -15L-1 -6Z', '#b9bc70')
 }
 
-export function drawChart(w: number, h: number, pins: Point[]) {
+export function drawChart(w: number, h: number, pins: Point[], winter = false) {
   const canvas = document.createElement('canvas')
   const density = Math.min(devicePixelRatio, Math.sqrt(6000000 / (w * h)))
   canvas.width = Math.round(w * density)
@@ -47,7 +48,7 @@ export function drawChart(w: number, h: number, pins: Point[]) {
   const c = canvas.getContext('2d')!
   c.scale(canvas.width / w, canvas.height / h)
   const b = new Brush(c),
-    r = random(17421)
+    r = random(winter ? 17497 : 17421)
   const unit = Math.min(w, h) / 560
   const pos = (x: number, y: number) => point(x * w, y * h)
   const stops = pins.map((p) => pos(p.x, p.y))
@@ -59,9 +60,9 @@ export function drawChart(w: number, h: number, pins: Point[]) {
   }
   coastal.lineTo(w + 1, h + 1)
   const paper = c.createRadialGradient(w * 0.51, h * 0.49, 0, w * 0.5, h * 0.5, Math.hypot(w, h) * 0.5)
-  paper.addColorStop(0, '#f7e6ba')
-  paper.addColorStop(0.72, '#ebd9b2')
-  paper.addColorStop(1, '#b59460')
+  paper.addColorStop(0, winter ? '#f3f6e8' : '#f7e6ba')
+  paper.addColorStop(0.72, winter ? '#c1d7de' : '#ebd9b2')
+  paper.addColorStop(1, winter ? '#7690ac' : '#b59460')
   c.fillStyle = paper
   c.fillRect(0, 0, w, h)
   for (let i = 0; i < 330; i++)
@@ -84,7 +85,7 @@ export function drawChart(w: number, h: number, pins: Point[]) {
   river.bezierCurveTo(mid.x + w * 0.21, h * 0.21, mid.x - w * 0.26, mid.y - h * 0.09, mid.x, mid.y)
   river.bezierCurveTo(mid.x + w * 0.21, mid.y + h * 0.11, w * 0.3, h * 0.67, w * 0.47, h * 1.03)
   b.path(river, null, '#a6844a', unit * 23)
-  b.path(river, null, '#7bb2a3', unit * 19)
+  b.path(river, null, winter ? '#6fb8d4' : '#7bb2a3', unit * 19)
   b.path(river, null, '#c9e1bd', unit * 3)
   for (const [x, y] of [
     [0.1, 0.19],
@@ -120,7 +121,7 @@ export function drawChart(w: number, h: number, pins: Point[]) {
   }
   b.path(way, null, '#fff0b9', unit * 12)
   c.setLineDash([7 * unit, 10 * unit])
-  b.path(way, null, '#873923', unit * 5)
+  b.path(way, null, winter ? '#395e86' : '#873923', unit * 5)
   c.setLineDash([])
   const scale = Math.max(0.59, Math.min(unit, 1.38))
   for (const [i, p] of stops.entries()) {
@@ -129,15 +130,24 @@ export function drawChart(w: number, h: number, pins: Point[]) {
       const u = 0.77
       const x = mid.x + w * (3 * (1 - u) ** 2 * u * 0.21 - 3 * (1 - u) * u * u * 0.26)
       const y = 3 * (1 - u) ** 2 * u * h * 0.21 + 3 * (1 - u) * u * u * (mid.y - h * 0.09) + u ** 3 * mid.y
-      b.at(x, y, 0.37 * scale, () => stoneSpan(b), -0.07)
+      b.at(x, y, 0.37 * scale, () => (winter ? iceSpan(b) : stoneSpan(b)), -0.07)
       continue
     }
     b.at(x, p.y - 12 * scale, 0.38 * scale, () => {
-      if (i === 0) {
+      if (i === 0 && winter) {
+        for (const k of [-1, 1, 0])
+          b.at(k * 55, k === 0 ? 0 : 15, k === 0 ? 1 : 0.77, () => {
+            b.path('M-26 6L-20 -65H20L26 6Z', '#6c7d94', edge, 4)
+            b.path('M-25 4L-19 -64H3L-1 4Z', '#dccdb5')
+            b.path('M-24 -64L-32 -84H32L24 -64Z', '#733820', edge, 3)
+            b.path('M-16 -84Q-40 -109 0 -146L-4 -119L17 -132Q37 -102 16 -84Z', '#f8702c', edge, 3)
+            b.path('M-9 -86L1 -114L10 -86Z', '#fff5aa')
+          })
+      } else if (i === 0) {
         mill(b)
         b.at(0, -80, 1, () => sails(b, 0))
       }
-      if (i === 2) fort(b)
+      if (i === 2) fort(b, winter)
     })
   }
   for (let i = 0; i < 4200; i++) b.oval(r(0, w), r(0, h), r(0.25, 1.3), r(0.25, 1), '#7147101f')

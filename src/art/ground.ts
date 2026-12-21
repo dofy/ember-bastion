@@ -59,7 +59,7 @@ function across(nodes: (Point & { widthScale?: number })[], i: number, offset: n
   return { x: p.x - offset * Math.sin(angle), y: p.y + offset * Math.cos(angle), angle }
 }
 
-function ribbon(nodes: Point[], radius: number, noise: number, seed: number) {
+export function ribbon(nodes: Point[], radius: number, noise: number, seed: number) {
   const r = random(seed)
   const edge = new Path2D()
   for (const side of [1, -1]) {
@@ -75,13 +75,13 @@ function ribbon(nodes: Point[], radius: number, noise: number, seed: number) {
   return edge
 }
 
-export function trail(b: Brush, path: Point[]) {
+export function trail(b: Brush, path: Point[], frost = false) {
   const route = [...Array.from({ length: 185 }, (_, i) => point(spawn.x - (185 - i) * 4, spawn.y)), ...path]
   const r = random(551)
   // Transition lip, packed earth, lighter crown, then broken edge marks.
-  b.path(ribbon(route, 34, 5, 55), 'rgba(134, 142, 71, 0.65)')
-  b.path(ribbon(route, 29, 4, 67), '#D7B882')
-  b.path(ribbon(route, 18, 7, 89), '#e6ca96')
+  b.path(ribbon(route, 34, 5, 55), frost ? '#636a78a6' : 'rgba(134, 142, 71, 0.65)')
+  b.path(ribbon(route, 29, 4, 67), frost ? '#8f96a3' : '#D7B882')
+  b.path(ribbon(route, 18, 7, 89), frost ? '#a9abb3' : '#e6ca96')
   for (let i = 1; i < route.length; i++) {
     const offset = r(-1, 1)
     const { x, y, angle } = across(route, i, 27 * offset)
@@ -90,22 +90,35 @@ export function trail(b: Brush, path: Point[]) {
       y,
       r(0.28, 1.15),
       () => {
-        b.path('M-15 2L-10 -2 1 -4 15 -2 7 1 -3 3Z', i % 2 ? '#ffe9b170' : '#ae804048')
+        b.path(
+          'M-15 2L-10 -2 1 -4 15 -2 7 1 -3 3Z',
+          i % 2 ? (frost ? '#d5e4f280' : '#ffe9b170') : frost ? '#55667a55' : '#ae804048',
+        )
       },
       angle,
     )
     const p = across(route, i, (i % 2 ? -1 : 1) * r(26, 36))
     b.at(p.x, p.y, r(0.23, 0.8), () => {
       if (i % 3) {
-        b.path('M-6 1L-4 -3 2 -4 7 -1 4 3 -3 3Z', '#A98752', 'rgba(54, 42, 36, 0.45)', 1.5)
-        b.path('M-6 0L-4 -3 2 -4 5 -2 -1 0Z', '#ffda82')
+        b.path(
+          'M-6 1L-4 -3 2 -4 7 -1 4 3 -3 3Z',
+          frost ? '#708498' : '#A98752',
+          'rgba(54, 42, 36, 0.45)',
+          1.5,
+        )
+        b.path('M-6 0L-4 -3 2 -4 5 -2 -1 0Z', frost ? '#e9f3ff' : '#ffda82')
       } else {
-        b.path('M-4 2L-14 -5 -5 -4 -6 -12 0 -3 5 -11 4 -1 13 -5 7 2Z', '#789334', '#4f6925', 1.8)
-        b.path('M-7 0L-9 -4 -2 -1 0 -6 2 1Z', '#dfda61')
+        b.path(
+          'M-4 2L-14 -5 -5 -4 -6 -12 0 -3 5 -11 4 -1 13 -5 7 2Z',
+          frost ? '#91b9ce' : '#789334',
+          frost ? '#58728b' : '#4f6925',
+          1.8,
+        )
+        b.path('M-7 0L-9 -4 -2 -1 0 -6 2 1Z', frost ? '#ffffff' : '#dfda61')
       }
     })
     const fleck = across(route, i, r(-28, 28))
-    b.oval(fleck.x, fleck.y, r(1.5, 3), r(0.75, 1.7), '#89432570')
+    b.oval(fleck.x, fleck.y, r(1.5, 3), r(0.75, 1.7), frost ? '#42567388' : '#89432570')
   }
   for (let i = 3; i < route.length; i += 7) {
     const p = across(route, i, i % 2 ? 29 : -29)
@@ -120,7 +133,7 @@ export function trail(b: Brush, path: Point[]) {
         if (!j) rut.moveTo(p.x, p.y)
         else rut.lineTo(p.x, p.y)
       }
-      b.path(rut, null, '#A9875255', 2.6)
+      b.path(rut, null, frost ? '#555f7355' : '#A9875255', 2.6)
     }
   }
 }

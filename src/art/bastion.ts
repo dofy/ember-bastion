@@ -45,7 +45,7 @@ export function emblem(b: Brush) {
   b.path('M-3 7L0 2 3 7 0 12Z', '#d65323')
 }
 
-export function fort(b: Brush) {
+export function fort(b: Brush, winter = false) {
   b.oval(26, 4, 169, 27, shade)
   b.path('M-106 -92L98 -92 102 0 -99 1Z', '#586272', ink, 3.5)
   b.path('M-80 -91L-8 -91 -8 0 -76 0Z', '#b29271')
@@ -83,6 +83,18 @@ export function fort(b: Brush) {
   b.at(0, -101, 1, () => emblem(b))
   b.at(-100, -4, 1, () => tower(b))
   b.at(100, -4, 1, () => tower(b))
+  if (winter) {
+    for (const x of [-100, 100])
+      b.at(x, -4, 1, () => {
+        b.path('M-47 -119L0 -179L47 -119L13 -116L-27 -117Z', '#344967', ink, 3)
+        b.path('M-44 -122L0 -177L40 -125L22 -128L10 -137L-7 -126L-13 -137L-28 -124Z', '#effbff', '#97bcd1', 2)
+        b.path(
+          'M-41 -115Q-9 -107 44 -115L35 -108L31 -92L27 -109L12 -106L9 -99L6 -106L-31 -109L-34 -96Z',
+          '#d6f7ff',
+        )
+      })
+    b.path('M-58 -121L-48 -126L-32 -122L-34 -113L-58 -116ZM32 -119L57 -125L65 -118L57 -115H33Z', '#f4fcff')
+  }
   for (const x of [-66, 66])
     b.at(x, 8, 1, () => {
       b.oval(5, 0, 17, 5, shade)

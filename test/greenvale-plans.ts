@@ -121,8 +121,11 @@ const plans: Record<Stage, Record<Mode, Step[]>> = {
   },
 }
 export function purchases(stage: Stage, mode: Mode) {
+  return price(plans[stage][mode])
+}
+export function price(steps: Step[]) {
   const built = new Map<number, Form>()
-  return plans[stage][mode].map(([index, action]) => {
+  return steps.map(([index, action]) => {
     const current = built.get(index)
     const build = towerKinds.includes(action as TowerKind)
     const form = build ? forms[action as TowerKind][0]! : nextForm(current!, action as Upgrade)!
