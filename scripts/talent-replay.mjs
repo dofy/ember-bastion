@@ -64,8 +64,8 @@ function play(order, talents, { kind, offset } = {}, delay = 0) {
     const baseEvent =
       e.type === 'wave.start' && 'early' in e
         ? (({ early: _e, ...rest }) => rest)(e)
-        : e.type === 'enemy.death' && 'spellId' in e
-          ? (({ spellId: _s, ...rest }) => rest)(e)
+        : e.type === 'enemy.death'
+          ? (({ spellId: _s, foeKind: _f, flying: _fl, ...rest }) => rest)(e)
           : e
     events.update(JSON.stringify([frame, game.gold, baseEvent]))
   }, order, { heroXp: 80, campaignStars, talents })

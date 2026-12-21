@@ -1,9 +1,11 @@
 import { skarg } from './skarg.ts'
+import { velsaraBody, velsaraGround } from './velsara.ts'
 import type { Form } from '../battle/growth.ts'
 import { swordMark } from './warden.ts'
 import { Brush, ink, shade } from './brush.ts'
 import type { Enemy, Guard } from '../battle/game.ts'
-import { foes } from '../battle/roster.ts'
+import { foes, isFlying } from '../battle/roster.ts'
+import { unitHoverOffset } from '../battle/path.ts'
 
 function health(b: Brush, y: number, fraction: number, enemy = true) {
   if (fraction >= 1) return
@@ -76,6 +78,114 @@ function shaman(b: Brush) {
   b.oval(17, -30, 2, 4, '#ffed62')
 }
 
+function ogre(b: Brush, stride: number) {
+  const stomp = Math.abs(stride) < 0.25
+  if (stomp) b.oval(0, 1, 24, 7, null, 'rgba(182, 168, 134, 0.55)', 2)
+  const squash = stomp ? 0.94 : 1
+  b.at(0, 0, 1, () => {
+    b.c.scale(1 / squash, squash)
+    // Heavy legs
+    for (const side of [-1, 1]) {
+      const lift = side * stride * 2.5
+      b.path(
+        `M${side * 10 - 6} ${-15 + lift}H${side * 10 + 6}L${side * 10 + 7} ${-1 + lift}H${side * 10 - 7}Z`,
+        '#4c5e44',
+        ink,
+        2.5,
+      )
+    }
+    // Bulky round swamp-ogre belly & torso
+    b.path('M-20 -11Q-24 -34 -11 -42H12Q23 -32 20 -10Q9 -4 -20 -11Z', '#5b7052', ink, 2.8)
+    b.path('M-16 -14Q-18 -32 -8 -38L8 -36Q13 -22 4 -11Z', '#7e9669')
+    // Mossy shoulder pelt sash
+    b.path('M-19 -28L4 -40L18 -33L-12 -15Z', '#5e4431', ink, 2.2)
+    b.oval(-8, -32, 4.5, 3, '#4c7b42')
+    b.oval(6, -16, 4, 2.6, '#4c7b42')
+    // Low-browed tusked head
+    b.path('M-11 -39Q-10 -52 1 -52Q12 -51 13 -39L7 -32H-7Z', '#69805b', ink, 2.6)
+    b.path('M-7 -47Q1 -51 9 -47L3 -43Z', '#9eb57d')
+    b.path('M-6 -43H10L8 -39H-4Z', ink)
+    b.oval(-2, -41, 1.8, 1.4, '#ff4c28')
+    b.oval(6, -41, 1.8, 1.4, '#ff4c28')
+    b.path('M-5 -34L-3 -39L0 -34M5 -34L8 -39L10 -34', '#f6e7be', ink, 1.4)
+    // Massive iron-studded mossy timber club over right shoulder
+    b.at(16, -28, 1, () => {
+      b.path('M-5 12L4 -24L13 -21L7 13Z', '#7d4f28', ink, 2.6)
+      b.path('M-2 10L5 -21L9 -20L3 10Z', '#ba8248')
+      for (const [sx, sy] of [
+        [4, -18],
+        [10, -14],
+        [3, -9],
+        [9, -5],
+      ] as const) {
+        b.oval(sx, sy, 2.2, 2.2, '#b8c3d0', ink, 1.2)
+      }
+    }, 0.12 + stride * 0.08)
+  })
+}
+
+function gargoyle(b: Brush, flap: number) {
+  const tipY = -28 - flap * 9
+  // Angular bat wings
+  for (const side of [-1, 1]) {
+    b.path(
+      `M${side * 5} -16L${side * 19} ${tipY}L${side * 28} ${-14 - flap * 5}Q${side * 19} -7 ${side * 13} -9Q${side * 9} -11 ${side * 5} -8Z`,
+      '#463f56',
+      ink,
+      2.3,
+    )
+    b.path(
+      `M${side * 6} -15L${side * 19} ${tipY}L${side * 26} ${-14 - flap * 5}`,
+      null,
+      '#847c99',
+      1.6,
+    )
+  }
+  // Compact stone torso & curled claws
+  b.path('M-8 -6L-9 -20L0 -24L9 -20L8 -6L0 -2Z', '#5b566a', ink, 2.4)
+  b.path('M-5 -19L0 -22L6 -18L0 -10Z', '#8d879e')
+  b.path('M-6 -4L-8 2M6 -4L8 2', null, ink, 2.4)
+  // Horned stone head & crimson eyes
+  b.path('M-7 -21L-11 -31L-4 -26L0 -28L4 -26L11 -31L7 -21L0 -16Z', '#6a657a', ink, 2.3)
+  b.oval(-3, -22, 1.6, 1.3, '#ff432b')
+  b.oval(3, -22, 1.6, 1.3, '#ff432b')
+}
+
+function wraith(b: Brush, t: number, id: number) {
+  const sway = Math.sin(t * 5 + id) * 2.5
+  // Two trailing translucent violet afterimages
+  for (const [ox, alpha] of [
+    [-12, 0.22],
+    [-6, 0.34],
+  ] as const) {
+    b.c.save()
+    b.c.globalAlpha = alpha
+    b.path(
+      `M${ox - 9} -6Q${ox - 10} -25 ${ox} -34Q${ox + 10} -25 ${ox + 9} -6L${ox + 4} -11L${ox} -4L${ox - 4} -10Z`,
+      '#8c54d4',
+    )
+    b.c.restore()
+  }
+  b.c.save()
+  b.c.globalAlpha = 0.86
+  // Tattered hooded robe (no wings, visibly ground-level spirit)
+  b.path(
+    `M${-11 + sway * 0.4} -3L-12 -22Q-11 -35 0 -37Q11 -35 12 -22L${11 + sway * 0.4} -3L${6 + sway * 0.3} -10L${sway * 0.4} -2L${-6 + sway * 0.3} -9Z`,
+    '#2e1e45',
+    ink,
+    2.4,
+  )
+  // Arcane magic-resist violet rim highlight
+  b.path('M-10 -22Q-9 -33 0 -35Q9 -33 10 -22L6 -24Q0 -31 -6 -24Z', '#7c4bc4')
+  b.path('M-11 -19Q-10 -34 0 -36Q10 -34 11 -19', null, '#c685ff', 1.8)
+  // Hood cavity & twin pale-cyan ghostfire eyes
+  b.oval(1, -24, 6.5, 6, '#140c1f', '#b16ceb', 1.2)
+  b.glow(1, -24, 9, '#76f7ec66')
+  b.oval(-1.5, -24, 1.5, 1.7, '#99fff7')
+  b.oval(4, -24, 1.5, 1.7, '#99fff7')
+  b.c.restore()
+}
+
 function grulk(b: Brush, e: Enemy, t: number) {
   const shout = (e.roar ?? 0) > 6
   b.oval(0, 0, 34, 9, shade)
@@ -128,7 +238,26 @@ function grulk(b: Brush, e: Enemy, t: number) {
   b.path('M-11 -49L-16 -60L-6 -52H7L13 -56L11 -47L2 -44Z', '#ffedb5', ink, 2)
 }
 
-export function drawEnemy(b: Brush, e: Enemy, t: number, flip: boolean) {
+export function drawEnemyGround(b: Brush, e: Enemy, t: number) {
+  if (e.kind === 'boss_velsara') {
+    velsaraGround(b, e, t)
+    return
+  }
+  if (e.kind === 'gargoyle') {
+    const flap = Math.sin(t * 7.5 + e.id)
+    const s = 1 - flap * 0.08
+    b.oval(1, 0, 15 * s, 5 * s, shade)
+  }
+}
+
+export function drawEnemy(b: Brush, e: Enemy, t: number, flip: boolean, includeGround = true) {
+  if (e.kind === 'boss_velsara') {
+    if (includeGround) velsaraGround(b, e, t)
+    velsaraBody(b, e, t, flip)
+    const hover = unitHoverOffset('boss_velsara')
+    b.at(0, hover - 76, 1.6, () => health(b, 0, e.hp / (e.maxHp ?? foes[e.kind].hp)))
+    return
+  }
   if (e.kind === 'boss_grulk' || e.kind === 'boss_skarg') {
     if (e.kind === 'boss_skarg') skarg(b, e, t, flip)
     else grulk(b, e, t)
@@ -137,13 +266,29 @@ export function drawEnemy(b: Brush, e: Enemy, t: number, flip: boolean) {
     )
     return
   }
-  if (e.haste) b.path('M-11 -55L-12 -65L-4 -60L0 -69L4 -60L11 -65L10 -55Z', '#ff6929', ink, 2)
+  const hover = unitHoverOffset(e.kind)
+  const flying = isFlying(e.kind)
   const stride = Math.sin(e.progress * 0.16 + e.id)
   const large = e.kind !== 'imp'
-  b.oval(1, 0, large ? 16 : 11, 5, shade)
-  b.at(0, -Math.abs(stride) * 2, 1, () => {
+  if (flying) {
+    if (includeGround) drawEnemyGround(b, e, t)
+  } else {
+    const shadowRx = e.kind === 'ogre' ? 22 : e.kind === 'wraith' ? 12 : large ? 16 : 11
+    const shadowRy = e.kind === 'ogre' ? 7 : e.kind === 'wraith' ? 4 : 5
+    b.oval(1, 0, shadowRx, shadowRy, shade)
+  }
+  if (e.haste) b.path(`M-11 ${-55 + hover}L-12 ${-65 + hover}L-4 ${-60 + hover}L0 ${-69 + hover}L4 ${-60 + hover}L11 ${-65 + hover}L10 ${-55 + hover}Z`, '#ff6929', ink, 2)
+  const flap = e.kind === 'gargoyle' ? Math.sin(t * 7.5 + e.id) : 0
+  const bob =
+    e.kind === 'gargoyle'
+      ? flap * 3.2
+      : e.kind === 'wraith'
+        ? Math.sin(t * 5 + e.id) * 1.8
+        : -Math.abs(stride) * 2
+  b.at(0, hover + bob, 1, () => {
     if (flip) b.c.scale(-1, 1)
-    if (e.kind !== 'wolf') feet(b, stride * 2.3)
+    if (e.kind !== 'wolf' && e.kind !== 'ogre' && e.kind !== 'gargoyle' && e.kind !== 'wraith')
+      feet(b, stride * 2.3)
     switch (e.kind) {
       case 'imp':
         goblin(b)
@@ -161,16 +306,26 @@ export function drawEnemy(b: Brush, e: Enemy, t: number, flip: boolean) {
         shaman(b)
         b.glow(17, -30, 12 + Math.sin(t * 6) * 2, '#ff8b3866')
         break
+      case 'ogre':
+        ogre(b, stride)
+        break
+      case 'gargoyle':
+        gargoyle(b, flap)
+        break
+      case 'wraith':
+        wraith(b, t, e.id)
+        break
     }
-    if (e.hit > 0) b.glow(1, -15, 25, '#fffbeccc')
+    if (e.hit > 0) b.glow(1, -15, e.kind === 'ogre' ? 32 : 25, '#fffbeccc')
   })
-  if (e.poison || e.hex) b.oval(0, 1, 14, 5, null, e.hex ? '#bf61f5' : '#9fff45', 3)
+  if (e.poison || e.hex) b.oval(0, 1 + hover, 14, 5, null, e.hex ? '#bf61f5' : '#9fff45', 3)
   if (e.hex)
-    b.at(16, large ? -44 : -30, 0.7, () => {
+    b.at(16, (large ? -44 : -30) + hover, 0.7, () => {
       b.path('M-10 -8L0 -12L10 -8L9 3L0 12L-9 3Z', '#a485bc', ink, 2)
       b.path('M-2 -11L4 -3L-3 1L3 11', null, ink, 3)
     })
-  health(b, large ? -48 : -32, e.hp / (e.maxHp ?? foes[e.kind].hp))
+  const barY = e.kind === 'ogre' ? -60 : e.kind === 'gargoyle' ? -36 + hover : (large ? -48 : -32) + hover
+  health(b, barY, e.hp / (e.maxHp ?? foes[e.kind].hp))
 }
 
 export function drawGuard(b: Brush, g: Guard, t: number, form?: Form) {

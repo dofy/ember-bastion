@@ -40,7 +40,7 @@ export async function crossPass({
   const tap = ({ x, y }) => page.touchscreen.tap(x + field.x, y + field.y)
   const open = async (stage, mode, review = false) => {
     await touch('#map-open')
-    if (await visible(flag('stage-01'))) await touch('#chapter-turn')
+    if (await visible(flag('stage-01'))) await touch('#atlas .chapter-turn:not([hidden])')
     assert.equal(await text('#chapter-title'), '霜脊隘口')
     await checkButtons()
     if (!review && mode === 'campaign') {
@@ -281,7 +281,7 @@ export async function crossPass({
   for (const mode of ['heroic', 'iron']) assert.equal(after.challengeBadges[mode].length, 6)
   await touch('#pause')
   await touch('#map-open')
-  await touch('#chapter-turn')
+  await touch('#atlas .chapter-turn:not([hidden])')
   await checkButtons()
   assert.equal(await text('#tally'), '★ 9 / 9')
   for (const badge of ['.iron', '.heroic']) assert.equal(await page.locator('#chart ' + badge).count(), 3)

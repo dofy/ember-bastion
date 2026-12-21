@@ -659,6 +659,76 @@ test('two-chapter atlas supports directional stage-only cycling and bidirectiona
   }
 })
 
+test('multi-chapter top-bar [data-chapter-turn="-1"/"1"] navigates strictly prev/next in 3-chapter atlas', () => {
+  const prevDoc = globalThis.document
+  const { fakeDoc } = createFakeDom()
+  Object.defineProperty(globalThis, 'document', { value: fakeDoc, configurable: true })
+
+  try {
+    const atlas = new FakeElement('section')
+    atlas.id = 'atlas'
+    const header = new FakeElement('div')
+    header.id = 'atlas-header'
+    const nav = new FakeElement('div')
+    nav.id = 'chapter-nav'
+    const prevBtn = new FakeElement('button')
+    prevBtn.id = 'chapter-prev'
+    prevBtn.setAttribute('data-chapter-turn', '-1')
+    const nextBtn = new FakeElement('button')
+    nextBtn.id = 'chapter-next'
+    nextBtn.setAttribute('data-chapter-turn', '1')
+    nav.append(prevBtn, nextBtn)
+    header.append(nav)
+
+    const chart = new FakeElement('div')
+    chart.id = 'chart'
+    const stageBtn = new FakeElement('button')
+    stageBtn.setAttribute('data-stage', 'stage-01')
+    stageBtn.focus = () => {
+      stageBtn.focused = true
+      fakeDoc.activeElement = stageBtn
+    }
+    chart.append(stageBtn)
+    atlas.append(chart, header)
+
+    let page = 0
+    const syncButtons = () => {
+      prevBtn.hidden = page <= 0
+      nextBtn.hidden = page >= 2
+      stageBtn.setAttribute('data-stage', page === 0 ? 'stage-01' : page === 1 ? 'stage-04' : 'stage-07')
+    }
+    prevBtn.addEventListener('click', () => {
+      if (page > 0) page--
+      syncButtons()
+    })
+    nextBtn.addEventListener('click', () => {
+      if (page < 2) page++
+      syncButtons()
+    })
+    syncButtons()
+
+    equal(prevBtn.hidden, true)
+    equal(nextBtn.hidden, false)
+    equal(turnAtlasChapter(atlas as unknown as HTMLElement, 1), true)
+    equal(page, 1)
+    equal(prevBtn.hidden, false)
+    equal(nextBtn.hidden, false)
+
+    equal(turnAtlasChapter(atlas as unknown as HTMLElement, 1), true)
+    equal(page, 2)
+    equal(prevBtn.hidden, false)
+    equal(nextBtn.hidden, true)
+
+    equal(turnAtlasChapter(atlas as unknown as HTMLElement, -1), true)
+    equal(page, 1)
+    equal(turnAtlasChapter(atlas as unknown as HTMLElement, -1), true)
+    equal(page, 0)
+    equal(stageBtn.dataset.stage, 'stage-01')
+  } finally {
+    Object.defineProperty(globalThis, 'document', { value: prevDoc, configurable: true })
+  }
+})
+
 test('topmost modal resolution and hidden ancestor isolation support nested overlays (e.g. briefing inside dialog)', () => {
   const dialog = Object.assign(new FakeElement('dialog'), { open: true })
   const resumeBtn = new FakeElement('button')

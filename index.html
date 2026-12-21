@@ -88,13 +88,18 @@
         </div>
         <section id="atlas" aria-label="世界地图" hidden>
           <div id="chart"></div>
-          <h2 id="chapter-title">翠谷古道</h2>
-          <span id="tally"></span>
+          <div id="atlas-header">
+            <div id="chapter-nav" role="group" aria-label="章节切换">
+              <button id="chapter-prev" class="chapter-turn" data-chapter-turn="-1" hidden></button>
+              <h2 id="chapter-title">翠谷古道</h2>
+              <button id="chapter-next" class="chapter-turn" data-chapter-turn="1" hidden></button>
+            </div>
+            <span id="tally"></span>
+          </div>
           <div id="atlas-bar">
-            <button id="chapter-turn" hidden></button>
             <div id="atlas-left-actions">
-              <button id="achievements-open" aria-label="成就殿堂"></button>
-              <button id="talents-open" aria-label="天赋星盘">
+              <button id="achievements-open" class="atlas-footer-btn" aria-label="成就殿堂"></button>
+              <button id="talents-open" class="atlas-footer-btn" aria-label="天赋星盘">
                 <svg viewBox="0 0 40 40" aria-hidden="true">
                   <circle cx="20" cy="20" r="17" fill="#195377" stroke="#ce9d52"/>
                   <path d="M20 1 24 14 38 14 27 23 31 37 20 29 9 37 13 23 2 14 16 14Z" fill="#ffdb69"/>
@@ -103,7 +108,7 @@
                 <span>星盘</span>
               </button>
             </div>
-            <button id="map-back">返回</button>
+            <button id="map-back" class="atlas-footer-btn">返回</button>
           </div>
         </section>
         <section id="achievements" aria-labelledby="hall-title" hidden>

@@ -21,10 +21,11 @@ test('all roads start off canvas and keep the same stride through the combat lin
     deepEqual(field.nearestRoad(field.onRoad(-100)), spawn)
     for (const lane of [-10, 10]) equal(field.onRoad(entryProgress, lane).x, 74)
   }
-  // Independent lower bounds for the weapon, glow and upright sprite at spawn.
+  // Independent lower bounds for the weapon, hover elevation, wings, glow and upright sprite at spawn.
   const bounds: Record<FoeKind, [number, number]> = {
     imp: [17, 28], brute: [21, 38], knight: [20, 42], wolf: [27, 37],
-    shaman: [31, 46], boss_grulk: [69, 88], boss_skarg: [68, 96],
+    shaman: [31, 46], ogre: [34, 60], gargoyle: [32, 68], wraith: [24, 52],
+    boss_grulk: [69, 88], boss_skarg: [68, 96], boss_velsara: [73, 122],
   }
   for (const [width, height] of [
     [390, 844], [844, 390], [768, 1024], [1280, 720], [320, 568], [568, 320], [910, 390],
