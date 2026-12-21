@@ -1,3 +1,4 @@
+import { crossPass } from './frost.mjs'
 import assert from 'node:assert/strict'
 import { stages } from '../src/campaign/rules.ts'
 import { landmarks } from '../src/campaign/discoveries.ts'
@@ -183,6 +184,20 @@ export async function chapter({
   for (const badge of ['heroic', 'iron'])
     assert.deepEqual(after.challengeBadges[badge], ['stage-01', 'stage-02', 'stage-03'])
   console.log(label, 'offline reload: 9 stars, 6 badges, 7 discoveries, XP 50')
+  await crossPass({
+    page,
+    touch,
+    frames,
+    capture,
+    text,
+    gold,
+    action,
+    checkButtons,
+    field,
+    view,
+    label,
+    localFile,
+  })
   await controller({ page, touch, frames, capture, text, gold, label, view })
 }
 
@@ -225,7 +240,21 @@ async function controller({ page, touch, frames, capture, text, gold, label, vie
   await touch('#map-open')
   assert.equal(await input(), 'touch')
   assert.equal(await active(), 'stage-01')
+  await press(LEFT)
+  await press(LEFT)
+  assert.equal(await active(), 'chapter-turn')
+  await press(A)
+  assert.equal(await active(), 'stage-04')
   await press(RIGHT)
+  await press(RIGHT)
+  await press(A)
+  assert.equal(await text('#stage-name'), '寒铁雪堡')
+  await press(B)
+  assert.equal(await active(), 'stage-06')
+  await press(RIGHT)
+  await press(A)
+  assert.equal(await active(), 'stage-03')
+  await press(LEFT)
   assert.equal(await active(), 'stage-02')
   assert.equal(await input(), 'gamepad')
   await press(A)

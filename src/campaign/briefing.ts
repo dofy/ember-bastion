@@ -1,5 +1,7 @@
 import {
   available,
+  chapters,
+  chapterOf,
   difficulties,
   difficultyHp,
   modes,
@@ -30,6 +32,7 @@ export function mountBriefing(
     const save = store.data
     const spec = stages[stage]!
     const stars = save.campaignStars[stage] ?? 0
+    byId('brief-chapter').textContent = chapters[chapterOf(stage)]!.title + '　◆　出战简报'
     byId('stage-name').textContent = spec.name
     byId('stars').textContent = '★'.repeat(stars) + '☆'.repeat(3 - stars)
     byId('stars').setAttribute('aria-label', '历史最高 ' + stars + ' 星')
@@ -83,7 +86,13 @@ export function mountBriefing(
       '凯兰上限 ' +
       spec.levelCap +
       ' 级' +
-      (stage === 'stage-03' && mode === 'campaign' ? '　◆　末波迎战格鲁克' : '')
+      (mode !== 'campaign'
+        ? ''
+        : stage === 'stage-03'
+          ? '　◆　末波迎战格鲁克'
+          : stage === 'stage-06'
+            ? '　◆　斯卡格 · 点塔破冰'
+            : '')
   }
   for (const button of modeButtons)
     button.onclick = () => {

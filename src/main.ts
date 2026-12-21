@@ -30,7 +30,7 @@ import { scenery } from './art/secrets.ts'
 import { combat } from './art/battle.ts'
 import { Battle } from './battle/game.ts'
 import { nextForm, type Upgrade } from './battle/growth.ts'
-import { foes, towers, towerKinds, type TowerKind } from './battle/roster.ts'
+import { foes, isBoss, towers, towerKinds, type TowerKind } from './battle/roster.ts'
 import { mountOrders, type BattleOrder } from './orders.ts'
 import { powersOrder } from './battle/hero.ts'
 import { Menu } from './menu.ts'
@@ -169,7 +169,7 @@ function closeMap() {
   byId('map-open').focus({ preventScroll: true })
   input.sync()
   audio.setPaused(!game.ended)
-  const boss = game.mission.waves[game.wave - 1]?.units.includes('boss_grulk')
+  const boss = game.mission.waves[game.wave - 1]?.units.some(isBoss)
   audio.setMusicScene(game.ended ? (game.phase === 'won' ? 'victory' : 'defeat') : boss ? 'boss' : 'battle')
   audio.playSfx({ type: 'ui.cancel' })
 }
@@ -422,6 +422,9 @@ function paintField() {
   cache.height = view.pixelsY
   transform(terrain)
   landscape(terrain, view, game.field)
+  const mark = waveMarker(view, game.field.sites)
+  incoming.style.left = mark.x + 'px'
+  incoming.style.top = mark.y + 'px'
   spots = landmarks(view, game.field.theme)
   whisper.hidden = true
 }
@@ -444,9 +447,6 @@ function resize() {
   canvas.width = view.pixelsX
   canvas.height = view.pixelsY
   paintField()
-  const mark = waveMarker(view)
-  incoming.style.left = mark.x + 'px'
-  incoming.style.top = mark.y + 'px'
   menu.position(view, game)
   render()
 }
@@ -455,7 +455,10 @@ function frame(now: number) {
   if (!scenes.fighting) return
   render(
     clock.advance(now, (dt) => {
+      // Reuse the three-note chime when the pins fall, without emitting a sale.
+      const impact = discoveries.active === 'ball' && discoveries.age < 0.6
       discoveries.elapsed += dt
+      if (impact && discoveries.age >= 0.6) audio.play('tower.sell', { gain: 0.65 })
       for (let i = 0; i < speed && !game.ended; i++) game.update(dt)
     }),
   )
@@ -792,6 +795,10 @@ function handleBattleAction(action: InputAction, mode: InputMode) {
         return true
       }
       const next = hitSite(p)
+      if (menu.active < 0 && next >= 0 && game.thaw(game.field.sites[next]!.id)) {
+        render()
+        return true
+      }
       if (
         next < 0 &&
         Math.max(
@@ -870,6 +877,10 @@ function handleBattleAction(action: InputAction, mode: InputMode) {
       }
       const focused = input.getFocus().siteIndex
       const target = focused >= 0 ? focused : 0
+      if (game.thaw(game.field.sites[target]!.id)) {
+        render()
+        return true
+      }
       input.setFocus({ siteIndex: target, ringIndex: 0 })
       menu.select(game, view, target)
       audio.playSfx({ type: 'ui.click' })

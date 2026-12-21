@@ -1,3 +1,5 @@
+import { charm, lights } from './snow-charms.ts'
+import { beacon } from '../campaign/discoveries.ts'
 import type { Discoveries, Landmark } from '../campaign/discoveries.ts'
 import { Brush, ink, shade, tau, type Context } from './brush.ts'
 import { falls, fence, sails } from './accents.ts'
@@ -178,10 +180,16 @@ export function scenery(
 ) {
   const b = new Brush(c)
   const now = performance.now()
+  const lit = state.active === 'west' && age < 2.6
+  if (lit) lights(b, spots, reduced ? 1 : age)
   for (const { key, feet } of spots) {
-    const t = state.active === key && age < 2.6 ? (reduced ? 1 : Math.max(0.001, age)) : 0
+    const t =
+      (state.active === key || (lit && beacon(key))) && age < 2.6 ? (reduced ? 1 : Math.max(0.001, age)) : 0
     b.at(feet.x, feet.y, 1, () => {
       switch (key) {
+        default:
+          charm(b, key, state, t, now)
+          break
         case 'mill':
           b.at(0, 0, 0.86, () => sails(b, time + (!reduced && t < 2 ? (t * tau) / 0.41 : 0)))
           if (t) miller(b, t)

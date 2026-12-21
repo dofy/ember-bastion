@@ -40,6 +40,16 @@ export type TowerKind = keyof typeof towers
 export const towerKinds: TowerKind[] = ['bow', 'camp', 'magic', 'mortar']
 
 export const foes = {
+  boss_skarg: {
+    name: '霜鬃巨魔领主·斯卡格',
+    hp: 4350,
+    speed: 53,
+    armor: 0.42,
+    resist: 0.27,
+    damage: 99,
+    gold: 165,
+    loss: 20,
+  },
   boss_grulk: {
     name: '断牙酋长·格鲁克',
     hp: 3400,
@@ -57,6 +67,7 @@ export const foes = {
   shaman: { name: '灰烬萨满', hp: 110, speed: 67, armor: 0, resist: 0.55, damage: 9, gold: 16, loss: 2 },
 } as const
 export type FoeKind = keyof typeof foes
+export const isBoss = (kind: FoeKind) => kind === 'boss_grulk' || kind === 'boss_skarg'
 
 const pack = (count: number, ...members: FoeKind[]) => Array.from({ length: count }, () => members).flat()
 export const waves = [

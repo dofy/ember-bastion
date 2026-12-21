@@ -8,7 +8,7 @@ import { Discoveries, landmarks, landmarkAt } from '../src/campaign/discoveries.
 import { Scenes } from '../src/campaign/scene.ts'
 import { CampaignStore, saveKey } from '../src/save/campaign.ts'
 import { fresh } from '../src/save/schema.ts'
-import { distance, point, siteAt, viewport } from '../src/world.ts'
+import { distance, point, siteAt, viewport, waveMarker } from '../src/world.ts'
 import { purchases } from './greenvale-plans.ts'
 
 const chapter = ['stage-02', 'stage-03'] as const
@@ -193,7 +193,7 @@ test('independent routes, dry foundations and 44px target squares in both projec
     [768, 1024],
     [1280, 720],
   ] as const
-  for (const stage of ['stage-01', ...chapter] as const) {
+  for (const stage of ['stage-01', ...chapter, 'stage-04', 'stage-05', 'stage-06'] as const) {
     const f = stages[stage]!.field
     equal(new Set(f.sites.map((s) => s.id)).size, f.sites.length)
     deepEqual(f.onRoad(f.routeLength), f.gate)
@@ -207,6 +207,11 @@ test('independent routes, dry foundations and 44px target squares in both projec
     for (const [w, h] of views) {
       const v = viewport(w, h, 2)
       const spots = landmarks(v, f.theme)
+      const mark = waveMarker(v, f.sites)
+      for (const site of f.sites) {
+        const p = v.screen(site)
+        ok(Math.max(Math.abs(mark.x - p.x), Math.abs(mark.y - p.y)) >= 46, site.id + ' ' + w)
+      }
       for (const dx of [-22, 22])
         for (const dy of [-22, 22]) {
           for (const [i, site] of f.sites.entries()) {

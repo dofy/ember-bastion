@@ -2,6 +2,7 @@ import { point, waveMarker, type View, type Point } from '../world.ts'
 import type { Field } from '../campaign/fields.ts'
 import { landmarks, millFoot } from '../campaign/discoveries.ts'
 import { stoneSpan, grainField, tor } from './greenvale.ts'
+import { winter, frostGrove, snow, snowfield } from './frost.ts'
 import { Brush, random, type Context } from './brush.ts'
 import { bridge, creek, flowerPatch, meadow, trail } from './ground.ts'
 import { broadleaf, crag, pine, rock } from './woods.ts'
@@ -19,7 +20,7 @@ function grove(b: Brush, view: View, field: Field) {
   )
   const water = stream.map(view.project)
   const foundations = sites.map(view.project)
-  const approach = view.project(view.world(waveMarker(view)))
+  const approach = view.project(view.world(waveMarker(view, field.sites)))
   const crossing = field.bridge && view.project(field.bridge)
   const door = view.project(gate)
   const barn = millFoot(view)
@@ -142,39 +143,43 @@ export function landscape(c: Context, view: View, field: Field) {
     c.rotate(-Math.PI / 2)
   }
   const reach = Math.max(view.width, view.height) / view.scale
-  meadow(b, reach, reach)
-  if (theme !== 'windmill') {
-    c.fillStyle = theme === 'jade' ? '#22877938' : '#eca82850'
-    c.fillRect(-reach, -reach, reach * 3, reach * 3)
-  }
-  if (theme === 'wheat') {
-    const fieldAt = (x: number, y: number, w: number, h: number) => {
-      b.at(
-        x,
-        y,
-        1,
-        () => grainField(b, 0, 0, view.portrait ? h : w, view.portrait ? w : h),
-        view.portrait ? Math.PI / 2 : 0,
-      )
+  if (winter(field)) snowfield(b, field, reach)
+  else {
+    meadow(b, reach, reach)
+    if (theme !== 'windmill') {
+      c.fillStyle = theme === 'jade' ? '#22877938' : '#eca82850'
+      c.fillRect(-reach, -reach, reach * 3, reach * 3)
     }
+    if (theme === 'wheat') {
+      const fieldAt = (x: number, y: number, w: number, h: number) => {
+        b.at(
+          x,
+          y,
+          1,
+          () => grainField(b, 0, 0, view.portrait ? h : w, view.portrait ? w : h),
+          view.portrait ? Math.PI / 2 : 0,
+        )
+      }
 
-    fieldAt(213, 553, 121, 53)
-    fieldAt(350, 618, 93, 47)
-    fieldAt(123, 168, 90, 44)
-    fieldAt(579, 96, 145, 58)
-    fieldAt(952, 691, 150, 35)
-    fieldAt(1110, 603, 50, 86)
-    fieldAt(637, 664, 168, 60)
-    fieldAt(1183, 494, 87, 96)
-    fieldAt(638, 339, 50, 43)
-  }
-  trail(b, field.route)
-  if (crossing) {
-    creek(b, field.stream)
-    b.at(crossing.x, crossing.y, 1, () => (theme === 'jade' ? stoneSpan(b) : bridge(b)))
+      fieldAt(213, 553, 121, 53)
+      fieldAt(350, 618, 93, 47)
+      fieldAt(123, 168, 90, 44)
+      fieldAt(579, 96, 145, 58)
+      fieldAt(952, 691, 150, 35)
+      fieldAt(1110, 603, 50, 86)
+      fieldAt(637, 664, 168, 60)
+      fieldAt(1183, 494, 87, 96)
+      fieldAt(638, 339, 50, 43)
+    }
+    trail(b, field.route)
+    if (crossing) {
+      creek(b, field.stream)
+      b.at(crossing.x, crossing.y, 1, () => (theme === 'jade' ? stoneSpan(b) : bridge(b)))
+    }
   }
   c.restore()
-  grove(b, view, field)
+  if (winter(field)) frostGrove(b, view, field)
+  else grove(b, view, field)
   if (!view.portrait && theme === 'windmill') {
     b.at(54, 370, 0.9, () => marker(b))
     if (millFoot(view).y < 180) b.at(378, 190, 0.72, () => fence(b, 2), -0.1)
@@ -205,6 +210,7 @@ export function motion(c: Context, view: View, t: number, field: Field) {
     b.at(door.x + side * 59, door.y - 31, 0.89, () => flame(b, t + side + 1))
     b.at(door.x + side * 89, door.y - 176, 0.89, () => pennant(b, t + side + 1))
   }
+  if (winter(field)) return snow(b, view, t)
   for (let i = 0; i < 4; i++) {
     const p = view.project(point(452 + 125 * i, 367 + Math.sin(i * 4) * 141))
     b.at(p.x + Math.sin(t * 0.7 + i) * 31, p.y + Math.cos(t * 1.5 + i) * 15, 1, () => butterfly(b, t + i))

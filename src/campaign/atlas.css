@@ -123,8 +123,8 @@
 #atlas [data-stage] .heroic {
   left: -3%;
 }
-#atlas [data-stage='stage-03'] .flame,
-#atlas [data-stage]:not([data-stage='stage-03']) .chief {
+#atlas [data-stage].stronghold .flame,
+#atlas [data-stage]:not(.stronghold) .chief {
   display: none;
 }
 #atlas [data-stage] strong,
@@ -206,5 +206,41 @@
   }
   #atlas [data-stage] > svg:first-child {
     width: 44px;
+  }
+}
+
+#battle-dialog #chapter-turn {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  min-height: 44px;
+  padding: 4px 13px;
+  background: linear-gradient(#397293, #193647);
+  border-color: #e8bc77;
+}
+#atlas.winter h2,
+#battle-dialog #atlas.winter [data-stage] strong {
+  background: linear-gradient(#34516d, #142538);
+}
+#battle-dialog .winter #chapter-turn {
+  background: linear-gradient(#407557, #173932);
+}
+@media (max-width: 540px) {
+  #battle-dialog #chapter-turn {
+    top: auto;
+    bottom: 16px;
+    left: 13px;
+    right: auto;
+    font-size: 14px;
+    padding: 4px 9px;
+  }
+}
+@media (max-height: 420px) {
+  #battle-dialog #chapter-turn {
+    top: 9px;
+    bottom: auto;
+    left: auto;
+    right: 10px;
+    font-size: 14px;
   }
 }

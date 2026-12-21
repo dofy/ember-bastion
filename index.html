@@ -76,7 +76,8 @@
         <button id="map-open">世界地图</button>
         <section id="atlas" aria-label="世界地图" hidden>
           <div id="chart"></div>
-          <h2>翠谷古道</h2>
+          <h2 id="chapter-title">翠谷古道</h2>
+          <button id="chapter-turn" hidden></button>
           <span id="tally"></span>
           <button id="map-back">返回</button>
         </section>
@@ -90,7 +91,7 @@
               <path d="M6 6H58" stroke-width="7"/><path d="M6 6H58" stroke="#ddab56" stroke-width="4"/>
               <circle cx="6" cy="6" r="4" fill="#ffefae"/><circle cx="58" cy="6" r="4" fill="#ffefae"/>
             </svg>
-            <div><small>翠谷古道　◆　出战简报</small><h2 id="stage-name"></h2><div id="stars"></div></div>
+            <div><small id="brief-chapter"></small><h2 id="stage-name"></h2><div id="stars"></div></div>
           </div>
           <div class="troops" role="group" aria-label="模式">
             <button data-mode="campaign">战役</button>
