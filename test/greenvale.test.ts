@@ -1,4 +1,6 @@
 import { test } from 'node:test'
+import { approachSeconds } from '../src/battle/path.ts'
+import { step } from '../src/clock.ts'
 import { deepEqual, equal, ok } from 'node:assert/strict'
 import { Battle } from '../src/battle/game.ts'
 import { towerKinds, type TowerKind } from '../src/battle/roster.ts'
@@ -81,6 +83,8 @@ for (const stage of chapter) {
         equal(game.build(id, kind), allowed.includes(kind))
       }
       game.launch()
+      equal(game.cast('rain', game.field.onRoad(220)), false)
+      for (let i = 0; i <= approachSeconds / step; i++) game.update(step)
       for (const power of ['aid', 'rain'] as const)
         equal(game.cast(power, game.field.onRoad(220)), mode !== 'iron')
       const win = siege(order, true)

@@ -1,4 +1,4 @@
-import { point, waveMarker, type View, type Point } from '../world.ts'
+import { point, spawn, waveMarker, type View, type Point } from '../world.ts'
 import type { Field } from '../campaign/fields.ts'
 import { landmarks, millFoot } from '../campaign/discoveries.ts'
 import { stoneSpan, grainField, tor } from './greenvale.ts'
@@ -15,9 +15,8 @@ function grove(b: Brush, view: View, field: Field) {
   const r = random(19053)
   const objects: { feet: Point; size: number; draw: () => void }[] = []
   const add = (feet: Point, size: number, draw: () => void) => objects.push({ feet, size, draw })
-  const road = [point(-110, 413), point(-60, 413), point(-10, 413), point(40, 413), ...route].map(
-    view.project,
-  )
+  const road = route.map(view.project)
+  const entry = view.project(spawn)
   const water = stream.map(view.project)
   const foundations = sites.map(view.project)
   const approach = view.project(view.world(waveMarker(view, field.sites)))
@@ -30,6 +29,10 @@ function grove(b: Brush, view: View, field: Field) {
     const dx = Math.abs(door.x - p.x)
     if (dx < 153 + radius && p.y > door.y - 171 && p.y < door.y + height + 25) return false
     const d = (q: Point) => Math.hypot(p.x - q.x, Math.max(p.y - height - q.y, q.y - p.y, 0))
+    // Reserve the straight approach all the way to the visible edge.
+    const shoulder = view.portrait
+      ? point(entry.x, Math.max(entry.y, p.y))
+      : point(Math.min(entry.x, p.x), entry.y)
     return (
       (theme !== 'windmill' || (d(barn) > radius + 67 && d(point(barn.x, barn.y - 90)) > radius + 54)) &&
       (theme !== 'wheat' || d(view.project(point(638, 339))) > crown + 46) &&
@@ -37,6 +40,7 @@ function grove(b: Brush, view: View, field: Field) {
       d(approach) > crown + 26 / view.scale &&
       (!crossing || d(crossing) > crown + 122) &&
       !foundations.some((q) => d(q) < crown + 46 || d(point(q.x, q.y - 46)) < crown + 41) &&
+      d(shoulder) >= radius + 34 &&
       !road.some((q) => d(q) < radius + 34) &&
       !water.some((q) => d(q) < radius + 51)
     )
@@ -171,7 +175,7 @@ export function landscape(c: Context, view: View, field: Field) {
       fieldAt(1183, 494, 87, 96)
       fieldAt(638, 339, 50, 43)
     }
-    trail(b, field.route)
+    trail(b, field.route, reach)
     if (crossing) {
       creek(b, field.stream)
       b.at(crossing.x, crossing.y, 1, () => (theme === 'jade' ? stoneSpan(b) : bridge(b)))

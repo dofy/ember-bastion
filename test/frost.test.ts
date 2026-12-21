@@ -1,4 +1,6 @@
 import { test } from 'node:test'
+import { approachSeconds } from '../src/battle/path.ts'
+import { step } from '../src/clock.ts'
 import { equal, ok, deepEqual } from 'node:assert/strict'
 import { Battle, type Enemy } from '../src/battle/game.ts'
 import type { Upgrade } from '../src/battle/growth.ts'
@@ -79,6 +81,8 @@ for (const stage of pass) {
       for (const [i, kind] of towerKinds.entries())
         equal(game.build(game.field.sites[i]!.id, kind), choices[stage][mode].includes(kind))
       game.launch()
+      equal(game.cast('rain', game.field.onRoad(220)), false)
+      for (let i = 0; i <= approachSeconds / step; i++) game.update(step)
       for (const spell of ['aid', 'rain'] as const)
         equal(game.cast(spell, game.field.onRoad(220)), mode !== 'iron')
       equal(defend(order, false).phase, 'lost')

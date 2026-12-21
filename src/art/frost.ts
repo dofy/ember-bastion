@@ -77,7 +77,7 @@ export function snowfield(b: Brush, field: Field, reach: number) {
   for (let i = 0; i < 1120; i++)
     b.oval(r(0, 1280), r(0, 720), r(1, 5), r(0.4, 2), i % 3 ? '#f9ffffae' : '#7092af65')
   if (field.theme === 'beacons') b.at(603, 370, 0.52, () => lake(b))
-  trail(b, field.route, true)
+  trail(b, field.route, reach, true)
   if (field.bridge) {
     for (const [w, color] of [
       [70, '#769eb6'],

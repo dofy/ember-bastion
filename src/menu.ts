@@ -3,7 +3,7 @@ import { Battle, refund } from './battle/game.ts'
 import { forms, nextForm, type Upgrade, type Form } from './battle/growth.ts'
 import { powers, type Power, type Targeting } from './battle/hero.ts'
 import { restricted } from './campaign/rules.ts'
-import { canAim } from './battle/abilities.ts'
+import { canAim, waitingForEnemy } from './battle/abilities.ts'
 import { towerKinds, type TowerKind } from './battle/roster.ts'
 
 const icons = {
@@ -54,6 +54,7 @@ export class Menu {
   private pending: Action | null = null
   private previousGold = -1
   private compact = false
+  private waiting = false
   get rally() {
     return this.aim === 'rally'
   }
@@ -81,7 +82,8 @@ export class Menu {
     this.cursor =
       power === 'horn' ? game.hero.pos : power === 'slash' ? game.hero.look : game.hero.destination
     cancel.hidden = false
-    explain(meta.name, meta.hint)
+    this.waiting = waitingForEnemy(game, power)
+    explain(meta.name, this.waiting ? '敌军尚未入场，暂不可释放' : meta.hint)
     return 'ui.click' as const
   }
   aimAt(game: Battle, p: Point) {
@@ -92,6 +94,9 @@ export class Menu {
         explain('集结点无效', '重新点选蓝圈内道路')
         return false
       }
+    } else if (waitingForEnemy(game, this.aim)) {
+      // Keep the cancel button and feedback, never queue a future cast.
+      return false
     } else if (!game.cast(this.aim, p)) {
       this.close()
       return false
@@ -158,6 +163,7 @@ export class Menu {
   }
 
   close() {
+    this.waiting = false
     this.aim = this.cursor = null
     this.active = -1
     this.pending = this.preview = null
@@ -244,6 +250,11 @@ export class Menu {
   }
 
   refresh(game: Battle) {
+    if (this.waiting && this.aim && this.aim !== 'rally' && !game.awaitingFirstEnemy) {
+      this.waiting = false
+      const meta = powers[this.aim]
+      explain(meta.name, meta.hint)
+    }
     if (this.active < 0 || this.previousGold === game.gold) return
     this.previousGold = game.gold
     const site = game.field.sites[this.active]!

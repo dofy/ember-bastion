@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { equal, deepEqual, ok, throws } from 'node:assert/strict'
 import { Battle } from '../src/battle/game.ts'
+import { approachSeconds } from '../src/battle/path.ts'
 import { updatePowers } from '../src/battle/abilities.ts'
 import { foes } from '../src/battle/roster.ts'
 import { step } from '../src/clock.ts'
@@ -38,9 +39,13 @@ test('the first wave uses difficulty HP for spawning and shaman healing', () => 
     const game = new Battle(undefined, { ...first, difficulty })
     ok(game.launch())
     game.update(step)
-    const enemy = game.enemies[0]!
+    const enemy = game.approaching[0]!.enemy
     equal(enemy.maxHp, hp)
     equal(enemy.hp, hp)
+    for (let i = 1; i < approachSeconds / step; i++) game.update(step)
+    equal(game.enemies.length, 0)
+    game.update(step)
+    equal(game.enemies[0], enemy)
     enemy.hp--
     game.enemies.push({ ...enemy, hp: foes.shaman.hp, kind: 'shaman', heal: 0, id: 2 })
     game.update(step)
@@ -91,6 +96,8 @@ test('iron denies banned towers and global spells without charges, cooldowns or 
   equal(h.build('ford', 'magic'), false)
   ok(h.build('ford', 'mortar'))
   ok(h.launch())
+  equal(h.cast('rain', h.hero.pos), false)
+  for (let i = 0; i <= approachSeconds / step; i++) h.update(step)
   ok(h.cast('rain', h.hero.pos))
 })
 
@@ -125,6 +132,8 @@ for (const mode of ['heroic', 'iron'] as const) {
 test('an overrun post moves the returning hero out of reach and clears the old order', () => {
   const game = new Battle()
   game.launch()
+  for (let i = 0; i < approachSeconds / step; i++) game.update(step)
+  equal(game.enemies.length, 0)
   game.update(step)
   const enemy = game.enemies[0]!
   const h = game.hero

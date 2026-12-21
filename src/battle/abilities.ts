@@ -28,6 +28,10 @@ export function canAim(game: Battle, power: Power) {
   return power === 'rain' || power === 'aid' || h.hp > 0
 }
 
+export function waitingForEnemy(game: Battle, power: Power) {
+  return (power === 'rain' || power === 'slash') && game.awaitingFirstEnemy
+}
+
 export function aimPoint(power: Power, p: Point, closest = nearestRoad): Point | null {
   if (!(p.x >= 0 && p.y >= 0 && p.x <= 1280 && p.y <= 720)) return null
   if (power === 'move' || power === 'aid') {
@@ -40,7 +44,7 @@ export function aimPoint(power: Power, p: Point, closest = nearestRoad): Point |
 export function applyPower(game: Battle, power: Power, p: Point) {
   const h = game.hero
   const goal = aimPoint(power, p, game.field.nearestRoad)
-  if (!goal || !canAim(game, power)) return false
+  if (!goal || !canAim(game, power) || waitingForEnemy(game, power)) return false
   const { cd, radius } = powers[power]
   h.cooldown[power] = cd
   switch (power) {

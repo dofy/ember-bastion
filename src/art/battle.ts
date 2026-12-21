@@ -1,5 +1,6 @@
 import { shell, frostRing, boulder } from './skarg.ts'
-import { type View, type Point } from '../world.ts'
+import { point, spawn, type View, type Point } from '../world.ts'
+import { approachLength, approachSeconds, entryX } from '../battle/path.ts'
 import type { Battle, Effect, Shot } from '../battle/game.ts'
 import type { Form } from '../battle/growth.ts'
 import type { Targeting } from '../battle/hero.ts'
@@ -8,6 +9,50 @@ import { Brush, ink, type Context } from './brush.ts'
 import { sign } from './bastion.ts'
 import { drawTower } from './towers.ts'
 import { drawGuard, drawEnemy } from './units.ts'
+
+export const unitScale = (view: View) => Math.max(1, Math.min(1.44, 0.73 / view.scale))
+
+// Only the extended road changes length on rotation. Keep the combat line
+// just inside the canvas and the original waypoint, bridge and pads fixed.
+// Use the same mapping for projectiles, effects and inverse spell aiming.
+function entrance(view: View) {
+  const edge = view.world(point(0, view.height)).x
+  const line = edge + Math.min(16 / view.scale, (spawn.x - edge) / 2)
+  return { edge, line }
+}
+
+export function combatView(view: View): View {
+  const { edge, line } = entrance(view)
+  const outside = (line - edge) / entryX
+  const inside = (spawn.x - line) / (spawn.x - entryX)
+  const project = (p: Point) => p.x >= spawn.x ? p : point(
+    p.x < entryX ? edge + p.x * outside : line + (p.x - entryX) * inside, p.y,
+  )
+  return {
+    ...view,
+    project: (p) => view.project(project(p)),
+    screen: (p) => view.screen(project(p)),
+    world(p) {
+      const q = view.world(p)
+      if (q.x >= spawn.x) return q
+      return point(q.x < line ? (q.x - edge) / outside : entryX + (q.x - line) / inside, q.y)
+    },
+  }
+}
+
+export function aimView(view: View, aim: Targeting | null) {
+  return aim === 'rain' || aim === 'slash' ? combatView(view) : view
+}
+
+// Reserve the upright boss, weapon, shadow and HP bar plus 80 CSS pixels
+// even at the slowest first paint (100 ms at 3x).
+export function approachPosition(view: View, pos: Point, remaining: number) {
+  const { line, edge } = entrance(view)
+  const distance = line - edge + 120 * unitScale(view) + 81 / view.scale
+  const firstFrame = 1 - 0.3 / approachSeconds
+  const extra = Math.max(0, distance / firstFrame ** 2 - approachLength)
+  return view.project(point(line + pos.x - entryX - extra * (remaining / approachSeconds) ** 2, pos.y))
+}
 
 function projectile(b: Brush, view: View, s: Shot) {
   if (s.age < 0) return
@@ -99,7 +144,7 @@ function range(b: Brush, center: Point, radius: number) {
 
 export function combat(
   c: Context,
-  view: View,
+  canvas: View,
   game: Battle,
   t: number,
   selected: number,
@@ -110,6 +155,7 @@ export function combat(
   cursor: Point | null,
 ) {
   const b = new Brush(c)
+  const view = combatView(canvas)
   const { onRoad, routeLength, gate, sites } = game.field
   if (game.enemies.some((enemy) => enemy.progress >= routeLength * 0.85)) {
     const p = view.project(gate)
@@ -119,8 +165,9 @@ export function combat(
     })
   }
   const entities: { pos: Point; size: number; draw: () => void }[] = []
-  const unitSize = Math.max(1, Math.min(1.44, 0.73 / view.scale))
-  groundEffects(b, view, game, aim, cursor, t)
+  const unitSize = unitScale(view)
+  const target = cursor && aim !== 'rain' && aim !== 'slash' ? view.world(canvas.screen(cursor)) : cursor
+  groundEffects(b, view, game, aim, target, t)
   const current = sites[selected]
   if (current) {
     const tower = game.built.get(current.id)
@@ -182,6 +229,10 @@ export function combat(
     for (const g of squad.guards)
       if (g.hp > 0)
         entities.push({ pos: view.project(g.pos), size: unitSize, draw: () => drawGuard(b, g, t) })
+  for (const { enemy, remaining } of game.approaching) {
+    const pos = approachPosition(canvas, enemy.pos, remaining)
+    entities.push({ pos, size: unitSize, draw: () => drawEnemy(b, enemy, t, false) })
+  }
   for (const enemy of game.enemies) {
     const pos = view.project(enemy.pos)
     const ahead = view.project(onRoad(enemy.progress + 5, enemy.lane))
