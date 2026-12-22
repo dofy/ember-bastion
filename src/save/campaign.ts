@@ -71,6 +71,15 @@ function listPendingKeys(storage: StoragePort): string[] {
   }
 }
 
+function hasPendingKeys(storage: StoragePort): boolean {
+  if (listPendingKeys(storage).length > 0) return true
+  try {
+    return storage.getItem(legacyPendingTalentKey) !== null
+  } catch {
+    return false
+  }
+}
+
 function readPendingEntries(storage: StoragePort): { entries: PendingEntry[]; invalidKeys: string[]; hasLegacy: boolean } {
   const entries: PendingEntry[] = []
   const invalidKeys: string[] = []
@@ -78,12 +87,19 @@ function readPendingEntries(storage: StoragePort): { entries: PendingEntry[]; in
   let hasLegacy = false
 
   for (const key of listPendingKeys(storage)) {
+    let raw: string | null
     try {
-      const raw = storage.getItem(key)
-      if (!raw) {
-        invalidKeys.push(key)
-        continue
-      }
+      raw = storage.getItem(key)
+    } catch {
+      // Read failure (e.g. transient SecurityError) is NOT format corruption; keep the key intact.
+      continue
+    }
+    if (raw === null) continue
+    if (raw === '') {
+      invalidKeys.push(key)
+      continue
+    }
+    try {
       const parsed = parsePendingIntent(JSON.parse(raw))
       if (!parsed) {
         invalidKeys.push(key)
@@ -101,10 +117,15 @@ function readPendingEntries(storage: StoragePort): { entries: PendingEntry[]; in
   }
 
   // Read legacy shared array key only if present so upgrades from prior versions don't drop entries.
+  let legacyRaw: string | null = null
   try {
-    const legacyRaw = storage.getItem(legacyPendingTalentKey)
-    if (legacyRaw !== null) {
-      hasLegacy = true
+    legacyRaw = storage.getItem(legacyPendingTalentKey)
+  } catch {
+    legacyRaw = null
+  }
+  if (legacyRaw !== null) {
+    hasLegacy = true
+    try {
       const parsed: unknown = JSON.parse(legacyRaw)
       if (Array.isArray(parsed)) {
         for (const item of parsed) {
@@ -115,9 +136,9 @@ function readPendingEntries(storage: StoragePort): { entries: PendingEntry[]; in
           }
         }
       }
+    } catch {
+      // Ignore malformed legacy pending key payload.
     }
-  } catch {
-    // Ignore malformed or inaccessible legacy pending key.
   }
 
   return { entries, invalidKeys, hasLegacy }
@@ -186,6 +207,8 @@ export class CampaignStore {
   private target: StoragePort | undefined
   private pendingStorage: StoragePort | undefined
   private lastPersistError: unknown
+  private lastRefreshError: unknown
+  private refreshIoError = false
   private previous: string | null = null
   private loaded: string | null = null
   constructor(open: () => StoragePort = () => window.localStorage) {
@@ -237,7 +260,7 @@ export class CampaignStore {
         this.refresh()
         if (this.loaded === current) this.persist()
       }
-      if (readPendingEntries(storage).entries.length > 0) {
+      if (hasPendingKeys(storage)) {
         this.ready = this.drainPendingTalents()
       }
     } catch {
@@ -330,7 +353,13 @@ export class CampaignStore {
   ): TalentApplyOutcome {
     if (persistent) {
       this.refresh()
-      if (!this.target) return { result: 'stale', awards: [] }
+      if (!this.target) {
+        return {
+          result: 'io-error',
+          awards: [],
+          error: this.lastRefreshError ?? new Error('Storage unavailable'),
+        }
+      }
     }
     if (revision !== this.data.talentRevision) return { result: 'stale', awards: [] }
     const { spent, free } = balance(this.data)
@@ -375,12 +404,19 @@ export class CampaignStore {
     const storage = this.pendingStorage
     const prevLoaded = this.loaded
     if (this.target) this.refresh()
-    const { entries, invalidKeys, hasLegacy } = storage
-      ? readPendingEntries(storage)
-      : { entries: [] as PendingEntry[], invalidKeys: [] as string[], hasLegacy: false }
-    if (storage) {
-      for (const badKey of invalidKeys) removeKeySafe(storage, badKey)
+    if (!this.target || !this.pendingStorage || !storage) {
+      if (focusIntent) focusIntent.settled = true
+      return {
+        focusResult: 'stale',
+        focusFailed: this.refreshIoError,
+        focusError: this.refreshIoError
+          ? this.lastRefreshError ?? new Error('Storage unavailable')
+          : undefined,
+        changed: false,
+      }
     }
+    const { entries, invalidKeys, hasLegacy } = readPendingEntries(storage)
+    for (const badKey of invalidKeys) removeKeySafe(storage, badKey)
     const legacyProcessedIds = new Set<string>()
     const drainedAwards: Entry[] = []
     let changed = this.loaded !== prevLoaded
@@ -390,7 +426,7 @@ export class CampaignStore {
     const focusInQueue = Boolean(focusIntent && entries.some((entry) => entry.intent.id === focusIntent.id))
 
     const finalizeEntry = (entry: PendingEntry) => {
-      if (!storage) return
+      if (!this.target || !this.pendingStorage) return
       if (entry.legacy) legacyProcessedIds.add(entry.intent.id)
       else removeKeySafe(storage, entry.key)
     }
@@ -398,7 +434,7 @@ export class CampaignStore {
     // A live lock-holder applies its own confirmation before draining unloaded intents
     // from other tabs, unless this same intent was already spooled in the queue.
     if (focusIntent && !focusInQueue && !focusIntent.settled) {
-      const outcome = this.applyTalentChange(focusIntent.action, focusIntent.revision, Boolean(this.target))
+      const outcome = this.applyTalentChange(focusIntent.action, focusIntent.revision, true)
       focusIntent.settled = true
       if (outcome.result === 'io-error') {
         focusFailed = true
@@ -407,51 +443,55 @@ export class CampaignStore {
         focusIntent.result = outcome.result
         if (outcome.awards.length) focusIntent.awards = outcome.awards
         this.settledIntentIds.add(focusIntent.id)
-        if (storage && focusIntent.spooled) removeKeySafe(storage, pendingTalentPrefix + focusIntent.id)
+        if (focusIntent.spooled) removeKeySafe(storage, pendingTalentPrefix + focusIntent.id)
         if (outcome.result === 'ok') changed = true
         focusResult = outcome.result
       }
     }
 
-    for (const entry of entries) {
-      const id = entry.intent.id
-      if (focusIntent && id === focusIntent.id) {
-        if (!focusIntent.settled) {
-          const outcome = this.applyTalentChange(entry.intent.action, entry.intent.revision, Boolean(this.target))
-          focusIntent.settled = true
-          if (outcome.result === 'io-error') {
-            focusFailed = true
-            focusError = outcome.error
-            // Preserve the independent key so storage recovery can retry this intent.
-            continue
+    if (this.target && this.pendingStorage) {
+      for (const entry of entries) {
+        const id = entry.intent.id
+        if (focusIntent && id === focusIntent.id) {
+          if (!focusIntent.settled) {
+            const outcome = this.applyTalentChange(entry.intent.action, entry.intent.revision, true)
+            focusIntent.settled = true
+            if (outcome.result === 'io-error') {
+              focusFailed = true
+              focusError = outcome.error
+              if (!this.target || !this.pendingStorage) break
+              // Preserve the independent key so storage recovery can retry this intent.
+              continue
+            }
+            focusIntent.result = outcome.result
+            if (outcome.awards.length) focusIntent.awards = outcome.awards
+            this.settledIntentIds.add(id)
+            if (outcome.result === 'ok') changed = true
           }
-          focusIntent.result = outcome.result
-          if (outcome.awards.length) focusIntent.awards = outcome.awards
-          this.settledIntentIds.add(id)
-          if (outcome.result === 'ok') changed = true
+          finalizeEntry(entry)
+          focusResult = focusIntent.result ?? 'stale'
+          continue
         }
+        if (this.settledIntentIds.has(id)) {
+          finalizeEntry(entry)
+          continue
+        }
+        const outcome = this.applyTalentChange(entry.intent.action, entry.intent.revision, true)
+        if (outcome.result === 'io-error') {
+          if (!this.target || !this.pendingStorage) break
+          // Keep the pending key intact and unsettled so a future drain/reload retries.
+          continue
+        }
+        this.settledIntentIds.add(id)
         finalizeEntry(entry)
-        focusResult = focusIntent.result ?? 'stale'
-        continue
-      }
-      if (this.settledIntentIds.has(id)) {
-        finalizeEntry(entry)
-        continue
-      }
-      const outcome = this.applyTalentChange(entry.intent.action, entry.intent.revision, Boolean(this.target))
-      if (outcome.result === 'io-error') {
-        // Keep the pending key intact and unsettled so a future drain/reload retries.
-        continue
-      }
-      this.settledIntentIds.add(id)
-      finalizeEntry(entry)
-      if (outcome.result === 'ok') {
-        changed = true
-        drainedAwards.push(...outcome.awards)
+        if (outcome.result === 'ok') {
+          changed = true
+          drainedAwards.push(...outcome.awards)
+        }
       }
     }
 
-    if (storage && hasLegacy && legacyProcessedIds.size > 0) {
+    if (this.target && this.pendingStorage && hasLegacy && legacyProcessedIds.size > 0) {
       try {
         const raw = storage.getItem(legacyPendingTalentKey)
         if (raw !== null) {
@@ -564,18 +604,34 @@ export class CampaignStore {
     // Another tab may have finished a different mode or upgraded the save.
     // Replay this result onto the latest data. Never replace an unreadable version.
     if (this.target) {
+      let current: string | null
       try {
-        const current = this.target.getItem(saveKey)
+        current = this.target.getItem(saveKey)
+      } catch (error) {
+        this.status = 'session'
+        this.target = undefined
+        this.pendingStorage = undefined
+        this.lastRefreshError = error
+        this.refreshIoError = true
+        return
+      }
+      try {
         if (current !== this.loaded) {
           this.data = current === null ? fresh() : decode(JSON.parse(current))
           reconcile(this.data)
           this.previous = current
           this.loaded = current
         }
+        this.lastRefreshError = undefined
+        this.refreshIoError = false
       } catch {
+        // Unsupported/future save format or corrupt main save: disconnect persistence
+        // without reporting a transient storage I/O failure.
         this.status = 'session'
         this.target = undefined
         this.pendingStorage = undefined
+        this.lastRefreshError = undefined
+        this.refreshIoError = false
       }
     }
   }

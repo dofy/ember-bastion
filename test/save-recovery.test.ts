@@ -12,12 +12,17 @@ function makeStorage(entries: Array<[string, string]> = []) {
   const map = new Map<string, string>(entries)
   const writes: string[] = []
   let failSetItem: ((key: string, value: string) => Error | null) | null = null
+  let failGetItem: ((key: string) => Error | null) | null = null
   const port = {
     get length() {
       return map.size
     },
     key: (index: number) => Array.from(map.keys())[index] ?? null,
-    getItem: (key: string) => map.get(key) ?? null,
+    getItem: (key: string) => {
+      const err = failGetItem?.(key)
+      if (err) throw err
+      return map.get(key) ?? null
+    },
     setItem: (key: string, value: string) => {
       const err = failSetItem?.(key, value)
       if (err) throw err
@@ -38,6 +43,9 @@ function makeStorage(entries: Array<[string, string]> = []) {
     pendingValues,
     setFailSetItem(fn: ((key: string, value: string) => Error | null) | null) {
       failSetItem = fn
+    },
+    setFailGetItem(fn: ((key: string) => Error | null) | null) {
+      failGetItem = fn
     },
   }
 }
@@ -495,4 +503,101 @@ test('two-tab lock contention: B unloads to pending key while A holds lock, A co
     if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav)
     else delete (globalThis as { navigator?: unknown }).navigator
   }
+})
+
+test('single SecurityError on getItem(saveKey) during drain preserves pending key and commits exactly once after reload', async () => {
+  const fakeWin = makeFakeWindow()
+  const deferred = makeDeferredLock()
+  const initialSave = { ...fresh(), campaignStars: sixStars, talents: { bow: 1 }, talentRevision: 1 }
+  const intentKey = pendingTalentPrefix + 'sec_main_1'
+  const storage = makeStorage([
+    [saveKey, JSON.stringify(initialSave)],
+    [intentKey, JSON.stringify({ id: 'sec_main_1', action: 'magic', revision: 1 })],
+  ])
+  const open = () => new CampaignStore(() => storage.port)
+
+  await withEnv({ window: fakeWin.target, navigator: { locks: deferred.locks } }, async () => {
+    const store1 = open()
+    // Throw SecurityError once when drainUnderLock calls refresh() -> getItem(saveKey)
+    let failedOnce = false
+    storage.setFailGetItem((key) => {
+      if (key === saveKey && !failedOnce) {
+        failedOnce = true
+        return new DOMException('transient read error', 'SecurityError')
+      }
+      return null
+    })
+    await deferred.releaseAll()
+    await store1.ready
+    storage.setFailGetItem(null)
+
+    equal(failedOnce, true)
+    equal(JSON.parse(storage.map.get(saveKey)!).talentRevision, 1, 'main save must stay at rev 1')
+    deepEqual(JSON.parse(storage.map.get(saveKey)!).talents, { bow: 1 })
+    equal(storage.map.has(intentKey), true, 'pending key must NOT be deleted after saveKey SecurityError')
+
+    // Reload after recovery -> commits exactly once to rev 2 and clears pending key
+    const store2 = open()
+    await deferred.releaseAll()
+    await store2.ready
+    equal(JSON.parse(storage.map.get(saveKey)!).talentRevision, 2)
+    deepEqual(JSON.parse(storage.map.get(saveKey)!).talents, { bow: 1, magic: 1 })
+    equal(storage.map.has(intentKey), false, 'pending key cleared after successful drain')
+
+    // Second reload stays at rev 2 (exactly once)
+    const store3 = open()
+    await deferred.releaseAll()
+    await store3.ready
+    equal(JSON.parse(storage.map.get(saveKey)!).talentRevision, 2)
+    deepEqual(JSON.parse(storage.map.get(saveKey)!).talents, { bow: 1, magic: 1 })
+  })
+})
+
+test('single SecurityError on getItem(pendingKey) preserves key while truly corrupt JSON key is still cleaned', async () => {
+  const fakeWin = makeFakeWindow()
+  const deferred = makeDeferredLock()
+  const initialSave = { ...fresh(), campaignStars: sixStars, talents: { bow: 1 }, talentRevision: 1 }
+  const validKey = pendingTalentPrefix + 'sec_pending_1'
+  const corruptKey = pendingTalentPrefix + 'corrupt_1'
+  const storage = makeStorage([
+    [saveKey, JSON.stringify(initialSave)],
+    [validKey, JSON.stringify({ id: 'sec_pending_1', action: 'camp', revision: 1 })],
+    [corruptKey, '{bad-json'],
+  ])
+  const open = () => new CampaignStore(() => storage.port)
+
+  await withEnv({ window: fakeWin.target, navigator: { locks: deferred.locks } }, async () => {
+    const store1 = open()
+    let failedOnce = false
+    storage.setFailGetItem((key) => {
+      if (key === validKey && !failedOnce) {
+        failedOnce = true
+        return new DOMException('transient pending read error', 'SecurityError')
+      }
+      return null
+    })
+    await deferred.releaseAll()
+    await store1.ready
+    storage.setFailGetItem(null)
+
+    equal(failedOnce, true)
+    equal(storage.map.has(validKey), true, 'valid key with read SecurityError must NOT be treated as corrupt')
+    equal(storage.map.has(corruptKey), false, 'truly corrupt JSON key MUST still be cleaned')
+    equal(JSON.parse(storage.map.get(saveKey)!).talentRevision, 1)
+
+    // Reload after recovery -> commits validKey exactly once to rev 2
+    const store2 = open()
+    await deferred.releaseAll()
+    await store2.ready
+    equal(JSON.parse(storage.map.get(saveKey)!).talentRevision, 2)
+    deepEqual(JSON.parse(storage.map.get(saveKey)!).talents, { bow: 1, camp: 1 })
+    equal(storage.map.has(validKey), false)
+
+    // Second reload stays at rev 2
+    const store3 = open()
+    await deferred.releaseAll()
+    await store3.ready
+    equal(JSON.parse(storage.map.get(saveKey)!).talentRevision, 2)
+    deepEqual(JSON.parse(storage.map.get(saveKey)!).talents, { bow: 1, camp: 1 })
+  })
 })

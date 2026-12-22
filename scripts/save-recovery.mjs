@@ -217,6 +217,111 @@ async function runQuotaRollbackAndRetryCase(browser, url, offline, label) {
   await context.close()
 }
 
+async function runSingleShotSecurityErrorDrainCase(browser, url, offline, label) {
+  for (const mode of ['control', 'saveKey', 'pendingKey']) {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, offline })
+    const errors = []
+    context.on('weberror', (e) => errors.push(e.error().message))
+    const page = await context.newPage()
+    const seed = {
+      version: 2,
+      campaignStars: Object.fromEntries([1, 2, 3, 4, 5, 6].map((i) => ['stage-0' + i, 3])),
+      heroXp: 80,
+      talents: { bow: 1 },
+      talentRevision: 1,
+    }
+    const intentKey = pendingTalentPrefix + 'sec_' + mode
+    const intentValue = JSON.stringify({ id: 'sec_' + mode, action: 'magic', revision: 1 })
+
+    await page.addInitScript(({ saveKey, seed, intentKey, intentValue, mode }) => {
+      if (!sessionStorage.getItem('__seeded_sec')) {
+        localStorage.clear()
+        localStorage.setItem('ember-bastion:intro-seen:v1', '1')
+        localStorage.setItem(saveKey, JSON.stringify(seed))
+        localStorage.setItem(intentKey, intentValue)
+        sessionStorage.setItem('__seeded_sec', '1')
+        sessionStorage.setItem('__sec_inject_armed', mode === 'control' ? '0' : '1')
+      }
+      if (sessionStorage.getItem('__sec_inject_armed') === '1') {
+        sessionStorage.setItem('__sec_inject_armed', '0')
+        const origGet = Storage.prototype.getItem
+        let mainCalls = 0
+        let pendingCalls = 0
+        Storage.prototype.getItem = function (key) {
+          if (mode === 'saveKey' && key === saveKey) {
+            mainCalls++
+            // First 2 reads occur in constructor (saveKey check + persist skip check if any);
+            // throw once when locked drainUnderLock calls refresh() -> getItem(saveKey).
+            if (mainCalls === 2) {
+              window.__secTriggered = 'saveKey'
+              throw new DOMException('single saveKey read failure', 'SecurityError')
+            }
+          }
+          if (mode === 'pendingKey' && key === intentKey) {
+            pendingCalls++
+            if (pendingCalls === 1) {
+              window.__secTriggered = 'pendingKey'
+              throw new DOMException('single pendingKey read failure', 'SecurityError')
+            }
+          }
+          return origGet.call(this, key)
+        }
+      }
+    }, { saveKey, seed, intentKey, intentValue, mode })
+
+    await page.goto(url)
+    await page.locator('#title-start').waitFor({ state: 'visible' })
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 150)))
+
+    if (mode === 'control') {
+      await page.waitForFunction(
+        ([sk, ik]) => localStorage.getItem(ik) === null && JSON.parse(localStorage.getItem(sk)).talentRevision === 2,
+        [saveKey, intentKey],
+        { timeout: 5000 },
+      )
+      const snap = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)), saveKey)
+      assert.equal(snap.talentRevision, 2, `${label} sec-control rev 2`)
+      assert.deepEqual(snap.talents, { bow: 1, magic: 1 })
+      console.log(`[ok] ${label} single-shot SecurityError [control] rev=${snap.talentRevision} talents=${JSON.stringify(snap.talents)}`)
+      await context.close()
+      continue
+    }
+
+    const firstSnap = await page.evaluate(({ sk, ik }) => ({
+      triggered: window.__secTriggered ?? null,
+      rev: JSON.parse(localStorage.getItem(sk)).talentRevision,
+      talents: JSON.parse(localStorage.getItem(sk)).talents,
+      keyPresent: localStorage.getItem(ik) !== null,
+    }), { sk: saveKey, ik: intentKey })
+    assert.equal(firstSnap.triggered, mode, `${label} sec-${mode} injected SecurityError actually fired`)
+    assert.equal(firstSnap.rev, 1, `${label} sec-${mode} rev stays 1 after failed read`)
+    assert.deepEqual(firstSnap.talents, { bow: 1 })
+    assert.equal(firstSnap.keyPresent, true, `${label} sec-${mode} pending key preserved after SecurityError`)
+
+    // Reload with fault cleared -> commits exactly once to rev 2 and clears pending key
+    await page.reload()
+    await page.waitForFunction(
+      ([sk, ik]) => localStorage.getItem(ik) === null && JSON.parse(localStorage.getItem(sk)).talentRevision === 2,
+      [saveKey, intentKey],
+      { timeout: 5000 },
+    )
+    const afterRecovery = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)), saveKey)
+    assert.equal(afterRecovery.talentRevision, 2)
+    assert.deepEqual(afterRecovery.talents, { bow: 1, magic: 1 })
+
+    // Reload a second time -> strictly remains rev 2 (exactly once)
+    await page.reload()
+    await page.locator('#title-start').waitFor({ state: 'visible' })
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 100)))
+    const afterSecondReload = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)), saveKey)
+    assert.equal(afterSecondReload.talentRevision, 2)
+    assert.deepEqual(afterSecondReload.talents, { bow: 1, magic: 1 })
+    assert.deepEqual(errors, [], `${label} sec-${mode} zero uncaught errors`)
+    console.log(`[ok] ${label} single-shot SecurityError [${mode}] fail(rev=${firstSnap.rev},kept=${firstSnap.keyPresent})->recover(rev=${afterRecovery.talentRevision})->reload2(rev=${afterSecondReload.talentRevision})`)
+    await context.close()
+  }
+}
+
 async function runDelayedReloadCase(browser, url, offline, expectPersist, label) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, offline })
   const page = await context.newPage()
@@ -758,6 +863,7 @@ try {
     await runTwoTabHeldLockReloadCase(browser, url, !!offlineFile, label)
     await runDisabledStorageSessionCase(browser, url, !!offlineFile, label)
     await runQuotaRollbackAndRetryCase(browser, url, !!offlineFile, label)
+    await runSingleShotSecurityErrorDrainCase(browser, url, !!offlineFile, label)
     await runDelayedReloadCase(browser, url, !!offlineFile, true, label)
     await runNativeReloadCase(browser, url, !!offlineFile, label)
   }
