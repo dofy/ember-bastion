@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
 import { preview } from 'vite'
-import { pendingTalentKey, saveKey } from '../src/save/campaign.ts'
+import { pendingTalentPrefix, saveKey } from '../src/save/campaign.ts'
 
 const arg2 = process.argv[2] ?? ''
 const negativeControl = arg2 === '--negative-control'
@@ -75,14 +75,18 @@ async function runTwoTabHeldLockReloadCase(browser, url, offline, label) {
   await tabB.waitForLoadState('domcontentloaded')
   await tabB.locator('#title-start').waitFor({ state: 'visible' })
 
-  // Verify B's unload did NOT touch saveKey and only wrote pendingTalentKey.
-  const midState = await tabA.evaluate(({ saveKey, pendingTalentKey }) => ({
-    main: JSON.parse(localStorage.getItem(saveKey)),
-    pending: JSON.parse(localStorage.getItem(pendingTalentKey) ?? '[]'),
-  }), { saveKey, pendingTalentKey })
+  // Verify B's unload did NOT touch saveKey and only wrote an independent pending key.
+  const midState = await tabA.evaluate(({ saveKey, pendingTalentPrefix }) => {
+    const pending = []
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i)
+      if (k && k.startsWith(pendingTalentPrefix)) pending.push(JSON.parse(localStorage.getItem(k)))
+    }
+    return { main: JSON.parse(localStorage.getItem(saveKey)), pending }
+  }, { saveKey, pendingTalentPrefix })
   assert.equal(midState.main.talentRevision, 0, `${label} two-tab: B unload must NOT bypass Web Lock to write saveKey`)
   assert.deepEqual(midState.main.talents, {}, `${label} two-tab: saveKey must remain untouched while A holds lock`)
-  assert.equal(midState.pending.length, 1, `${label} two-tab: B intent must be spooled to pendingTalentKey`)
+  assert.equal(midState.pending.length, 1, `${label} two-tab: B intent must be spooled to independent pending key`)
   assert.equal(midState.pending[0].action, 'magic')
   assert.equal(midState.pending[0].revision, 0)
 
@@ -96,15 +100,120 @@ async function runTwoTabHeldLockReloadCase(browser, url, offline, label) {
     window.__releaseHeldLock()
   }, { saveKey })
 
-  // Reloaded Tab B must acquire the lock, reject its stale magic(rev 0) intent, and clear pendingTalentKey.
-  await tabB.waitForFunction((key) => localStorage.getItem(key) === null, pendingTalentKey, { timeout: 5000 })
+  // Reloaded Tab B must acquire the lock, reject its stale magic(rev 0) intent, and clear pending keys.
+  await tabB.waitForFunction((prefix) => {
+    for (let i = 0; i < localStorage.length; i++) {
+      if (localStorage.key(i)?.startsWith(prefix)) return false
+    }
+    return true
+  }, pendingTalentPrefix, { timeout: 5000 })
   const finalA = await tabA.evaluate((k) => JSON.parse(localStorage.getItem(k)), saveKey)
   const finalB = await tabB.evaluate((k) => JSON.parse(localStorage.getItem(k)), saveKey)
   assert.equal(finalA.talentRevision, 1, `${label} two-tab: Tab A revision 1 preserved`)
   assert.deepEqual(finalA.talents, { camp: 1 }, `${label} two-tab: Tab A camp preserved (never overwritten by stale B)`)
   assert.deepEqual(finalB, finalA, `${label} two-tab: both tabs converge cleanly`)
 
-  console.log(`[ok] ${label} two-tab held-lock race (B reload -> pending key -> A commits rev 1 -> stale B rejected) passed`)
+  console.log(`[ok] ${label} two-tab held-lock race (B reload -> independent pending key -> A commits rev 1 -> stale B rejected) passed`)
+  await context.close()
+}
+
+async function runDisabledStorageSessionCase(browser, url, offline, label) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, offline })
+  const errors = []
+  context.on('weberror', (e) => errors.push(e.error().message))
+  const page = await context.newPage()
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('storage disabled', 'SecurityError')
+      },
+    })
+  })
+  await page.goto(url)
+  // Even with disabled localStorage, intro/title work cleanly and we can verify session-mode dial upgrade/reset
+  // by seeding stars in session via UI? With 0 stars dial is disabled, so just verify zero errors & boot works.
+  await page.locator('#intro-splash').waitFor({ state: 'visible' })
+  assert.deepEqual(errors, [], `${label} disabled localStorage must throw zero runtime errors`)
+  console.log(`[ok] ${label} disabled localStorage (SecurityError) boot passed`)
+  await context.close()
+}
+
+async function runQuotaRollbackAndRetryCase(browser, url, offline, label) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, offline })
+  const errors = []
+  context.on('weberror', (e) => errors.push(e.error().message))
+  const page = await context.newPage()
+  await page.addInitScript(({ saveKey, seed }) => {
+    if (!sessionStorage.getItem('__seeded_quota')) {
+      localStorage.clear()
+      localStorage.setItem('ember-bastion:intro-seen:v1', '1')
+      localStorage.setItem(saveKey, JSON.stringify(seed))
+      sessionStorage.setItem('__seeded_quota', '1')
+    }
+    const origSet = Storage.prototype.setItem
+    window.__quotaBlocked = false
+    Storage.prototype.setItem = function (key, value) {
+      if (window.__quotaBlocked && key === saveKey) {
+        throw new DOMException('quota exceeded', 'QuotaExceededError')
+      }
+      return origSet.call(this, key, value)
+    }
+  }, { saveKey, seed: freshSeed })
+
+  await page.goto(url)
+  await page.locator('#title-start').click()
+  await page.locator('#talents-open').click()
+  await page.locator('[data-talent="magic"]').click()
+  await page.evaluate(() => { window.__quotaBlocked = true })
+  await page.locator('#talent-buy').click()
+  await page.waitForFunction(() => document.getElementById('talent-notice')?.textContent?.includes('无法保存'))
+  const afterFail = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)), saveKey)
+  assert.equal(afterFail.talentRevision, 0, `${label} quota error must not commit saveKey`)
+  assert.deepEqual(afterFail.talents, {}, `${label} quota error must roll back talents`)
+  assert.equal(await page.locator('#talent-stars').textContent(), '可用 ★ 18　已投 0 / 18',
+    `${label} quota error must roll back displayed stars`)
+
+  // Unblock quota -> retry succeeds cleanly
+  await page.evaluate(() => { window.__quotaBlocked = false })
+  await page.locator('#talent-buy').click()
+  await page.waitForFunction((k) => JSON.parse(localStorage.getItem(k)).talentRevision === 1, saveKey, { timeout: 5000 })
+  assert.deepEqual((await page.evaluate((k) => JSON.parse(localStorage.getItem(k)), saveKey)).talents, { magic: 1 })
+
+  // Pending independent key retained across reload while main save hits QuotaExceededError,
+  // then commits cleanly once quota clears.
+  const retryKey = pendingTalentPrefix + 'retry_q1'
+  await page.evaluate(({ rk, pk }) => {
+    localStorage.setItem(rk, JSON.stringify({ id: pk, action: 'camp', revision: 1 }))
+  }, { rk: retryKey, pk: 'retry_q1' })
+  await page.addInitScript(({ saveKey }) => {
+    const origSet = Storage.prototype.setItem
+    window.__quotaBlockedBoot = sessionStorage.getItem('__quota_boot_once') !== '1'
+    sessionStorage.setItem('__quota_boot_once', '1')
+    Storage.prototype.setItem = function (key, value) {
+      if (window.__quotaBlockedBoot && key === saveKey) {
+        throw new DOMException('quota exceeded', 'QuotaExceededError')
+      }
+      return origSet.call(this, key, value)
+    }
+  }, { saveKey })
+  await page.reload()
+  await page.locator('#title-start').waitFor({ state: 'visible' })
+  await page.evaluate(() => new Promise((r) => setTimeout(r, 150)))
+  assert.equal(await page.evaluate((rk) => localStorage.getItem(rk) !== null, retryKey), true,
+    `${label} pending key must stay intact while main save fails quota on boot`)
+  assert.equal((await page.evaluate((k) => JSON.parse(localStorage.getItem(k)), saveKey)).talentRevision, 1)
+
+  // Unblock quota & reload -> pending independent key drains and commits rev 2!
+  await page.reload()
+  await page.waitForFunction(
+    ([sk, rk]) => localStorage.getItem(rk) === null && JSON.parse(localStorage.getItem(sk)).talentRevision === 2,
+    [saveKey, retryKey],
+    { timeout: 5000 },
+  )
+  assert.deepEqual((await page.evaluate((k) => JSON.parse(localStorage.getItem(k)), saveKey)).talents, { magic: 1, camp: 1 })
+  assert.deepEqual(errors, [], `${label} quota rollback/retry zero uncaught errors`)
+  console.log(`[ok] ${label} QuotaExceededError rollback & pending-key recovery retry passed`)
   await context.close()
 }
 
@@ -160,10 +269,15 @@ async function runDelayedReloadCase(browser, url, offline, expectPersist, label)
     return
   }
 
-  // Wait for reloaded page's async lock drain to commit & clear pending key.
+  // Wait for reloaded page's async lock drain to commit & clear pending keys.
   await page.waitForFunction(
-    ([sk, pk]) => localStorage.getItem(pk) === null && JSON.parse(localStorage.getItem(sk)).talentRevision === 1,
-    [saveKey, pendingTalentKey],
+    ([sk, prefix]) => {
+      for (let i = 0; i < localStorage.length; i++) {
+        if (localStorage.key(i)?.startsWith(prefix)) return false
+      }
+      return JSON.parse(localStorage.getItem(sk)).talentRevision === 1
+    },
+    [saveKey, pendingTalentPrefix],
     { timeout: 5000 },
   )
   const afterBuy = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)), saveKey)
@@ -185,8 +299,13 @@ async function runDelayedReloadCase(browser, url, offline, expectPersist, label)
   await page.locator('#title-start').waitFor({ state: 'visible' })
 
   await page.waitForFunction(
-    ([sk, pk]) => localStorage.getItem(pk) === null && JSON.parse(localStorage.getItem(sk)).talentRevision === 2,
-    [saveKey, pendingTalentKey],
+    ([sk, prefix]) => {
+      for (let i = 0; i < localStorage.length; i++) {
+        if (localStorage.key(i)?.startsWith(prefix)) return false
+      }
+      return JSON.parse(localStorage.getItem(sk)).talentRevision === 2
+    },
+    [saveKey, pendingTalentPrefix],
     { timeout: 5000 },
   )
   const afterReset = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)), saveKey)
@@ -225,8 +344,13 @@ async function runNativeReloadCase(browser, url, offline, label) {
   await page.waitForLoadState('domcontentloaded')
   await page.locator('#title-start').waitFor({ state: 'visible' })
   await page.waitForFunction(
-    ([sk, pk]) => localStorage.getItem(pk) === null && JSON.parse(localStorage.getItem(sk)).talentRevision === 1,
-    [saveKey, pendingTalentKey],
+    ([sk, prefix]) => {
+      for (let i = 0; i < localStorage.length; i++) {
+        if (localStorage.key(i)?.startsWith(prefix)) return false
+      }
+      return JSON.parse(localStorage.getItem(sk)).talentRevision === 1
+    },
+    [saveKey, pendingTalentPrefix],
     { timeout: 5000 },
   )
   const afterBuy = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)), saveKey)
@@ -244,8 +368,13 @@ async function runNativeReloadCase(browser, url, offline, label) {
   await page.waitForLoadState('domcontentloaded')
   await page.locator('#title-start').waitFor({ state: 'visible' })
   await page.waitForFunction(
-    ([sk, pk]) => localStorage.getItem(pk) === null && JSON.parse(localStorage.getItem(sk)).talentRevision === 2,
-    [saveKey, pendingTalentKey],
+    ([sk, prefix]) => {
+      for (let i = 0; i < localStorage.length; i++) {
+        if (localStorage.key(i)?.startsWith(prefix)) return false
+      }
+      return JSON.parse(localStorage.getItem(sk)).talentRevision === 2
+    },
+    [saveKey, pendingTalentPrefix],
     { timeout: 5000 },
   )
   const afterReset = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)), saveKey)
@@ -627,6 +756,8 @@ try {
     await runRecoveryBannerChecks(browser, url, !!offlineFile, !offlineFile, label)
     await runCompactMapFirstTapChecks(browser, url, !!offlineFile, label)
     await runTwoTabHeldLockReloadCase(browser, url, !!offlineFile, label)
+    await runDisabledStorageSessionCase(browser, url, !!offlineFile, label)
+    await runQuotaRollbackAndRetryCase(browser, url, !!offlineFile, label)
     await runDelayedReloadCase(browser, url, !!offlineFile, true, label)
     await runNativeReloadCase(browser, url, !!offlineFile, label)
   }

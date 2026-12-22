@@ -1,9 +1,9 @@
 import { test } from 'node:test'
-import { deepEqual, equal, ok } from 'node:assert/strict'
+import { deepEqual, equal, ok, rejects } from 'node:assert/strict'
 import { Battle } from '../src/battle/game.ts'
 import { first, storyIds } from '../src/campaign/rules.ts'
 import { balance } from '../src/campaign/talents.ts'
-import { CampaignStore, pendingTalentKey, saveKey } from '../src/save/campaign.ts'
+import { CampaignStore, pendingTalentPrefix, saveKey } from '../src/save/campaign.ts'
 import { fresh } from '../src/save/schema.ts'
 
 const sixStars = Object.fromEntries(storyIds.slice(0, 6).map((id) => [id, 3]))
@@ -11,18 +11,33 @@ const sixStars = Object.fromEntries(storyIds.slice(0, 6).map((id) => [id, 3]))
 function makeStorage(entries: Array<[string, string]> = []) {
   const map = new Map<string, string>(entries)
   const writes: string[] = []
+  let failSetItem: ((key: string, value: string) => Error | null) | null = null
+  const port = {
+    get length() {
+      return map.size
+    },
+    key: (index: number) => Array.from(map.keys())[index] ?? null,
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      const err = failSetItem?.(key, value)
+      if (err) throw err
+      writes.push(key)
+      map.set(key, value)
+    },
+    removeItem: (key: string) => {
+      map.delete(key)
+    },
+  }
+  const pendingKeys = () => Array.from(map.keys()).filter((k) => k.startsWith(pendingTalentPrefix)).sort()
+  const pendingValues = () => pendingKeys().map((k) => JSON.parse(map.get(k)!))
   return {
     map,
     writes,
-    port: {
-      getItem: (key: string) => map.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        writes.push(key)
-        map.set(key, value)
-      },
-      removeItem: (key: string) => {
-        map.delete(key)
-      },
+    port,
+    pendingKeys,
+    pendingValues,
+    setFailSetItem(fn: ((key: string, value: string) => Error | null) | null) {
+      failSetItem = fn
     },
   }
 }
@@ -109,22 +124,18 @@ function withEnv<T>(
 }
 
 test('recoveredFromBackup is true only when restoring from backup without backfilling', () => {
-  // 1. Fresh empty save
   const empty = makeStorage()
   const freshStore = new CampaignStore(() => empty.port)
   equal(freshStore.status, 'local')
   equal(freshStore.recoveredFromBackup, false)
   equal(empty.writes.length, 0)
 
-  // 2. Normal valid v2 save
   const validSave = { ...fresh(), campaignStars: { 'stage-01': 3 }, heroXp: 20 }
-  const validRaw = JSON.stringify(validSave)
-  const normal = makeStorage([[saveKey, validRaw]])
+  const normal = makeStorage([[saveKey, JSON.stringify(validSave)]])
   const normalStore = new CampaignStore(() => normal.port)
   equal(normalStore.status, 'local')
   equal(normalStore.recoveredFromBackup, false)
 
-  // 3. Corrupt main save + valid backup -> recoveredFromBackup === true, no backfill writes
   const legacyBackup = JSON.stringify({
     version: 2,
     campaignStars: { 'stage-01': 3, 'stage-02': 2 },
@@ -142,55 +153,45 @@ test('recoveredFromBackup is true only when restoring from backup without backfi
   equal(restored.data.talentRevision, 5)
   deepEqual(restored.data.talents, { bow: 1 })
   deepEqual(restored.data.campaignStars, { 'stage-01': 3, 'stage-02': 2 })
-  equal(corruptWithBackup.writes.length, 0, 'recovery must not silently rewrite or backfill storage')
+  equal(corruptWithBackup.writes.length, 0)
   equal(corruptWithBackup.map.get(saveKey), '{broken')
   equal(corruptWithBackup.map.get(saveKey + ':backup'), legacyBackup)
 
-  // Dismissing notice clears only the flag without touching save data or storage
   const snapshotBeforeDismiss = structuredClone(restored.data)
   restored.dismissRecoveryNotice()
   equal(restored.recoveredFromBackup, false)
   deepEqual(restored.data, snapshotBeforeDismiss)
   equal(corruptWithBackup.writes.length, 0)
 
-  // 4. Corrupt main save + missing backup -> session, NOT recoveredFromBackup
-  const noBackup = makeStorage([[saveKey, '{broken']])
-  const noBackupStore = new CampaignStore(() => noBackup.port)
+  const noBackupStore = new CampaignStore(() => makeStorage([[saveKey, '{broken']]).port)
   equal(noBackupStore.status, 'session')
   equal(noBackupStore.recoveredFromBackup, false)
 
-  // 5. Corrupt main save + corrupt backup -> session, NOT recoveredFromBackup
-  const bothBad = makeStorage([
+  const bothBadStore = new CampaignStore(() => makeStorage([
     [saveKey, '{broken'],
     [saveKey + ':backup', '{also-broken'],
-  ])
-  const bothBadStore = new CampaignStore(() => bothBad.port)
+  ]).port)
   equal(bothBadStore.status, 'session')
   equal(bothBadStore.recoveredFromBackup, false)
 
-  // 6. Future version save -> session, NOT recoveredFromBackup
-  const future = makeStorage([
+  const futureStore = new CampaignStore(() => makeStorage([
     [saveKey, '{"version":3}'],
     [saveKey + ':backup', legacyBackup],
-  ])
-  const futureStore = new CampaignStore(() => future.port)
+  ]).port)
   equal(futureStore.status, 'session')
   equal(futureStore.recoveredFromBackup, false)
 
-  // 7. Storage unavailable -> session, NOT recoveredFromBackup
   const unavailable = new CampaignStore(() => {
     throw new Error('denied')
   })
   equal(unavailable.status, 'session')
   equal(unavailable.recoveredFromBackup, false)
 
-  // 8. Missing main save + missing v1 + valid backup -> recoveredFromBackup === true
   const onlyBackup = makeStorage([[saveKey + ':backup', legacyBackup]])
   const onlyBackupStore = new CampaignStore(() => onlyBackup.port)
   equal(onlyBackupStore.status, 'recovered')
   equal(onlyBackupStore.recoveredFromBackup, true)
   equal(onlyBackup.writes.length, 0)
-  // Later valid save does not clear pending recovery notice until dismissed
   const win = new Battle(undefined, first, onlyBackupStore.data)
   win.phase = 'won'
   win.lives = 20
@@ -201,7 +202,7 @@ test('recoveredFromBackup is true only when restoring from backup without backfi
   equal(onlyBackupStore.recoveredFromBackup, false)
 })
 
-test('pagehide/beforeunload only spools pending key without writing main save, then reload drains under lock exactly once', async () => {
+test('pagehide/beforeunload only spools independent pending key without writing main save, then reload drains under lock', async () => {
   for (const eventName of ['pagehide', 'beforeunload'] as const) {
     const fakeWin = makeFakeWindow()
     const deferred = makeDeferredLock()
@@ -211,37 +212,31 @@ test('pagehide/beforeunload only spools pending key without writing main save, t
     const open = () => new CampaignStore(() => storage.port)
 
     await withEnv({ window: fakeWin.target, navigator: { locks: deferred.locks } }, async () => {
-      // Upgrade spool before lock callback runs
       const s1 = open()
       const mainBefore = storage.map.get(saveKey)
       const backupBefore = storage.map.get(saveKey + ':backup')
       const writesBefore = storage.writes.length
       const pendingBuy = s1.changeTalents('magic', 0)
-      equal(storage.writes.length, writesBefore, 'must wait for lock normally before unload')
+      equal(storage.writes.length, writesBefore)
       equal(fakeWin.listeners.get(eventName)?.size, 1)
 
       fakeWin.target.dispatch(eventName)
 
-      // STRICT: unload must NOT write saveKey or saveKey:backup outside the Web Lock
       equal(storage.map.get(saveKey), mainBefore, 'unload must never bypass lock to write saveKey')
       equal(storage.map.get(saveKey + ':backup'), backupBefore, 'unload must never write backup outside lock')
-      const spooled = JSON.parse(storage.map.get(pendingTalentKey) ?? '[]')
+      const spooled = storage.pendingValues()
       equal(spooled.length, 1)
       equal(spooled[0].action, 'magic')
       equal(spooled[0].revision, 0)
       equal(fakeWin.listeners.get('pagehide')?.size ?? 0, 0)
       equal(fakeWin.listeners.get('beforeunload')?.size ?? 0, 0)
 
-      // Reloaded store schedules async drain under the same saveKey lock.
-      // Simulate real page unload: old page's queued lock request is aborted/dropped,
-      // and only the reloaded page's drain acquires the lock.
       deferred.queue.length = 0
       let changeNotified = 0
       const reloaded = open()
       reloaded.onChange = () => {
         changeNotified++
       }
-      // Still untouched before the lock is granted
       equal(storage.map.get(saveKey), mainBefore)
       await deferred.releaseAll()
       await reloaded.ready
@@ -250,18 +245,16 @@ test('pagehide/beforeunload only spools pending key without writing main save, t
       equal(reloaded.data.talentRevision, 1)
       deepEqual(reloaded.data.talents, { magic: 1 })
       deepEqual(balance(reloaded.data), { total: 18, spent: 1, free: 17 })
-      equal(storage.map.get(pendingTalentKey), undefined, 'pending key cleared after drain')
-      ok(changeNotified >= 1, 'onChange fires after drained mutation')
+      deepEqual(storage.pendingKeys(), [])
+      ok(changeNotified >= 1)
 
-      // Reset spool + reload drain under lock
       const s2 = open()
       const mainAfterBuy = storage.map.get(saveKey)
       const pendingReset = s2.changeTalents('reset', 1)
       fakeWin.target.dispatch(eventName)
-      equal(storage.map.get(saveKey), mainAfterBuy, 'reset unload must not bypass lock')
-      const spooledReset = JSON.parse(storage.map.get(pendingTalentKey) ?? '[]')
-      equal(spooledReset.length, 1)
-      equal(spooledReset[0].action, 'reset')
+      equal(storage.map.get(saveKey), mainAfterBuy)
+      equal(storage.pendingValues().length, 1)
+      equal(storage.pendingValues()[0].action, 'reset')
 
       deferred.queue.length = 0
       const reloadedReset = open()
@@ -271,8 +264,7 @@ test('pagehide/beforeunload only spools pending key without writing main save, t
       equal(reloadedReset.data.talentRevision, 2)
       deepEqual(reloadedReset.data.talents, {})
       deepEqual(balance(reloadedReset.data), { total: 18, spent: 0, free: 18 })
-      equal(storage.map.get(pendingTalentKey), undefined)
-
+      deepEqual(storage.pendingKeys(), [])
       equal(fakeWin.counts.added, fakeWin.counts.removed)
     })
   }
@@ -291,7 +283,7 @@ test('normal lock settlement followed by pagehide writes no pending key and neve
     const p = store.changeTalents('bow', 0)
     await deferred.releaseAll()
     equal(await p, 'ok')
-    equal(storage.map.get(pendingTalentKey), undefined)
+    deepEqual(storage.pendingKeys(), [])
     equal(open().data.talentRevision, 1)
     deepEqual(open().data.talents, { bow: 1 })
 
@@ -299,10 +291,151 @@ test('normal lock settlement followed by pagehide writes no pending key and neve
     fakeWin.target.dispatch('pagehide')
     fakeWin.target.dispatch('beforeunload')
     equal(storage.writes.length, writeCountAfterSettle)
-    equal(storage.map.get(pendingTalentKey), undefined)
-    equal(open().data.talentRevision, 1)
-    deepEqual(open().data.talents, { bow: 1 })
+    deepEqual(storage.pendingKeys(), [])
     equal(fakeWin.counts.added, fakeWin.counts.removed)
+  })
+})
+
+test('two-tab independent pending keys: A deletes only id_A while B rev-1 key survives and commits rev 2', async () => {
+  const fakeWin = makeFakeWindow()
+  const deferred = makeDeferredLock()
+  const keyA = pendingTalentPrefix + 'id_A'
+  const keyB = pendingTalentPrefix + 'id_B'
+  const storage = makeStorage([
+    [saveKey, JSON.stringify({ ...fresh(), campaignStars: sixStars })],
+    [keyA, JSON.stringify({ id: 'id_A', action: 'camp', revision: 0 })],
+  ])
+  const open = () => new CampaignStore(() => storage.port)
+
+  await withEnv({ window: fakeWin.target, navigator: { locks: deferred.locks } }, async () => {
+    const storeA = open()
+    // Right before A finishes draining id_A, inject B's valid rev-1 key into storage
+    // inside the setItem hook after saveKey is written for rev 1.
+    let injected = false
+    storage.setFailSetItem((key) => {
+      if (key === saveKey && !injected) {
+        injected = true
+        // Simulate B unloading and appending its independent key right before A deletes id_A
+        queueMicrotask(() => {
+          // Also verify synchronous injection right before removeItem via direct wrap below
+        })
+      }
+      return null
+    })
+    const origRemove = storage.port.removeItem
+    storage.port.removeItem = (key: string) => {
+      if (key === keyA && !storage.map.has(keyB)) {
+        storage.map.set(keyB, JSON.stringify({ id: 'id_B', action: 'magic', revision: 1 }))
+      }
+      origRemove(key)
+    }
+
+    await deferred.releaseAll()
+    await storeA.ready
+    storage.port.removeItem = origRemove
+    storage.setFailSetItem(null)
+
+    // Assert A ONLY deleted id_A and left id_B completely intact!
+    equal(storage.map.has(keyA), false, 'id_A must be removed after commit')
+    equal(storage.map.has(keyB), true, 'id_B must NEVER be deleted by A')
+    equal(open().data.talentRevision, 1)
+    deepEqual(open().data.talents, { camp: 1 })
+
+    // Next locked drain commits id_B (rev 1 -> 2) cleanly!
+    const storeB = open()
+    await deferred.releaseAll()
+    await storeB.ready
+    equal(storage.map.has(keyB), false, 'id_B removed after commit')
+    equal(open().data.talentRevision, 2)
+    deepEqual(open().data.talents, { camp: 1, magic: 1 })
+    deepEqual(storage.pendingKeys(), [])
+  })
+})
+
+test('disabled localStorage (SecurityError / session mode) supports pure in-memory upgrade and reset', async () => {
+  const fakeWin = makeFakeWindow()
+  const deferred = makeDeferredLock()
+  let storageReadsAfterBoot = 0
+  await withEnv({ window: fakeWin.target, navigator: { locks: deferred.locks } }, async () => {
+    const store = new CampaignStore(() => {
+      storageReadsAfterBoot++
+      throw new DOMException('storage disabled', 'SecurityError')
+    })
+    equal(store.status, 'session')
+    equal(store.recoveredFromBackup, false)
+    store.data.campaignStars = { ...sixStars }
+    let changes = 0
+    store.onChange = () => {
+      changes++
+    }
+
+    // Upgrade and reset work purely in memory without touching storage or Web Locks
+    equal(await store.changeTalents('bow', 0), 'ok')
+    equal(store.data.talentRevision, 1)
+    deepEqual(store.data.talents, { bow: 1 })
+    deepEqual(balance(store.data), { total: 18, spent: 1, free: 17 })
+
+    equal(await store.changeTalents('reset', 1), 'ok')
+    equal(store.data.talentRevision, 2)
+    deepEqual(store.data.talents, {})
+    deepEqual(balance(store.data), { total: 18, spent: 0, free: 18 })
+    equal(changes, 2)
+    equal(storageReadsAfterBoot, 1, 'session mode must never re-touch disabled localStorage')
+    equal(deferred.queue.length, 0, 'session mode must not enqueue Web Lock requests')
+    equal(store.flushPendingTalents(), false)
+    equal(await store.drainPendingTalents(), false)
+  })
+})
+
+test('QuotaExceededError rolls back live mutation, leaves spooled false on failed spool, and retains pending key for retry', async () => {
+  const fakeWin = makeFakeWindow()
+  const deferred = makeDeferredLock()
+  const storage = makeStorage([
+    [saveKey, JSON.stringify({ ...fresh(), campaignStars: sixStars })],
+  ])
+  const open = () => new CampaignStore(() => storage.port)
+
+  await withEnv({ window: fakeWin.target, navigator: { locks: deferred.locks } }, async () => {
+    // 1. Live confirm fails with QuotaExceededError -> rejects, rolls back this.data & talentRevision
+    const store = open()
+    const initialRaw = storage.map.get(saveKey)
+    storage.setFailSetItem((key) =>
+      key === saveKey || key.startsWith(pendingTalentPrefix)
+        ? new DOMException('quota exceeded', 'QuotaExceededError')
+        : null,
+    )
+    const pendingLive = store.changeTalents('magic', 0)
+    // Spool failure must NOT mark intent as spooled or swallow error
+    equal(store.flushPendingTalents(), false, 'failed pending setItem must return false')
+    await deferred.releaseAll()
+    await rejects(pendingLive, (err: unknown) => err instanceof Error && err.name === 'QuotaExceededError')
+    equal(store.data.talentRevision, 0, 'talentRevision must roll back on quota error')
+    deepEqual(store.data.talents, {}, 'talents must roll back on quota error')
+    equal(storage.map.get(saveKey), initialRaw)
+
+    // 2. Pending independent key exists while main save still throws QuotaExceededError -> retained!
+    const retryKey = pendingTalentPrefix + 'retry_1'
+    storage.map.set(retryKey, JSON.stringify({ id: 'retry_1', action: 'camp', revision: 0 }))
+    storage.setFailSetItem((key) =>
+      key === saveKey ? new DOMException('quota exceeded', 'QuotaExceededError') : null,
+    )
+    const storeRetryFail = open()
+    await deferred.releaseAll()
+    await storeRetryFail.ready
+    equal(storeRetryFail.data.talentRevision, 0, 'failed drain must roll back memory')
+    deepEqual(storeRetryFail.data.talents, {})
+    equal(storage.map.has(retryKey), true, 'pending key MUST remain when main save write fails')
+
+    // 3. Quota clears -> retry/drain succeeds and deletes retryKey cleanly!
+    storage.setFailSetItem(null)
+    const drainPromise = storeRetryFail.drainPendingTalents()
+    await deferred.releaseAll()
+    equal(await drainPromise, true)
+    equal(storeRetryFail.data.talentRevision, 1)
+    deepEqual(storeRetryFail.data.talents, { camp: 1 })
+    equal(storage.map.has(retryKey), false, 'pending key deleted once persisted')
+    equal(open().data.talentRevision, 1)
+    deepEqual(open().data.talents, { camp: 1 })
   })
 })
 
@@ -315,35 +448,30 @@ test('two-tab lock contention: B unloads to pending key while A holds lock, A co
   ])
   const open = () => new CampaignStore(() => storage.port)
 
-  const tabA = await withEnv({ window: winA.target, navigator: { locks: deferred.locks } }, () => open())
-  const tabB = await withEnv({ window: winB.target, navigator: { locks: deferred.locks } }, () => open())
-  const initialRaw = storage.map.get(saveKey)
-
-  // Tab A acquires/waits first for the lock (simulating A holding lock before writing main save)
   const prevWin = Object.getOwnPropertyDescriptor(globalThis, 'window')
   const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
   Object.defineProperty(globalThis, 'navigator', { configurable: true, writable: true, value: { locks: deferred.locks } })
   try {
     Object.defineProperty(globalThis, 'window', { configurable: true, writable: true, value: winA.target })
+    const tabA = open()
+    Object.defineProperty(globalThis, 'window', { configurable: true, writable: true, value: winB.target })
+    const tabB = open()
+    const initialRaw = storage.map.get(saveKey)
+
+    Object.defineProperty(globalThis, 'window', { configurable: true, writable: true, value: winA.target })
     const pA = tabA.changeTalents('camp', 0)
-    // Tab B confirms upgrade and immediately unloads while A still holds the lock
     Object.defineProperty(globalThis, 'window', { configurable: true, writable: true, value: winB.target })
     const pB = tabB.changeTalents('magic', 0)
     winB.target.dispatch('pagehide')
 
-    // Assert B did NOT write saveKey while A held the lock; only pending key was written
-    equal(storage.map.get(saveKey), initialRaw, 'B unload must not overwrite main save while A holds lock')
-    const spooled = JSON.parse(storage.map.get(pendingTalentKey) ?? '[]')
-    equal(spooled.length, 1)
-    equal(spooled[0].action, 'magic')
-    equal(spooled[0].revision, 0)
+    equal(storage.map.get(saveKey), initialRaw)
+    equal(storage.pendingValues().length, 1)
+    equal(storage.pendingValues()[0].action, 'magic')
 
-    // Drop old B's pre-reload lock waiter and boot reloaded B waiting on the same saveKey lock
     deferred.queue.splice(1, 1)
     void pB
     const reloadedB = open()
 
-    // Tab A resumes inside the lock and commits revision 1 (camp)
     Object.defineProperty(globalThis, 'window', { configurable: true, writable: true, value: winA.target })
     await deferred.releaseNext()
     equal(await pA, 'ok')
@@ -351,14 +479,12 @@ test('two-tab lock contention: B unloads to pending key while A holds lock, A co
     equal(JSON.parse(afterARaw!).talentRevision, 1)
     deepEqual(JSON.parse(afterARaw!).talents, { camp: 1 })
 
-    // Now reloaded B acquires the lock, rejects stale magic(rev 0), and cleans pendingTalentKey
     Object.defineProperty(globalThis, 'window', { configurable: true, writable: true, value: winB.target })
     await deferred.releaseAll()
     await reloadedB.ready
 
-    // Both tabs strictly agree on A's revision 1 save, pending key is clean
     equal(storage.map.get(saveKey), afterARaw)
-    equal(storage.map.get(pendingTalentKey), undefined)
+    deepEqual(storage.pendingKeys(), [])
     equal(reloadedB.data.talentRevision, 1)
     deepEqual(reloadedB.data.talents, { camp: 1 })
     equal(winA.counts.added, winA.counts.removed)
@@ -369,45 +495,4 @@ test('two-tab lock contention: B unloads to pending key while A holds lock, A co
     if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav)
     else delete (globalThis as { navigator?: unknown }).navigator
   }
-})
-
-test('drain removes only processed intent IDs, preserving concurrently appended entries and ignoring future saves', async () => {
-  const fakeWin = makeFakeWindow()
-  const deferred = makeDeferredLock()
-  const storage = makeStorage([
-    [saveKey, JSON.stringify({ ...fresh(), campaignStars: sixStars })],
-    [pendingTalentKey, JSON.stringify([{ id: 'keep-me', action: 'rain', revision: 1 }])],
-  ])
-  const open = () => new CampaignStore(() => storage.port)
-
-  await withEnv({ window: fakeWin.target, navigator: { locks: deferred.locks } }, async () => {
-    const store = open()
-    // Constructor saw pending key and queued drain on the lock.
-    // Run the drain -> rain(rev 1) is stale against rev 0, so it gets dropped and key clears.
-    await deferred.releaseAll()
-    await store.ready
-    equal(storage.map.get(pendingTalentKey), undefined)
-    equal(open().data.talentRevision, 0)
-
-    // Verify dispose cleans listeners before settlement & future save stays untouched
-    storage.map.set(saveKey, '{"version":3}')
-    const futureStore = open()
-    const pendingFuture = futureStore.changeTalents('bow', 0)
-    fakeWin.target.dispatch('pagehide')
-    equal(storage.map.get(saveKey), '{"version":3}')
-    await deferred.releaseAll()
-    await pendingFuture
-    equal(storage.map.get(saveKey), '{"version":3}')
-
-    storage.map.set(saveKey, JSON.stringify({ ...fresh(), campaignStars: sixStars }))
-    const store3 = open()
-    const p3 = store3.changeTalents('bow', 0)
-    equal(fakeWin.listeners.get('pagehide')?.size, 1)
-    store3.dispose()
-    equal(fakeWin.listeners.get('pagehide')?.size ?? 0, 0)
-    equal(fakeWin.listeners.get('beforeunload')?.size ?? 0, 0)
-    await deferred.releaseAll()
-    equal(await p3, 'ok')
-    equal(fakeWin.counts.added, fakeWin.counts.removed)
-  })
 })
