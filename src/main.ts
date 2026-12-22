@@ -51,6 +51,7 @@ import { foes, isBoss, towers, towerKinds, type TowerKind } from './battle/roste
 import { mountOrders, type BattleOrder } from './orders.ts'
 import { Menu } from './menu.ts'
 import { CampaignStore } from './save/campaign.ts'
+import { mountRecoveryBanner } from './save/recovery-banner.ts'
 import { available, first, restricted, modes, difficulties, victoryMapStage, type Orders, type PlayableStageId } from './campaign/rules.ts'
 import { Scenes } from './campaign/scene.ts'
 import { mountAtlas } from './campaign/atlas.ts'
@@ -295,6 +296,7 @@ const pwa = mountPwaControls({
     }
     audio.setPaused(true)
     syncClock()
+    recoveryBanner.sync()
     if (view && scenes.baseScreen === 'battle') render()
   },
   onTipClose: () => {
@@ -306,6 +308,7 @@ const pwa = mountPwaControls({
     audio.setPaused(scenes.top === 'bestiary' ||
       (scenes.screen === 'battle' && !scenes.fighting && scenes.top !== 'result'))
     syncClock()
+    recoveryBanner.sync()
     input.sync()
   },
 })
@@ -313,6 +316,29 @@ const pwa = mountPwaControls({
 const store = new CampaignStore()
 let speed = 1
 const briefing = mountBriefing(store, restart, (ok) => audio.playSfx({ type: ok ? 'ui.click' : 'ui.deny' }))
+const recoveryBanner = mountRecoveryBanner({
+  main,
+  store,
+  getScene: () => {
+    if (scenes.screen === 'splash') return 'splash'
+    if (scenes.screen === 'intro') return 'intro'
+    if (scenes.top === 'map') return 'map'
+    if (scenes.screen === 'title' && !scenes.top) return 'title'
+    return 'other'
+  },
+  getMapRoot: () => byId('atlas'),
+  onDismissSound: () => audio.playSfx({ type: 'ui.cancel' }),
+  onRestoreFocus: () => {
+    if (scenes.top === 'map') {
+      const target =
+        byId('atlas').querySelector<HTMLButtonElement>('[data-stage]:not(:disabled)') ??
+        byId('map-back')
+      target.focus({ preventScroll: true })
+    } else if (scenes.screen === 'title') {
+      titleScreen.focusPrimary()
+    }
+  },
+})
 
 let selectedStage: PlayableStageId = first.stage
 let mapReturnTarget: ReturnTarget | null = null
@@ -341,6 +367,7 @@ function showMap(returnTo?: ReturnTarget) {
     selectedStage = game.mission.stage
     if (!dialog.open) dialog.showModal()
     atlas.show(selectedStage)
+    recoveryBanner.sync()
     input.sync()
     audio.setPaused(false)
     audio.setMusicScene('map')
@@ -354,6 +381,7 @@ function showMap(returnTo?: ReturnTarget) {
   scenes.open('map')
   selectedStage = game.phase === 'won' ? victoryMapStage(game.mission, store.data) : game.mission.stage
   atlas.show(selectedStage)
+  recoveryBanner.sync()
   input.sync()
   audio.setPaused(false)
   audio.setMusicScene('map')
@@ -369,6 +397,7 @@ function closeMap() {
   atlas.hide()
   if (target === 'title' || scenes.baseScreen === 'title') {
     if (dialog.open) dialog.close()
+    recoveryBanner.sync()
     if (input.getMode() === 'keys' || input.getMode() === 'gamepad') {
       const restore =
         focusBack && titleScreen.root.contains(focusBack) ? focusBack : titleScreen.startButton
@@ -381,6 +410,7 @@ function closeMap() {
     return
   }
   byId('map-open').focus({ preventScroll: true })
+  recoveryBanner.sync()
   input.sync()
   audio.setPaused(!game.ended)
   const boss = game.mission.waves[game.wave - 1]?.units.some(isBoss)
@@ -394,6 +424,7 @@ const dial = mountTalents(store, () => {
   if (scenes.top !== 'skills') return
   scenes.back()
   atlas.resume()
+  recoveryBanner.sync()
   audio.playSfx({ type: 'ui.cancel' })
   input.sync()
 })
@@ -402,6 +433,7 @@ function openTalents() {
   scenes.open('skills')
   atlas.hide()
   dial.show()
+  recoveryBanner.sync()
   audio.playSfx({ type: 'ui.click' })
   input.sync()
 }
@@ -498,6 +530,11 @@ store.onUnlock = (entry) => {
   hall.updateCount()
   toasts.enqueue(entry)
 }
+store.onChange = () => {
+  hall.updateCount()
+  if (titleScreen.isVisible()) titleScreen.refresh(store.data)
+  if (scenes.top === 'skills') dial.refresh()
+}
 function openArchive(layer: 'achievements' | 'bestiary') {
   if (pwa.isTipOpen() || audioControl.isOpen()) return
   if (scenes.top === 'map') atlas.hide()
@@ -508,6 +545,7 @@ function openArchive(layer: 'achievements' | 'bestiary') {
     book.show()
     audio.setPaused(true)
   } else hall.show()
+  recoveryBanner.sync()
   audio.playSfx({ type: 'ui.click' })
   syncClock()
   input.sync()
@@ -523,6 +561,7 @@ function closeArchive() {
     dialog.close()
     archive.shortcut.focus({ preventScroll: true })
   }
+  recoveryBanner.sync()
   audio.setPaused(false)
   audio.playSfx({ type: 'ui.cancel' })
   input.sync()
@@ -609,6 +648,7 @@ const sceneGate = createSceneGate({
     canvas.tabIndex = scene === 'battle' ? 0 : -1
     pwa.notifyBattleStateChange()
     positionUpdateBanner()
+    recoveryBanner.sync()
     input.sync()
   },
 })
@@ -620,6 +660,7 @@ function resizeActiveScene() {
   if (introCinematic.isActive()) introCinematic.resize()
   if (titleScreen.isVisible()) titleScreen.resize()
   if (scenes.top === 'map') atlas.reclamp()
+  recoveryBanner.sync()
 }
 
 type RingAction = TowerKind | Upgrade | 'sell' | 'rally'
@@ -978,6 +1019,7 @@ function openBriefing(orders: Orders = game.mission, returnTo?: ReturnTarget) {
     byId('deploy').textContent = '开始出战'
     briefing.show(orders)
     if (!dialog.open) dialog.showModal()
+    recoveryBanner.sync()
     audio.playSfx({ type: 'ui.click' })
     input.sync()
     return
@@ -986,6 +1028,7 @@ function openBriefing(orders: Orders = game.mission, returnTo?: ReturnTarget) {
   scenes.open('briefing')
   byId('deploy').textContent = scenes.screen === 'map' ? '出战' : '重新出战'
   briefing.show(orders)
+  recoveryBanner.sync()
   audio.playSfx({ type: 'ui.click' })
   input.sync()
 }
@@ -1012,6 +1055,7 @@ function closeBriefing() {
   } else {
     byId('brief-open').focus({ preventScroll: true })
   }
+  recoveryBanner.sync()
   audio.playSfx({ type: 'ui.cancel' })
   input.sync()
 }
@@ -1610,8 +1654,12 @@ const sceneRouter = createSceneActionRouter({
         return true
       }
       if (action.type === 'confirm') {
-        const controls = getModalFocusables(titleScreen.root)
         const active = document.activeElement
+        if (active === recoveryBanner.dismissButton && !recoveryBanner.element.hidden) {
+          recoveryBanner.dismissButton.click()
+          return true
+        }
+        const controls = getModalFocusables(titleScreen.root)
         const target =
           active instanceof HTMLElement && titleScreen.root.contains(active) && controls.includes(active)
             ? active
