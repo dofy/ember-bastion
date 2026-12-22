@@ -530,6 +530,11 @@ store.onUnlock = (entry) => {
   hall.updateCount()
   toasts.enqueue(entry)
 }
+store.onChange = () => {
+  hall.updateCount()
+  if (titleScreen.isVisible()) titleScreen.refresh(store.data)
+  if (scenes.top === 'skills') dial.refresh()
+}
 function openArchive(layer: 'achievements' | 'bestiary') {
   if (pwa.isTipOpen() || audioControl.isOpen()) return
   if (scenes.top === 'map') atlas.hide()

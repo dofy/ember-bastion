@@ -3,7 +3,7 @@ import { deepEqual, equal, ok } from 'node:assert/strict'
 import { Battle } from '../src/battle/game.ts'
 import { first, storyIds } from '../src/campaign/rules.ts'
 import { balance } from '../src/campaign/talents.ts'
-import { CampaignStore, saveKey } from '../src/save/campaign.ts'
+import { CampaignStore, pendingTalentKey, saveKey } from '../src/save/campaign.ts'
 import { fresh } from '../src/save/schema.ts'
 
 const sixStars = Object.fromEntries(storyIds.slice(0, 6).map((id) => [id, 3]))
@@ -19,6 +19,9 @@ function makeStorage(entries: Array<[string, string]> = []) {
       setItem: (key: string, value: string) => {
         writes.push(key)
         map.set(key, value)
+      },
+      removeItem: (key: string) => {
+        map.delete(key)
       },
     },
   }
@@ -198,7 +201,7 @@ test('recoveredFromBackup is true only when restoring from backup without backfi
   equal(onlyBackupStore.recoveredFromBackup, false)
 })
 
-test('immediate pagehide/beforeunload flushes pending upgrade and reset exactly once', async () => {
+test('pagehide/beforeunload only spools pending key without writing main save, then reload drains under lock exactly once', async () => {
   for (const eventName of ['pagehide', 'beforeunload'] as const) {
     const fakeWin = makeFakeWindow()
     const deferred = makeDeferredLock()
@@ -208,61 +211,74 @@ test('immediate pagehide/beforeunload flushes pending upgrade and reset exactly 
     const open = () => new CampaignStore(() => storage.port)
 
     await withEnv({ window: fakeWin.target, navigator: { locks: deferred.locks } }, async () => {
-      // Upgrade flush before lock callback runs
+      // Upgrade spool before lock callback runs
       const s1 = open()
+      const mainBefore = storage.map.get(saveKey)
+      const backupBefore = storage.map.get(saveKey + ':backup')
       const writesBefore = storage.writes.length
-      const unlockAwards: string[] = []
-      s1.onUnlock = (e) => unlockAwards.push(e.id)
       const pendingBuy = s1.changeTalents('magic', 0)
       equal(storage.writes.length, writesBefore, 'must wait for lock normally before unload')
       equal(fakeWin.listeners.get(eventName)?.size, 1)
 
       fakeWin.target.dispatch(eventName)
 
-      // Listeners detached immediately after flush
+      // STRICT: unload must NOT write saveKey or saveKey:backup outside the Web Lock
+      equal(storage.map.get(saveKey), mainBefore, 'unload must never bypass lock to write saveKey')
+      equal(storage.map.get(saveKey + ':backup'), backupBefore, 'unload must never write backup outside lock')
+      const spooled = JSON.parse(storage.map.get(pendingTalentKey) ?? '[]')
+      equal(spooled.length, 1)
+      equal(spooled[0].action, 'magic')
+      equal(spooled[0].revision, 0)
       equal(fakeWin.listeners.get('pagehide')?.size ?? 0, 0)
       equal(fakeWin.listeners.get('beforeunload')?.size ?? 0, 0)
 
-      // Reloaded store immediately sees the flushed upgrade with revision +1
-      const reloadedAfterBuy = open()
-      equal(reloadedAfterBuy.data.talentRevision, 1)
-      deepEqual(reloadedAfterBuy.data.talents, { magic: 1 })
-      deepEqual(balance(reloadedAfterBuy.data), { total: 18, spent: 1, free: 17 })
-
-      // When delayed lock finally resolves, it must NOT double-spend or double-increment
+      // Reloaded store schedules async drain under the same saveKey lock.
+      // Simulate real page unload: old page's queued lock request is aborted/dropped,
+      // and only the reloaded page's drain acquires the lock.
+      deferred.queue.length = 0
+      let changeNotified = 0
+      const reloaded = open()
+      reloaded.onChange = () => {
+        changeNotified++
+      }
+      // Still untouched before the lock is granted
+      equal(storage.map.get(saveKey), mainBefore)
       await deferred.releaseAll()
-      equal(await pendingBuy, 'ok')
-      const afterResolve = open()
-      equal(afterResolve.data.talentRevision, 1)
-      deepEqual(afterResolve.data.talents, { magic: 1 })
-      deepEqual(balance(afterResolve.data), { total: 18, spent: 1, free: 17 })
+      await reloaded.ready
+      void pendingBuy
 
-      // Reset flush before lock callback runs
+      equal(reloaded.data.talentRevision, 1)
+      deepEqual(reloaded.data.talents, { magic: 1 })
+      deepEqual(balance(reloaded.data), { total: 18, spent: 1, free: 17 })
+      equal(storage.map.get(pendingTalentKey), undefined, 'pending key cleared after drain')
+      ok(changeNotified >= 1, 'onChange fires after drained mutation')
+
+      // Reset spool + reload drain under lock
       const s2 = open()
+      const mainAfterBuy = storage.map.get(saveKey)
       const pendingReset = s2.changeTalents('reset', 1)
-      equal(fakeWin.listeners.get(eventName)?.size, 1)
       fakeWin.target.dispatch(eventName)
+      equal(storage.map.get(saveKey), mainAfterBuy, 'reset unload must not bypass lock')
+      const spooledReset = JSON.parse(storage.map.get(pendingTalentKey) ?? '[]')
+      equal(spooledReset.length, 1)
+      equal(spooledReset[0].action, 'reset')
 
-      const reloadedAfterReset = open()
-      equal(reloadedAfterReset.data.talentRevision, 2)
-      deepEqual(reloadedAfterReset.data.talents, {})
-      deepEqual(balance(reloadedAfterReset.data), { total: 18, spent: 0, free: 18 })
-
+      deferred.queue.length = 0
+      const reloadedReset = open()
       await deferred.releaseAll()
-      equal(await pendingReset, 'ok')
-      equal(open().data.talentRevision, 2)
-      deepEqual(open().data.talents, {})
+      await reloadedReset.ready
+      void pendingReset
+      equal(reloadedReset.data.talentRevision, 2)
+      deepEqual(reloadedReset.data.talents, {})
+      deepEqual(balance(reloadedReset.data), { total: 18, spent: 0, free: 18 })
+      equal(storage.map.get(pendingTalentKey), undefined)
 
-      // Zero leaked listeners
       equal(fakeWin.counts.added, fakeWin.counts.removed)
-      equal(fakeWin.listeners.get('pagehide')?.size ?? 0, 0)
-      equal(fakeWin.listeners.get('beforeunload')?.size ?? 0, 0)
-      ok(unlockAwards.length >= 0)
     })
   }
 })
 
-test('normal lock settlement followed by pagehide never double-spends or leaves listeners', async () => {
+test('normal lock settlement followed by pagehide writes no pending key and never double-spends', async () => {
   const fakeWin = makeFakeWindow()
   const deferred = makeDeferredLock()
   const storage = makeStorage([
@@ -275,6 +291,7 @@ test('normal lock settlement followed by pagehide never double-spends or leaves 
     const p = store.changeTalents('bow', 0)
     await deferred.releaseAll()
     equal(await p, 'ok')
+    equal(storage.map.get(pendingTalentKey), undefined)
     equal(open().data.talentRevision, 1)
     deepEqual(open().data.talents, { bow: 1 })
 
@@ -282,68 +299,106 @@ test('normal lock settlement followed by pagehide never double-spends or leaves 
     fakeWin.target.dispatch('pagehide')
     fakeWin.target.dispatch('beforeunload')
     equal(storage.writes.length, writeCountAfterSettle)
+    equal(storage.map.get(pendingTalentKey), undefined)
     equal(open().data.talentRevision, 1)
     deepEqual(open().data.talents, { bow: 1 })
     equal(fakeWin.counts.added, fakeWin.counts.removed)
   })
 })
 
-test('pagehide flush rejects stale expectedRevision when another tab already advanced revision', async () => {
-  const fakeWin = makeFakeWindow()
+test('two-tab lock contention: B unloads to pending key while A holds lock, A commits rev 1, reloaded B rejects stale intent', async () => {
+  const winA = makeFakeWindow()
+  const winB = makeFakeWindow()
   const deferred = makeDeferredLock()
   const storage = makeStorage([
     [saveKey, JSON.stringify({ ...fresh(), campaignStars: sixStars })],
   ])
   const open = () => new CampaignStore(() => storage.port)
 
-  await withEnv({ window: fakeWin.target, navigator: { locks: deferred.locks } }, async () => {
-    const tabB = open()
-    const tabA = open()
-    const pB = tabB.changeTalents('camp', 0)
-    const pA = tabA.changeTalents('magic', 0)
+  const tabA = await withEnv({ window: winA.target, navigator: { locks: deferred.locks } }, () => open())
+  const tabB = await withEnv({ window: winB.target, navigator: { locks: deferred.locks } }, () => open())
+  const initialRaw = storage.map.get(saveKey)
 
-    // Tab B commits first through the lock
+  // Tab A acquires/waits first for the lock (simulating A holding lock before writing main save)
+  const prevWin = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, writable: true, value: { locks: deferred.locks } })
+  try {
+    Object.defineProperty(globalThis, 'window', { configurable: true, writable: true, value: winA.target })
+    const pA = tabA.changeTalents('camp', 0)
+    // Tab B confirms upgrade and immediately unloads while A still holds the lock
+    Object.defineProperty(globalThis, 'window', { configurable: true, writable: true, value: winB.target })
+    const pB = tabB.changeTalents('magic', 0)
+    winB.target.dispatch('pagehide')
+
+    // Assert B did NOT write saveKey while A held the lock; only pending key was written
+    equal(storage.map.get(saveKey), initialRaw, 'B unload must not overwrite main save while A holds lock')
+    const spooled = JSON.parse(storage.map.get(pendingTalentKey) ?? '[]')
+    equal(spooled.length, 1)
+    equal(spooled[0].action, 'magic')
+    equal(spooled[0].revision, 0)
+
+    // Drop old B's pre-reload lock waiter and boot reloaded B waiting on the same saveKey lock
+    deferred.queue.splice(1, 1)
+    void pB
+    const reloadedB = open()
+
+    // Tab A resumes inside the lock and commits revision 1 (camp)
+    Object.defineProperty(globalThis, 'window', { configurable: true, writable: true, value: winA.target })
     await deferred.releaseNext()
-    equal(await pB, 'ok')
-    const afterB = storage.map.get(saveKey)
-    equal(open().data.talentRevision, 1)
-    deepEqual(open().data.talents, { camp: 1 })
+    equal(await pA, 'ok')
+    const afterARaw = storage.map.get(saveKey)
+    equal(JSON.parse(afterARaw!).talentRevision, 1)
+    deepEqual(JSON.parse(afterARaw!).talents, { camp: 1 })
 
-    // Now Tab A unloads while its old revision 0 intent is still waiting on the lock
-    fakeWin.target.dispatch('pagehide')
-    equal(storage.map.get(saveKey), afterB, 'stale pending intent must never overwrite newer revision')
-    equal(open().data.talentRevision, 1)
-    deepEqual(open().data.talents, { camp: 1 })
-
+    // Now reloaded B acquires the lock, rejects stale magic(rev 0), and cleans pendingTalentKey
+    Object.defineProperty(globalThis, 'window', { configurable: true, writable: true, value: winB.target })
     await deferred.releaseAll()
-    equal(await pA, 'stale')
-    equal(storage.map.get(saveKey), afterB)
-    equal(fakeWin.counts.added, fakeWin.counts.removed)
-  })
+    await reloadedB.ready
+
+    // Both tabs strictly agree on A's revision 1 save, pending key is clean
+    equal(storage.map.get(saveKey), afterARaw)
+    equal(storage.map.get(pendingTalentKey), undefined)
+    equal(reloadedB.data.talentRevision, 1)
+    deepEqual(reloadedB.data.talents, { camp: 1 })
+    equal(winA.counts.added, winA.counts.removed)
+    equal(winB.counts.added, winB.counts.removed)
+  } finally {
+    if (prevWin) Object.defineProperty(globalThis, 'window', prevWin)
+    else delete (globalThis as { window?: unknown }).window
+    if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav)
+    else delete (globalThis as { navigator?: unknown }).navigator
+  }
 })
 
-test('pagehide flush never overwrites a future save version and dispose cleans listeners', async () => {
+test('drain removes only processed intent IDs, preserving concurrently appended entries and ignoring future saves', async () => {
   const fakeWin = makeFakeWindow()
   const deferred = makeDeferredLock()
   const storage = makeStorage([
     [saveKey, JSON.stringify({ ...fresh(), campaignStars: sixStars })],
+    [pendingTalentKey, JSON.stringify([{ id: 'keep-me', action: 'rain', revision: 1 }])],
   ])
   const open = () => new CampaignStore(() => storage.port)
 
   await withEnv({ window: fakeWin.target, navigator: { locks: deferred.locks } }, async () => {
     const store = open()
-    const pending = store.changeTalents('bow', 0)
+    // Constructor saw pending key and queued drain on the lock.
+    // Run the drain -> rain(rev 1) is stale against rev 0, so it gets dropped and key clears.
+    await deferred.releaseAll()
+    await store.ready
+    equal(storage.map.get(pendingTalentKey), undefined)
+    equal(open().data.talentRevision, 0)
+
+    // Verify dispose cleans listeners before settlement & future save stays untouched
     storage.map.set(saveKey, '{"version":3}')
+    const futureStore = open()
+    const pendingFuture = futureStore.changeTalents('bow', 0)
     fakeWin.target.dispatch('pagehide')
-    equal(store.status, 'session')
     equal(storage.map.get(saveKey), '{"version":3}')
     await deferred.releaseAll()
-    await pending
+    await pendingFuture
     equal(storage.map.get(saveKey), '{"version":3}')
-    equal(fakeWin.counts.added, fakeWin.counts.removed)
 
-    // Explicit dispose detaches listeners before settlement
-    const store2 = open()
     storage.map.set(saveKey, JSON.stringify({ ...fresh(), campaignStars: sixStars }))
     const store3 = open()
     const p3 = store3.changeTalents('bow', 0)
@@ -353,6 +408,6 @@ test('pagehide flush never overwrites a future save version and dispose cleans l
     equal(fakeWin.listeners.get('beforeunload')?.size ?? 0, 0)
     await deferred.releaseAll()
     equal(await p3, 'ok')
-    void store2
+    equal(fakeWin.counts.added, fakeWin.counts.removed)
   })
 })

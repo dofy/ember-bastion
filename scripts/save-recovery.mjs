@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
 import { preview } from 'vite'
-import { saveKey } from '../src/save/campaign.ts'
+import { pendingTalentKey, saveKey } from '../src/save/campaign.ts'
 
 const arg2 = process.argv[2] ?? ''
 const negativeControl = arg2 === '--negative-control'
@@ -37,6 +37,77 @@ function rectsOverlap(a, b, pad = 0) {
   )
 }
 
+async function runTwoTabHeldLockReloadCase(browser, url, offline, label) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, offline })
+  const tabA = await context.newPage()
+  const tabB = await context.newPage()
+
+  await tabA.addInitScript(({ saveKey, seed }) => {
+    if (!localStorage.getItem(saveKey)) {
+      localStorage.setItem('ember-bastion:intro-seen:v1', '1')
+      localStorage.setItem(saveKey, JSON.stringify(seed))
+    }
+  }, { saveKey, seed: freshSeed })
+
+  await tabA.goto(url)
+  await tabA.locator('#title-start').click()
+  await tabA.locator('#talents-open').click()
+  await tabA.locator('[data-talent="camp"]').click()
+
+  await tabB.goto(url)
+  await tabB.locator('#title-start').click()
+  await tabB.locator('#talents-open').click()
+  await tabB.locator('[data-talent="magic"]').click()
+
+  // Tab A holds the saveKey Web Lock, paused before writing main save.
+  await tabA.evaluate((key) => new Promise((ready) => {
+    navigator.locks.request(key, () => new Promise((release) => {
+      window.__releaseHeldLock = release
+      ready()
+    }))
+  }), saveKey)
+
+  // Tab B clicks confirm upgrade and immediately reloads (0ms) while A still holds the lock.
+  await tabB.evaluate(() => {
+    document.getElementById('talent-buy').click()
+    location.reload()
+  })
+  await tabB.waitForLoadState('domcontentloaded')
+  await tabB.locator('#title-start').waitFor({ state: 'visible' })
+
+  // Verify B's unload did NOT touch saveKey and only wrote pendingTalentKey.
+  const midState = await tabA.evaluate(({ saveKey, pendingTalentKey }) => ({
+    main: JSON.parse(localStorage.getItem(saveKey)),
+    pending: JSON.parse(localStorage.getItem(pendingTalentKey) ?? '[]'),
+  }), { saveKey, pendingTalentKey })
+  assert.equal(midState.main.talentRevision, 0, `${label} two-tab: B unload must NOT bypass Web Lock to write saveKey`)
+  assert.deepEqual(midState.main.talents, {}, `${label} two-tab: saveKey must remain untouched while A holds lock`)
+  assert.equal(midState.pending.length, 1, `${label} two-tab: B intent must be spooled to pendingTalentKey`)
+  assert.equal(midState.pending[0].action, 'magic')
+  assert.equal(midState.pending[0].revision, 0)
+
+  // Now Tab A commits its own revision 1 (camp) and releases the held lock.
+  await tabA.evaluate(({ saveKey }) => {
+    const next = JSON.parse(localStorage.getItem(saveKey))
+    next.talents = { camp: 1 }
+    next.talentRevision = 1
+    localStorage.setItem(saveKey + ':backup', localStorage.getItem(saveKey))
+    localStorage.setItem(saveKey, JSON.stringify(next))
+    window.__releaseHeldLock()
+  }, { saveKey })
+
+  // Reloaded Tab B must acquire the lock, reject its stale magic(rev 0) intent, and clear pendingTalentKey.
+  await tabB.waitForFunction((key) => localStorage.getItem(key) === null, pendingTalentKey, { timeout: 5000 })
+  const finalA = await tabA.evaluate((k) => JSON.parse(localStorage.getItem(k)), saveKey)
+  const finalB = await tabB.evaluate((k) => JSON.parse(localStorage.getItem(k)), saveKey)
+  assert.equal(finalA.talentRevision, 1, `${label} two-tab: Tab A revision 1 preserved`)
+  assert.deepEqual(finalA.talents, { camp: 1 }, `${label} two-tab: Tab A camp preserved (never overwritten by stale B)`)
+  assert.deepEqual(finalB, finalA, `${label} two-tab: both tabs converge cleanly`)
+
+  console.log(`[ok] ${label} two-tab held-lock race (B reload -> pending key -> A commits rev 1 -> stale B rejected) passed`)
+  await context.close()
+}
+
 async function runDelayedReloadCase(browser, url, offline, expectPersist, label) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, offline })
   const page = await context.newPage()
@@ -46,40 +117,38 @@ async function runDelayedReloadCase(browser, url, offline, expectPersist, label)
       localStorage.setItem('ember-bastion:intro-seen:v1', '1')
       localStorage.setItem(saveKey, JSON.stringify(seed))
       sessionStorage.setItem('__seeded_delayed', '1')
+      sessionStorage.setItem('__hold_lock_next', '1')
     }
-    // Hold navigator.locks.request callback pending so reload definitely races before lock fires.
-    if (navigator.locks && typeof navigator.locks.request === 'function') {
-      const orig = navigator.locks.request.bind(navigator.locks)
-      window.__deferredLockCount = 0
-      navigator.locks.request = () => {
-        window.__deferredLockCount++
-        return new Promise(() => {
-          // Deliberately never resolve to simulate a slow/queued lock across immediate reload.
+    // Hold navigator.locks.request callback pending ONLY on the pre-reload visit
+    // so unload strictly races before the lock fires, and the reloaded page can drain under lock.
+    const holdKey = '__hold_lock_next'
+    if (sessionStorage.getItem(holdKey) === '1') {
+      sessionStorage.removeItem(holdKey)
+      if (navigator.locks && typeof navigator.locks.request === 'function') {
+        const orig = navigator.locks.request.bind(navigator.locks)
+        navigator.locks.request = () => new Promise(() => {
           void orig
         })
       }
     }
   }, { saveKey, seed: freshSeed })
 
+  // 1. Upgrade under delayed lock + 0ms reload
   await page.goto(url)
   await page.locator('#title-start').click()
   await page.locator('#talents-open').click()
   await page.locator('[data-talent="magic"]').click()
   assert.equal(await page.locator('#talent-buy').getAttribute('aria-disabled'), 'false')
 
-  // Trigger upgrade confirm and immediately reload in the very same JS turn (0ms).
   await page.evaluate(() => {
     document.getElementById('talent-buy').click()
     location.reload()
   })
   await page.waitForLoadState('domcontentloaded')
   await page.locator('#title-start').waitFor({ state: 'visible' })
-  const afterBuy = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)), saveKey)
 
-  if (expectPersist) {
-    assert.equal(afterBuy.talentRevision, 1, `${label} upgrade revision persisted across delayed lock + 0ms reload`)
-    assert.deepEqual(afterBuy.talents, { magic: 1 }, `${label} upgrade talents persisted`)
-  } else {
+  if (!expectPersist) {
+    const afterBuy = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)), saveKey)
     const lost = afterBuy.talentRevision === 0 && Object.keys(afterBuy.talents ?? {}).length === 0
     console.log(`[negative-control] ${label} upgrade after delayed lock + 0ms reload:`, JSON.stringify({
       talentRevision: afterBuy.talentRevision,
@@ -91,7 +160,19 @@ async function runDelayedReloadCase(browser, url, offline, expectPersist, label)
     return
   }
 
-  // Now verify reset under delayed lock + 0ms immediate reload
+  // Wait for reloaded page's async lock drain to commit & clear pending key.
+  await page.waitForFunction(
+    ([sk, pk]) => localStorage.getItem(pk) === null && JSON.parse(localStorage.getItem(sk)).talentRevision === 1,
+    [saveKey, pendingTalentKey],
+    { timeout: 5000 },
+  )
+  const afterBuy = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)), saveKey)
+  assert.equal(afterBuy.talentRevision, 1, `${label} upgrade revision persisted after drain`)
+  assert.deepEqual(afterBuy.talents, { magic: 1 }, `${label} upgrade talents persisted after drain`)
+
+  // 2. Reset under delayed lock + 0ms immediate reload
+  await page.evaluate(() => sessionStorage.setItem('__hold_lock_next', '1'))
+  await page.reload()
   await page.locator('#title-start').click()
   await page.locator('#talents-open').click()
   await page.locator('#talent-reset').click()
@@ -102,16 +183,21 @@ async function runDelayedReloadCase(browser, url, offline, expectPersist, label)
   })
   await page.waitForLoadState('domcontentloaded')
   await page.locator('#title-start').waitFor({ state: 'visible' })
-  const afterReset = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)), saveKey)
-  assert.equal(afterReset.talentRevision, 2, `${label} reset revision persisted across delayed lock + 0ms reload`)
-  assert.deepEqual(afterReset.talents, {}, `${label} reset talents persisted`)
 
-  // Verify the backup save holds the pre-reset allocation cleanly
+  await page.waitForFunction(
+    ([sk, pk]) => localStorage.getItem(pk) === null && JSON.parse(localStorage.getItem(sk)).talentRevision === 2,
+    [saveKey, pendingTalentKey],
+    { timeout: 5000 },
+  )
+  const afterReset = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)), saveKey)
+  assert.equal(afterReset.talentRevision, 2, `${label} reset revision persisted after drain`)
+  assert.deepEqual(afterReset.talents, {}, `${label} reset talents persisted after drain`)
+
   const backupAfterReset = await page.evaluate((k) => JSON.parse(localStorage.getItem(k + ':backup')), saveKey)
   assert.equal(backupAfterReset.talentRevision, 1, `${label} backup preserved pre-reset revision`)
   assert.deepEqual(backupAfterReset.talents, { magic: 1 }, `${label} backup preserved pre-reset talents`)
 
-  console.log(`[ok] ${label} delayed lock + 0ms reload (upgrade & reset) passed`)
+  console.log(`[ok] ${label} delayed lock + 0ms reload -> pending key -> locked drain (upgrade & reset) passed`)
   await context.close()
 }
 
@@ -138,6 +224,11 @@ async function runNativeReloadCase(browser, url, offline, label) {
   })
   await page.waitForLoadState('domcontentloaded')
   await page.locator('#title-start').waitFor({ state: 'visible' })
+  await page.waitForFunction(
+    ([sk, pk]) => localStorage.getItem(pk) === null && JSON.parse(localStorage.getItem(sk)).talentRevision === 1,
+    [saveKey, pendingTalentKey],
+    { timeout: 5000 },
+  )
   const afterBuy = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)), saveKey)
   assert.equal(afterBuy.talentRevision, 1, `${label} native lock upgrade revision === 1`)
   assert.deepEqual(afterBuy.talents, { camp: 1 }, `${label} native lock upgrade talents`)
@@ -152,12 +243,112 @@ async function runNativeReloadCase(browser, url, offline, label) {
   })
   await page.waitForLoadState('domcontentloaded')
   await page.locator('#title-start').waitFor({ state: 'visible' })
+  await page.waitForFunction(
+    ([sk, pk]) => localStorage.getItem(pk) === null && JSON.parse(localStorage.getItem(sk)).talentRevision === 2,
+    [saveKey, pendingTalentKey],
+    { timeout: 5000 },
+  )
   const afterReset = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)), saveKey)
   assert.equal(afterReset.talentRevision, 2, `${label} native lock reset revision === 2`)
   assert.deepEqual(afterReset.talents, {}, `${label} native lock reset talents`)
 
   console.log(`[ok] ${label} native navigator.locks + 0ms reload (upgrade & reset) passed`)
   await context.close()
+}
+
+async function runCompactMapFirstTapChecks(browser, url, offline, label) {
+  const cases = [
+    { name: '320x568-safe', width: 320, height: 568, insets: { top: 20, bottom: 16 } },
+    { name: '568x320-12', width: 568, height: 320, insets: { left: 24, right: 24, bottom: 12 } },
+    { name: '568x320-21', width: 568, height: 320, insets: { left: 47, right: 47, bottom: 21 } },
+    { name: '641x280-21', width: 641, height: 280, insets: { left: 47, right: 47, bottom: 21 } },
+  ]
+
+  for (const c of cases) {
+    const ctx = await browser.newContext({
+      viewport: { width: c.width, height: c.height },
+      deviceScaleFactor: 2,
+      hasTouch: true,
+      isMobile: true,
+      offline,
+    })
+    const page = await ctx.newPage()
+    const cdp = await ctx.newCDPSession(page)
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: c.insets })
+    await page.addInitScript(({ saveKey, seed }) => {
+      localStorage.clear()
+      localStorage.setItem('ember-bastion:intro-seen:v1', '1')
+      localStorage.setItem(saveKey, '{corrupt-main')
+      localStorage.setItem(saveKey + ':backup', JSON.stringify(seed))
+    }, { saveKey, seed: sixStars })
+
+    await page.goto(url)
+    await page.locator('#title-start').click()
+    await page.locator('#atlas').waitFor({ state: 'visible' })
+    await page.locator('#chapter-next').waitFor({ state: 'visible' })
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+
+    const state = await page.evaluate(() => {
+      const rectOf = (el) => {
+        if (!el) return null
+        const s = getComputedStyle(el)
+        if (el.hidden || s.display === 'none' || s.visibility === 'hidden') return null
+        const r = el.getBoundingClientRect()
+        return r.width > 0 && r.height > 0
+          ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }
+          : null
+      }
+      const bannerEl = document.getElementById('save-recovery-banner')
+      const nextEl = document.getElementById('chapter-next')
+      const nr = nextEl.getBoundingClientRect()
+      const hitEl = document.elementFromPoint(nr.left + nr.width / 2, nr.top + nr.height / 2)
+      const obstacles = [
+        '#atlas-header', '#chapter-prev', '#chapter-next', '#chapter-title', '#tally',
+        '#atlas-bar', '#atlas-bar button', '#chart [data-stage]', '#input-hints', '#pwa-update-banner',
+      ].flatMap((sel) => [...document.querySelectorAll(sel)].map((el) => ({ sel, rect: rectOf(el) }))).filter((o) => o.rect)
+
+      return {
+        chapterTitle: document.getElementById('chapter-title')?.textContent ?? '',
+        bannerRect: rectOf(bannerEl),
+        deferred: bannerEl?.dataset.deferred === 'true',
+        hitIsNext: hitEl?.closest('#chapter-next') === nextEl,
+        hitId: hitEl?.id || hitEl?.tagName || 'none',
+        obstacles,
+      }
+    })
+
+    assert.equal(state.chapterTitle, '翠谷古道', `${label} ${c.name} starts on chapter 1`)
+    assert(state.hitIsNext, `${label} ${c.name} #chapter-next center hit ${state.hitId} instead of #chapter-next`)
+    if (state.bannerRect) {
+      for (const obs of state.obstacles) {
+        assert(!rectsOverlap(state.bannerRect, obs.rect, 0),
+          `${label} ${c.name} visible banner ${JSON.stringify(state.bannerRect)} overlaps ${obs.sel} ${JSON.stringify(obs.rect)}`)
+      }
+    } else {
+      assert(state.deferred, `${label} ${c.name} hidden banner must be deferred (not dismissed)`)
+    }
+
+    // Real single touch tap on the center of #chapter-next must turn chapter immediately.
+    const nextBox = await page.locator('#chapter-next').boundingBox()
+    assert(nextBox && nextBox.width >= 44 && nextBox.height >= 44, `${label} ${c.name} #chapter-next >= 44x44`)
+    await page.touchscreen.tap(nextBox.x + nextBox.width / 2, nextBox.y + nextBox.height / 2)
+    assert.equal(await page.locator('#chapter-title').textContent(), '霜脊隘口',
+      `${label} ${c.name} single first tap on #chapter-next must switch chapter`)
+
+    // Rotating/enlarging back to a roomy viewport or returning to title shows banner again.
+    await page.setViewportSize({ width: 1280, height: 720 })
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: {} })
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+    await page.locator('#save-recovery-banner').waitFor({ state: 'visible', timeout: 3000 })
+    assert.equal(await page.locator('#save-recovery-banner').getAttribute('data-deferred'), null,
+      `${label} ${c.name} banner recovers when roomy viewport opens`)
+    await page.locator('#save-recovery-dismiss').click()
+    assert.equal(await page.locator('#save-recovery-banner').isVisible(), false,
+      `${label} ${c.name} banner dismisses cleanly after reappearing`)
+
+    console.log(`[ok] ${label} compact map ${c.name} deferred=${state.deferred} first-tap-turn=ok`)
+    await ctx.close()
+  }
 }
 
 async function runRecoveryBannerChecks(browser, url, offline, saveShots, label) {
@@ -232,7 +423,6 @@ async function runRecoveryBannerChecks(browser, url, offline, saveShots, label) 
     await page.goto(url)
     await page.locator('#title-screen').waitFor({ state: 'visible' })
     await page.locator('#save-recovery-banner').waitFor({ state: 'visible' })
-    // Allow rAF layout settling
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
 
     const measure = async (scene) => page.evaluate((sceneName) => {
@@ -261,14 +451,20 @@ async function runRecoveryBannerChecks(browser, url, offline, saveShots, label) 
       const role = bannerEl?.getAttribute('role')
       const ariaLive = bannerEl?.getAttribute('aria-live')
       const fallback = bannerEl?.dataset.fallback === 'true'
+      const deferred = bannerEl?.dataset.deferred === 'true'
       const text = bannerEl?.querySelector('.save-recovery-text')?.textContent ?? ''
 
       const obstacleSelectors =
         sceneName === 'map'
           ? [
               ['#atlas-header', document.getElementById('atlas-header')],
+              ['#chapter-prev', document.getElementById('chapter-prev')],
+              ['#chapter-next', document.getElementById('chapter-next')],
+              ['#chapter-title', document.getElementById('chapter-title')],
+              ['#tally', document.getElementById('tally')],
               ['#atlas-bar', document.getElementById('atlas-bar')],
               ['#input-hints', document.getElementById('input-hints')],
+              ['#pwa-update-banner', document.getElementById('pwa-update-banner')],
               ...[...document.querySelectorAll('#chart [data-stage]')].map((el) => [
                 `[data-stage=${el.dataset.stage}]`,
                 el,
@@ -293,7 +489,6 @@ async function runRecoveryBannerChecks(browser, url, offline, saveShots, label) 
         .map(([name, el]) => ({ name, rect: rectOf(el) }))
         .filter((o) => o.rect !== null)
 
-      // Check equal-height/top/bottom/centerline for adjacent same-row buttons
       const rowChecks = []
       const rowSelectors =
         sceneName === 'map' ? ['#atlas-bar button'] : ['.title-secondary-row button']
@@ -301,7 +496,6 @@ async function runRecoveryBannerChecks(browser, url, offline, saveShots, label) 
         const btns = [...document.querySelectorAll(sel)]
           .map((el) => ({ id: el.id, rect: rectOf(el) }))
           .filter((b) => b.rect !== null)
-        // Group buttons on the same visual row (center-Y within 8px)
         const groups = []
         for (const b of btns) {
           const cy = (b.rect.top + b.rect.bottom) / 2
@@ -334,6 +528,7 @@ async function runRecoveryBannerChecks(browser, url, offline, saveShots, label) 
         role,
         ariaLive,
         fallback,
+        deferred,
         text,
         activeId: document.activeElement?.id ?? '',
         obstacles,
@@ -348,7 +543,7 @@ async function runRecoveryBannerChecks(browser, url, offline, saveShots, label) 
     assert(titleGeom.banner && titleGeom.dismiss, `${label} ${c.name} banner and dismiss visible`)
     assert(titleGeom.dismiss.width >= 44 && titleGeom.dismiss.height >= 44,
       `${label} ${c.name} dismiss button ${titleGeom.dismiss.width}x${titleGeom.dismiss.height} < 44x44`)
-    assert(!titleGeom.fallback, `${label} ${c.name} banner hit fallback layout: ${JSON.stringify(titleGeom.banner)}`)
+    assert(!titleGeom.fallback && !titleGeom.deferred, `${label} ${c.name} banner hit fallback/deferred: ${JSON.stringify(titleGeom.banner)}`)
     assert(
       titleGeom.banner.left >= titleGeom.safe.left - 0.5 &&
       titleGeom.banner.right <= titleGeom.safe.right + 0.5 &&
@@ -371,7 +566,6 @@ async function runRecoveryBannerChecks(browser, url, offline, saveShots, label) 
     }
 
     if (c.name === '390x844-safe') {
-      // Check world map with recovery banner still active
       await page.locator('#title-start').click()
       await page.locator('#atlas').waitFor({ state: 'visible' })
       await page.locator('#save-recovery-banner').waitFor({ state: 'visible' })
@@ -379,7 +573,7 @@ async function runRecoveryBannerChecks(browser, url, offline, saveShots, label) 
       const mapGeom = await measure('map')
       assert(mapGeom.banner && mapGeom.dismiss, `${label} map banner visible`)
       assert(mapGeom.dismiss.width >= 44 && mapGeom.dismiss.height >= 44, `${label} map dismiss >= 44x44`)
-      assert(!mapGeom.fallback, `${label} map banner hit fallback layout`)
+      assert(!mapGeom.fallback && !mapGeom.deferred, `${label} map banner hit fallback/deferred`)
       assert(
         mapGeom.banner.left >= mapGeom.safe.left - 0.5 &&
         mapGeom.banner.right <= mapGeom.safe.right + 0.5 &&
@@ -396,10 +590,10 @@ async function runRecoveryBannerChecks(browser, url, offline, saveShots, label) 
           `${label} map button alignment drift ${JSON.stringify(rc)}`)
       }
       if (saveShots) {
+        await page.waitForTimeout(260)
         await page.screenshot({ path: join(shotDir, 'recovery-map-390x844-safe.png') })
       }
 
-      // Keyboard confirm dismisses cleanly without mutating storage, and restores focus cleanly
       await page.locator('#save-recovery-dismiss').focus()
       await page.keyboard.press('Enter')
       assert.equal(await page.locator('#save-recovery-banner').isVisible(), false, `${label} banner dismissed`)
@@ -431,6 +625,8 @@ try {
     await runDelayedReloadCase(browser, url, !!offlineFile, false, label)
   } else {
     await runRecoveryBannerChecks(browser, url, !!offlineFile, !offlineFile, label)
+    await runCompactMapFirstTapChecks(browser, url, !!offlineFile, label)
+    await runTwoTabHeldLockReloadCase(browser, url, !!offlineFile, label)
     await runDelayedReloadCase(browser, url, !!offlineFile, true, label)
     await runNativeReloadCase(browser, url, !!offlineFile, label)
   }

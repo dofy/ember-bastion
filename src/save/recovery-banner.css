@@ -20,7 +20,8 @@
   box-sizing: border-box;
 }
 
-#save-recovery-banner[hidden] {
+#save-recovery-banner[hidden],
+#save-recovery-banner[data-deferred='true'] {
   display: none !important;
 }
 

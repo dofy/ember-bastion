@@ -194,5 +194,10 @@ export function mountTalents(store: CampaignStore, close: () => void) {
       render()
       nodes[talentIds.indexOf(selected)]!.focus({ preventScroll: true })
     },
+    refresh() {
+      if (panel.hidden || busy) return
+      store.refresh()
+      render()
+    },
   }
 }

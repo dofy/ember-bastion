@@ -78,7 +78,7 @@ function toLocalRect(el: Element, frame: DOMRect): Rect | null {
 function collectObstacles(scene: string, container: HTMLElement, banner: HTMLElement, frame: DOMRect): Rect[] {
   const selectors =
     scene === 'map'
-      ? '#atlas-header, #atlas-header > *, #atlas-bar, #atlas-bar button, #chart [data-stage], #chart [data-stage] > *, #input-hints'
+      ? '#atlas-header, #chapter-prev, #chapter-next, #chapter-title, #tally, #atlas-bar, #atlas-bar button, #chart [data-stage], #chart [data-stage] > *, #input-hints, #pwa-update-banner'
       : scene === 'title'
         ? '#title-screen .title-crest-svg, #title-screen .title-heading, #title-screen .title-sub, #title-screen .title-tagline, #title-screen #title-progress, #title-screen .title-actions, #title-screen #title-footer, #audio-toggle, #audio-panel, #fullscreen-btn, #pwa-update-banner, #input-hints'
         : 'header, #pause, #incoming, #scout, #level, #cancel, output, #audio-toggle, #audio-panel, #fullscreen-btn, #pwa-update-banner, #input-hints'
@@ -175,6 +175,11 @@ export function mountRecoveryBanner(options: RecoveryBannerOptions): RecoveryBan
 
     let best: { x: number; y: number; w: number; h: number; mode: 'row' | 'compact' | 'wrap'; score: number } | null = null
 
+    // Measure against actual banner box even if previously deferred.
+    element.style.display = ''
+    delete element.dataset.deferred
+    delete element.dataset.fallback
+
     for (const layout of layouts) {
       element.dataset.layout = layout.mode
       element.style.left = '0px'
@@ -252,26 +257,21 @@ export function mountRecoveryBanner(options: RecoveryBannerOptions): RecoveryBan
     }
 
     if (best) {
+      element.style.display = ''
+      delete element.dataset.deferred
+      delete element.dataset.fallback
       element.dataset.layout = best.mode
       element.style.left = Math.round(best.x) + 'px'
       element.style.top = Math.round(best.y) + 'px'
       element.style.maxWidth = Math.round(best.w) + 'px'
       element.style.width = ''
-      delete element.dataset.fallback
     } else {
-      // Last-resort safe fallback (still strictly within safe area)
-      const fallbackW = Math.min(340, availW)
-      element.dataset.layout = 'wrap'
-      element.dataset.fallback = 'true'
-      element.style.maxWidth = fallbackW + 'px'
-      element.style.width = ''
-      const rect = element.getBoundingClientRect()
-      const w = Math.min(availW, Math.ceil(rect.width))
-      const h = Math.min(availH, Math.ceil(rect.height))
-      const x = Math.max(innerLeft, Math.min(innerRight - w, innerLeft + (availW - w) / 2))
-      const y = Math.max(innerTop, Math.min(innerBottom - h, innerTop))
-      element.style.left = Math.round(x) + 'px'
-      element.style.top = Math.round(y) + 'px'
+      // No zero-overlap slot fits cleanly right now. Defer without dismissing so
+      // underlying controls (e.g. chapter arrows on compact map viewports) stay
+      // directly tappable on the first press, and automatically re-evaluate on resize/scene change.
+      element.style.display = 'none'
+      element.dataset.deferred = 'true'
+      delete element.dataset.fallback
     }
   }
 
@@ -320,6 +320,14 @@ export function mountRecoveryBanner(options: RecoveryBannerOptions): RecoveryBan
   if (updateBannerEl) {
     observer.observe(updateBannerEl, { attributes: true, attributeFilter: ['hidden', 'style', 'data-layout'] })
   }
+  const resizeObserver =
+    typeof ResizeObserver === 'function'
+      ? new ResizeObserver(() => {
+          if (!element.hidden) schedulePosition()
+        })
+      : null
+  resizeObserver?.observe(main)
+  resizeObserver?.observe(getMapRoot())
 
   return {
     element,
@@ -331,6 +339,7 @@ export function mountRecoveryBanner(options: RecoveryBannerOptions): RecoveryBan
       cancelAnimationFrame(rafId)
       rafId = 0
       observer.disconnect()
+      resizeObserver?.disconnect()
       for (const evt of STOP_EVENTS) {
         element.removeEventListener(evt, stopBubble)
       }

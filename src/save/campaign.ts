@@ -9,15 +9,66 @@ import { balance, prices, talentIds, type Talent } from '../campaign/talents.ts'
 import { fresh, decode, decodeRecord, type Save } from './schema.ts'
 
 export const saveKey = 'ember-bastion:campaign:v2'
+export const pendingTalentKey = saveKey + ':pending-talent'
 const previousKey = 'ember-bastion:campaign:v1'
-type StoragePort = Pick<Storage, 'getItem' | 'setItem'>
+type StoragePort = Pick<Storage, 'getItem' | 'setItem'> & Partial<Pick<Storage, 'removeItem'>>
 export type TalentChangeResult = 'ok' | 'stale' | 'empty' | 'invalid' | 'max' | 'poor'
-type PendingTalentChange = {
+type StoredPendingTalentIntent = {
+  id: string
   action: Talent | 'reset'
   revision: number
+}
+type PendingTalentChange = StoredPendingTalentIntent & {
   settled: boolean
+  spooled: boolean
   result?: TalentChangeResult
   awards?: Entry[]
+}
+
+let intentSeq = 0
+function nextIntentId(): string {
+  intentSeq += 1
+  return `t-${Date.now().toString(36)}-${intentSeq.toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+function readPendingIntents(storage: StoragePort): StoredPendingTalentIntent[] {
+  try {
+    const raw = storage.getItem(pendingTalentKey)
+    if (!raw) return []
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    const out: StoredPendingTalentIntent[] = []
+    const seen = new Set<string>()
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+      const rec = item as Record<string, unknown>
+      const id = rec.id
+      const action = rec.action
+      const revision = rec.revision
+      if (typeof id !== 'string' || !id || seen.has(id)) continue
+      if (action !== 'reset' && (typeof action !== 'string' || !talentIds.includes(action as Talent))) continue
+      if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) continue
+      seen.add(id)
+      out.push({ id, action: action as Talent | 'reset', revision })
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
+function writePendingIntents(storage: StoragePort, list: StoredPendingTalentIntent[]) {
+  try {
+    if (list.length > 0) {
+      storage.setItem(pendingTalentKey, JSON.stringify(list))
+    } else if (typeof storage.removeItem === 'function') {
+      storage.removeItem(pendingTalentKey)
+    } else {
+      storage.setItem(pendingTalentKey, '[]')
+    }
+  } catch {
+    // Ignore storage quota/access errors while spooling or clearing pending intents.
+  }
 }
 
 export function recordResult(save: Save, game: Battle) {
@@ -44,20 +95,25 @@ export function recordResult(save: Save, game: Battle) {
 export class CampaignStore {
   data = fresh()
   onUnlock?: (entry: Entry) => void
+  onChange?: () => void
+  ready: Promise<boolean> = Promise.resolve(false)
   private runs = new WeakMap<Battle, AchievementRun>()
   status: 'local' | 'recovered' | 'session' = 'local'
   private recoveryPending = false
   private pendingTalentChanges: PendingTalentChange[] = []
+  private settledIntentIds = new Set<string>()
   private flushAttached = false
   private readonly handleUnloadFlush = () => {
     this.flushPendingTalents()
   }
   private target: StoragePort | undefined
+  private pendingStorage: StoragePort | undefined
   private previous: string | null = null
   private loaded: string | null = null
   constructor(open: () => StoragePort = () => window.localStorage) {
     try {
       const storage = open()
+      this.pendingStorage = storage
       const current = storage.getItem(saveKey)
       this.loaded = current
       const raw = current ?? storage.getItem(previousKey) ?? storage.getItem(saveKey + ':backup')
@@ -102,6 +158,9 @@ export class CampaignStore {
       if ((awards.length || migrate || before !== JSON.stringify(this.data.progress)) && this.status === 'local') {
         this.refresh()
         if (this.loaded === current) this.persist()
+      }
+      if (readPendingIntents(storage).length > 0) {
+        this.ready = this.drainPendingTalents()
       }
     } catch {
       this.status = 'session'
@@ -173,7 +232,7 @@ export class CampaignStore {
   private syncFlushListeners() {
     const target = this.lifecycleTarget
     if (!target) return
-    const need = this.pendingTalentChanges.length > 0
+    const need = this.pendingTalentChanges.some((intent) => !intent.settled && !intent.spooled)
     if (need && !this.flushAttached) {
       target.addEventListener('pagehide', this.handleUnloadFlush)
       target.addEventListener('beforeunload', this.handleUnloadFlush)
@@ -187,6 +246,7 @@ export class CampaignStore {
   private applyTalentChange(action: Talent | 'reset', revision: number): { result: TalentChangeResult; awards: Entry[] } {
     let awards: Entry[] = []
     this.refresh()
+    if (!this.target) return { result: 'stale', awards }
     const save = this.data
     if (revision !== save.talentRevision) return { result: 'stale', awards }
     const { spent, free } = balance(save)
@@ -207,34 +267,106 @@ export class CampaignStore {
     this.persist()
     return { result: 'ok', awards }
   }
-  private settleTalentChange(intent: PendingTalentChange): TalentChangeResult {
-    if (intent.settled) return intent.result ?? 'stale'
-    const idx = this.pendingTalentChanges.indexOf(intent)
-    if (idx >= 0) this.pendingTalentChanges.splice(idx, 1)
-    const outcome = this.applyTalentChange(intent.action, intent.revision)
-    intent.settled = true
-    intent.result = outcome.result
-    if (outcome.awards.length) intent.awards = outcome.awards
-    this.syncFlushListeners()
-    return outcome.result
-  }
-  /**
-   * Synchronously flush any confirmed-but-not-yet-locked talent mutation
-   * (e.g. on pagehide/beforeunload immediately after confirmation).
-   * Idempotent with the queued navigator.locks callback via intent.settled and talentRevision.
-   */
-  flushPendingTalents(): boolean {
-    if (!this.pendingTalentChanges.length) return false
-    const queued = [...this.pendingTalentChanges]
-    let flushed = false
-    for (const intent of queued) {
-      if (!intent.settled) {
-        this.settleTalentChange(intent)
-        flushed = true
+  private drainUnderLock(focusIntent?: PendingTalentChange): {
+    focusResult: TalentChangeResult
+    changed: boolean
+  } {
+    const storage = this.pendingStorage
+    const prevLoaded = this.loaded
+    this.refresh()
+    const queued = storage ? readPendingIntents(storage) : []
+    const hadPendingKey = storage ? storage.getItem(pendingTalentKey) !== null : false
+    const processedIds = new Set<string>()
+    const drainedAwards: Entry[] = []
+    let changed = this.loaded !== prevLoaded
+    let focusResult: TalentChangeResult = 'stale'
+    const focusInQueue = Boolean(focusIntent && queued.some((entry) => entry.id === focusIntent.id))
+
+    // A live lock-holder applies its own confirmation before draining unloaded intents
+    // from other tabs, unless this same intent was already spooled in the queue.
+    if (focusIntent && !focusInQueue && !focusIntent.settled) {
+      const outcome = this.applyTalentChange(focusIntent.action, focusIntent.revision)
+      focusIntent.settled = true
+      focusIntent.result = outcome.result
+      if (outcome.awards.length) focusIntent.awards = outcome.awards
+      this.settledIntentIds.add(focusIntent.id)
+      processedIds.add(focusIntent.id)
+      if (outcome.result === 'ok') changed = true
+      focusResult = outcome.result
+    }
+
+    for (const entry of queued) {
+      processedIds.add(entry.id)
+      if (focusIntent && entry.id === focusIntent.id) {
+        if (!focusIntent.settled) {
+          const outcome = this.applyTalentChange(entry.action, entry.revision)
+          focusIntent.settled = true
+          focusIntent.result = outcome.result
+          if (outcome.awards.length) focusIntent.awards = outcome.awards
+          this.settledIntentIds.add(entry.id)
+          if (outcome.result === 'ok') changed = true
+        }
+        focusResult = focusIntent.result ?? 'stale'
+        continue
+      }
+      if (this.settledIntentIds.has(entry.id)) continue
+      const outcome = this.applyTalentChange(entry.action, entry.revision)
+      this.settledIntentIds.add(entry.id)
+      if (outcome.result === 'ok') {
+        changed = true
+        drainedAwards.push(...outcome.awards)
       }
     }
+
+    if (focusIntent) {
+      processedIds.add(focusIntent.id)
+      focusResult = focusIntent.result ?? focusResult
+    }
+
+    if (storage && hadPendingKey && processedIds.size > 0) {
+      const latest = readPendingIntents(storage)
+      const remaining = latest.filter((item) => !processedIds.has(item.id))
+      writePendingIntents(storage, remaining)
+    }
+
+    for (const entry of drainedAwards) this.onUnlock?.(entry)
+    if (changed) this.onChange?.()
+    return { focusResult, changed }
+  }
+  /**
+   * Drain any intents spooled to pendingTalentKey inside the same saveKey Web Lock.
+   * Rejects stale expectedRevision entries and removes only processed intent IDs.
+   */
+  async drainPendingTalents(): Promise<boolean> {
+    const storage = this.pendingStorage
+    if (!storage) return false
+    const run = () => this.drainUnderLock().changed
+    const useLock = Boolean(typeof navigator !== 'undefined' && navigator.locks)
+    return useLock ? await navigator.locks.request(saveKey, run) : run()
+  }
+  /**
+   * On pagehide/beforeunload, spool unsettled talent confirmations into a separate
+   * pending key WITHOUT touching saveKey or saveKey:backup outside the Web Lock.
+   */
+  flushPendingTalents(): boolean {
+    const storage = this.pendingStorage
+    if (!storage || !this.target) return false
+    const toSpool = this.pendingTalentChanges.filter((intent) => !intent.settled && !intent.spooled)
+    if (!toSpool.length) return false
+    const existing = readPendingIntents(storage)
+    const seen = new Set(existing.map((item) => item.id))
+    let added = false
+    for (const intent of toSpool) {
+      if (!seen.has(intent.id)) {
+        existing.push({ id: intent.id, action: intent.action, revision: intent.revision })
+        seen.add(intent.id)
+        added = true
+      }
+      intent.spooled = true
+    }
+    if (added) writePendingIntents(storage, existing)
     this.syncFlushListeners()
-    return flushed
+    return added
   }
   dispose(): void {
     const target = this.lifecycleTarget
@@ -246,20 +378,27 @@ export class CampaignStore {
   }
   // Bind each confirmation to the allocation the player actually reviewed.
   async changeTalents(action: Talent | 'reset', revision: number): Promise<TalentChangeResult> {
-    const intent: PendingTalentChange = { action, revision, settled: false }
+    const intent: PendingTalentChange = {
+      id: nextIntentId(),
+      action,
+      revision,
+      settled: false,
+      spooled: false,
+    }
     const useLock = Boolean(this.target && typeof navigator !== 'undefined' && navigator.locks)
     if (!useLock) {
-      const result = this.settleTalentChange(intent)
+      const { focusResult } = this.drainUnderLock(intent)
       const awards = intent.awards
       delete intent.awards
       if (awards) for (const entry of awards) this.onUnlock?.(entry)
-      return result
+      return focusResult
     }
     this.pendingTalentChanges.push(intent)
     this.syncFlushListeners()
     try {
-      // Serialize concurrent tab confirmations, including a reset racing a purchase.
-      const result = await navigator.locks.request(saveKey, () => this.settleTalentChange(intent))
+      // Serialize concurrent tab confirmations, including a reset racing a purchase
+      // and draining any intents spooled by a prior unload.
+      const result = await navigator.locks.request(saveKey, () => this.drainUnderLock(intent).focusResult)
       const awards = intent.awards
       delete intent.awards
       if (awards) for (const entry of awards) this.onUnlock?.(entry)
